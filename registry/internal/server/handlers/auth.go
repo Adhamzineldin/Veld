@@ -75,7 +75,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[email] register: SMTP not configured — skipping verification email for %s", u.Email)
 	}
 
-	jwt, err := serverauth.IssueJWT(u.ID, h.JWTSecret, 7*24*time.Hour)
+	jwt, err := serverauth.IssueJWT(u.ID, serverauth.PurposeSession, h.JWTSecret, serverauth.SessionTTL)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
@@ -104,7 +104,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	// If TOTP is enabled, return partial session requiring second factor
 	if u.TOTPEnabled {
-		partial, err := serverauth.IssueJWT(u.ID, h.JWTSecret, 5*time.Minute)
+		partial, err := serverauth.IssueJWT(u.ID, serverauth.PurposeSecondFactor, h.JWTSecret, serverauth.SecondFactorTTL)
 		if err != nil {
 			jsonError(w, "server error", http.StatusInternalServerError)
 			return
@@ -116,7 +116,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jwt, err := serverauth.IssueJWT(u.ID, h.JWTSecret, 7*24*time.Hour)
+	jwt, err := serverauth.IssueJWT(u.ID, serverauth.PurposeSession, h.JWTSecret, serverauth.SessionTTL)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
@@ -135,7 +135,7 @@ func (h *AuthHandler) TOTPLogin(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	claims, err := serverauth.VerifyJWT(body.Partial, h.JWTSecret)
+	claims, err := serverauth.VerifyJWT(body.Partial, h.JWTSecret, serverauth.PurposeSecondFactor)
 	if err != nil {
 		jsonError(w, "session expired — please log in again", http.StatusUnauthorized)
 		return
@@ -149,7 +149,7 @@ func (h *AuthHandler) TOTPLogin(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid authenticator code", http.StatusUnauthorized)
 		return
 	}
-	jwt, err := serverauth.IssueJWT(u.ID, h.JWTSecret, 7*24*time.Hour)
+	jwt, err := serverauth.IssueJWT(u.ID, serverauth.PurposeSession, h.JWTSecret, serverauth.SessionTTL)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
@@ -161,7 +161,7 @@ func (h *AuthHandler) TOTPLogin(w http.ResponseWriter, r *http.Request) {
 // Logout handles POST /api/v1/auth/logout
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     "veld_session",
+		Name:     serverauth.SessionCookie,
 		Value:    "",
 		MaxAge:   -1,
 		Path:     "/",
@@ -371,9 +371,9 @@ func (h *AuthHandler) sendVerificationEmail(u *models.User) {
 
 func setSessionCookie(w http.ResponseWriter, jwt string) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     "veld_session",
+		Name:     serverauth.SessionCookie,
 		Value:    jwt,
-		MaxAge:   int((7 * 24 * time.Hour).Seconds()),
+		MaxAge:   int(serverauth.SessionTTL.Seconds()),
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
@@ -389,7 +389,16 @@ type createTokenBody struct {
 	ExpDays int      `json:"expires_days"` // 0 = never
 }
 
-// CreateToken handles POST /api/v1/tokens
+func scopeNames(scopes []serverauth.Scope) []string {
+	names := make([]string, len(scopes))
+	for i, s := range scopes {
+		names[i] = string(s)
+	}
+	return names
+}
+
+// CreateToken handles POST /api/v1/tokens. The route is session-only, so an
+// API token can never mint another token (F-REG-03).
 func (h *AuthHandler) CreateToken(w http.ResponseWriter, r *http.Request) {
 	u := serverauth.GetUser(r)
 	if u == nil {
@@ -405,8 +414,25 @@ func (h *AuthHandler) CreateToken(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "name is required", http.StatusBadRequest)
 		return
 	}
-	if len(body.Scopes) == 0 {
-		body.Scopes = []string{"read"}
+	scopes, err := serverauth.ParseScopes(body.Scopes)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if body.ExpDays < 0 {
+		jsonError(w, "expires_days cannot be negative", http.StatusBadRequest)
+		return
+	}
+	if body.OrgID != "" {
+		member, err := h.DB.GetOrgMember(body.OrgID, u.ID)
+		if err != nil {
+			jsonError(w, "server error", http.StatusInternalServerError)
+			return
+		}
+		if member == nil {
+			jsonError(w, "you can only bind a token to an organization you belong to", http.StatusForbidden)
+			return
+		}
 	}
 
 	plain, hash, err := serverauth.GenerateToken()
@@ -422,7 +448,7 @@ func (h *AuthHandler) CreateToken(w http.ResponseWriter, r *http.Request) {
 		OrgID:     body.OrgID,
 		Name:      body.Name,
 		TokenHash: hash,
-		Scopes:    body.Scopes,
+		Scopes:    scopeNames(scopes),
 		CreatedAt: now,
 	}
 	if body.ExpDays > 0 {

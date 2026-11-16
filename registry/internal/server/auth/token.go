@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -41,58 +42,101 @@ func GenerateID() string {
 
 // ── Minimal HMAC-SHA256 JWT (no external library) ─────────────────────────────
 
+// Purpose says what a JWT may be used for. A token is accepted only where its
+// purpose is expected, so the short-lived token issued between the password
+// and the TOTP step can never act as a session (F-REG-01).
+type Purpose string
+
+const (
+	// PurposeSession authenticates API and browser requests.
+	PurposeSession Purpose = "session"
+	// PurposeSecondFactor is only accepted by the TOTP login step.
+	PurposeSecondFactor Purpose = "second-factor"
+)
+
+// Lifetimes of issued JWTs.
+const (
+	SessionTTL      = 7 * 24 * time.Hour
+	SecondFactorTTL = 5 * time.Minute
+)
+
+const jwtAlgorithm = "HS256"
+
+// JWT verification errors, matched with errors.Is.
+var (
+	ErrMalformedToken = errors.New("malformed token")
+	ErrBadSignature   = errors.New("invalid token signature")
+	ErrTokenExpired   = errors.New("token expired")
+	ErrWrongPurpose   = errors.New("token not valid for this use")
+)
+
 type jwtHeader struct {
 	Alg string `json:"alg"`
 	Typ string `json:"typ"`
 }
 
+// JWTClaims are the claims Veld signs.
 type JWTClaims struct {
-	Sub string `json:"sub"` // user ID
-	Exp int64  `json:"exp"` // unix timestamp
-	Iat int64  `json:"iat"`
+	Sub     string  `json:"sub"` // user ID
+	Purpose Purpose `json:"purpose"`
+	Exp     int64   `json:"exp"` // unix timestamp
+	Iat     int64   `json:"iat"`
 }
 
-// IssueJWT creates a signed JWT for a user session.
-func IssueJWT(userID, secret string, ttl time.Duration) (string, error) {
-	hdr, _ := json.Marshal(jwtHeader{Alg: "HS256", Typ: "JWT"})
+// IssueJWT creates a signed JWT for userID that is valid only for purpose.
+func IssueJWT(userID string, purpose Purpose, secret string, ttl time.Duration) (string, error) {
+	hdr, err := json.Marshal(jwtHeader{Alg: jwtAlgorithm, Typ: "JWT"})
+	if err != nil {
+		return "", err
+	}
 	now := time.Now().UTC()
-	claims, _ := json.Marshal(JWTClaims{
-		Sub: userID,
-		Iat: now.Unix(),
-		Exp: now.Add(ttl).Unix(),
-	})
+	claims, err := json.Marshal(JWTClaims{Sub: userID, Purpose: purpose, Iat: now.Unix(), Exp: now.Add(ttl).Unix()})
+	if err != nil {
+		return "", err
+	}
 	h := base64.RawURLEncoding.EncodeToString(hdr)
 	p := base64.RawURLEncoding.EncodeToString(claims)
-	sig := jwtSign(h+"."+p, secret)
-	return h + "." + p + "." + sig, nil
+	return h + "." + p + "." + jwtSign(h+"."+p, secret), nil
 }
 
-// VerifyJWT validates a JWT and returns claims, or an error.
-func VerifyJWT(token, secret string) (*JWTClaims, error) {
+// VerifyJWT checks the signature, algorithm, expiry and purpose of token.
+// Tokens issued before purposes existed have none and are rejected, which
+// means users log in again once after this change.
+func VerifyJWT(token, secret string, want Purpose) (*JWTClaims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return nil, fmt.Errorf("malformed token")
+		return nil, ErrMalformedToken
 	}
-	expectedSig := jwtSign(parts[0]+"."+parts[1], secret)
-	if !hmac.Equal([]byte(parts[2]), []byte(expectedSig)) {
-		return nil, fmt.Errorf("invalid signature")
+	if !hmac.Equal([]byte(parts[2]), []byte(jwtSign(parts[0]+"."+parts[1], secret))) {
+		return nil, ErrBadSignature
 	}
-	claimBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return nil, err
+	var hdr jwtHeader
+	if err := decodeSegment(parts[0], &hdr); err != nil || hdr.Alg != jwtAlgorithm {
+		return nil, ErrMalformedToken
 	}
 	var claims JWTClaims
-	if err := json.Unmarshal(claimBytes, &claims); err != nil {
-		return nil, err
+	if err := decodeSegment(parts[1], &claims); err != nil || claims.Sub == "" {
+		return nil, ErrMalformedToken
 	}
 	if time.Now().Unix() > claims.Exp {
-		return nil, fmt.Errorf("token expired")
+		return nil, ErrTokenExpired
+	}
+	if claims.Purpose != want {
+		return nil, fmt.Errorf("%w: issued for %q", ErrWrongPurpose, claims.Purpose)
 	}
 	return &claims, nil
 }
 
+func decodeSegment(segment string, v any) error {
+	raw, err := base64.RawURLEncoding.DecodeString(segment)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, v)
+}
+
 func jwtSign(payload, secret string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(payload))
+	mac.Write([]byte(payload)) // hash.Hash.Write never returns an error
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }

@@ -104,7 +104,7 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if !serverauth.HasScope(r, "write") {
+	if !serverauth.TokenHasScope(r, serverauth.ScopeWrite) {
 		jsonError(w, "token missing 'write' scope", http.StatusForbidden)
 		return
 	}
@@ -151,12 +151,12 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 
 	// Lookup org + check membership
 	org, err := h.DB.GetOrgByName(manifest.OrgName)
-	if err != nil || org == nil {
+	if err != nil || org == nil || !serverauth.TokenAllowsOrg(r, org.ID) {
 		jsonError(w, fmt.Sprintf("org @%s not found", manifest.OrgName), http.StatusNotFound)
 		return
 	}
 	member, err := h.DB.GetOrgMember(org.ID, u.ID)
-	if err != nil || member == nil || (member.Role != "owner" && member.Role != "admin") {
+	if err != nil || member == nil || !serverauth.Role(member.Role).AtLeast(serverauth.RoleAdmin) {
 		jsonError(w, "you need owner or admin role to publish", http.StatusForbidden)
 		return
 	}
@@ -297,12 +297,12 @@ func (h *PackageHandler) DeprecateVersion(w http.ResponseWriter, r *http.Request
 		return
 	}
 	org, _ := h.DB.GetOrgByName(r.PathValue("org"))
-	if org == nil {
+	if org == nil || !serverauth.TokenAllowsOrg(r, org.ID) {
 		jsonError(w, "not found", http.StatusNotFound)
 		return
 	}
 	m, _ := h.DB.GetOrgMember(org.ID, u.ID)
-	if m == nil || (m.Role != "owner" && m.Role != "admin") {
+	if m == nil || !serverauth.Role(m.Role).AtLeast(serverauth.RoleAdmin) {
 		jsonError(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -332,12 +332,12 @@ func (h *PackageHandler) DeleteVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	org, _ := h.DB.GetOrgByName(r.PathValue("org"))
-	if org == nil {
+	if org == nil || !serverauth.TokenAllowsOrg(r, org.ID) {
 		jsonError(w, "not found", http.StatusNotFound)
 		return
 	}
 	m, _ := h.DB.GetOrgMember(org.ID, u.ID)
-	if m == nil || m.Role != "owner" {
+	if m == nil || !serverauth.Role(m.Role).AtLeast(serverauth.RoleOwner) {
 		jsonError(w, "only owners can unpublish versions", http.StatusForbidden)
 		return
 	}

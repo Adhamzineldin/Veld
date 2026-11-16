@@ -87,48 +87,67 @@ func (s *Server) registerRoutes() {
 	pkgH := &handlers.PackageHandler{DB: s.db, Storage: s.store}
 	webH := &handlers.WebHandler{}
 
-	// ── Auth middleware factories ───────────────────────────────────────────
-	requireAuth := serverauth.Middleware(s.db, s.cfg.JWTSecret, false)
-	optionalAuth := serverauth.Middleware(s.db, s.cfg.JWTSecret, true)
+	// ── Authorization matrix ────────────────────────────────────────────────
+	// Every API route is listed here with what it demands from the caller.
+	// Sessions hold every scope; API tokens need the scope named. Handlers add
+	// resource checks (org role, org-bound tokens) on top.
+	authn := serverauth.NewAuthenticator(s.db, s.cfg.JWTSecret)
+	var (
+		public      = serverauth.Requirement{Optional: true}
+		anyCaller   = serverauth.Requirement{}
+		sessionOnly = serverauth.Requirement{SessionOnly: true}
+		writeScope  = serverauth.Requirement{Scope: serverauth.ScopeWrite}
+		deleteScope = serverauth.Requirement{Scope: serverauth.ScopeDelete}
+		adminScope  = serverauth.Requirement{Scope: serverauth.ScopeAdmin}
+	)
+	routes := []struct {
+		pattern string
+		need    *serverauth.Requirement // nil: no credential is read at all
+		handler http.HandlerFunc
+	}{
+		// Auth
+		{"POST /api/v1/auth/register", nil, authH.Register},
+		{"POST /api/v1/auth/login", nil, authH.Login},
+		{"POST /api/v1/auth/logout", nil, authH.Logout},
+		{"POST /api/v1/auth/totp-login", nil, authH.TOTPLogin}, // checks its own second-factor token
+		{"POST /api/v1/auth/verify-email", nil, authH.VerifyEmail},
+		{"GET /api/v1/auth/me", &anyCaller, authH.Me},
+		{"POST /api/v1/auth/setup-totp", &sessionOnly, authH.SetupTOTP},
+		{"POST /api/v1/auth/confirm-totp", &sessionOnly, authH.ConfirmTOTP},
+		{"DELETE /api/v1/auth/totp", &sessionOnly, authH.DisableTOTP},
+		{"POST /api/v1/auth/resend-verification", &sessionOnly, authH.ResendVerification},
 
-	// ── Auth ───────────────────────────────────────────────────────────────
-	s.mux.HandleFunc("POST /api/v1/auth/register", authH.Register)
-	s.mux.HandleFunc("POST /api/v1/auth/login", authH.Login)
-	s.mux.HandleFunc("POST /api/v1/auth/logout", authH.Logout)
-	s.mux.Handle("GET /api/v1/auth/me", requireAuth(http.HandlerFunc(authH.Me)))
-	s.mux.HandleFunc("POST /api/v1/auth/totp-login", authH.TOTPLogin)
-	s.mux.Handle("POST /api/v1/auth/setup-totp", requireAuth(http.HandlerFunc(authH.SetupTOTP)))
-	s.mux.Handle("POST /api/v1/auth/confirm-totp", requireAuth(http.HandlerFunc(authH.ConfirmTOTP)))
-	s.mux.Handle("DELETE /api/v1/auth/totp", requireAuth(http.HandlerFunc(authH.DisableTOTP)))
-	s.mux.HandleFunc("POST /api/v1/auth/verify-email", authH.VerifyEmail)
-	s.mux.Handle("POST /api/v1/auth/resend-verification", requireAuth(http.HandlerFunc(authH.ResendVerification)))
+		// Tokens: only an interactive login manages tokens (F-REG-03)
+		{"GET /api/v1/tokens", &sessionOnly, authH.ListTokens},
+		{"POST /api/v1/tokens", &sessionOnly, authH.CreateToken},
+		{"DELETE /api/v1/tokens/{id}", &sessionOnly, authH.DeleteToken},
 
-	// ── Tokens ─────────────────────────────────────────────────────────────
-	s.mux.Handle("GET /api/v1/tokens", requireAuth(http.HandlerFunc(authH.ListTokens)))
-	s.mux.Handle("POST /api/v1/tokens", requireAuth(http.HandlerFunc(authH.CreateToken)))
-	s.mux.Handle("DELETE /api/v1/tokens/{id}", requireAuth(http.HandlerFunc(authH.DeleteToken)))
+		// Stats
+		{"GET /api/v1/stats", nil, authH.Stats},
 
-	// ── Stats (public) ──────────────────────────────────────────────────────
-	s.mux.HandleFunc("GET /api/v1/stats", authH.Stats)
+		// Orgs
+		{"GET /api/v1/orgs", &public, orgH.ListOrgs},
+		{"POST /api/v1/orgs", &adminScope, orgH.CreateOrg},
+		{"GET /api/v1/orgs/{org}", &public, orgH.GetOrg},
+		{"POST /api/v1/orgs/{org}/members", &adminScope, orgH.AddMember},
+		{"DELETE /api/v1/orgs/{org}/members/{username}", &adminScope, orgH.RemoveMember},
 
-	// ── Orgs ───────────────────────────────────────────────────────────────
-	s.mux.Handle("GET /api/v1/orgs", optionalAuth(http.HandlerFunc(orgH.ListOrgs)))
-	s.mux.Handle("POST /api/v1/orgs", requireAuth(http.HandlerFunc(orgH.CreateOrg)))
-	s.mux.Handle("GET /api/v1/orgs/{org}", optionalAuth(http.HandlerFunc(orgH.GetOrg)))
-	s.mux.Handle("POST /api/v1/orgs/{org}/members", requireAuth(http.HandlerFunc(orgH.AddMember)))
-	s.mux.Handle("DELETE /api/v1/orgs/{org}/members/{username}", requireAuth(http.HandlerFunc(orgH.RemoveMember)))
-
-	// ── Packages ───────────────────────────────────────────────────────────
-	s.mux.Handle("GET /api/v1/packages", optionalAuth(http.HandlerFunc(pkgH.ListPackages)))
-	s.mux.Handle("POST /api/v1/packages", requireAuth(http.HandlerFunc(pkgH.Publish)))
-	s.mux.Handle("GET /api/v1/packages/{org}/{name}", optionalAuth(http.HandlerFunc(pkgH.GetPackage)))
-	s.mux.Handle("GET /api/v1/packages/{org}/{name}/versions", optionalAuth(http.HandlerFunc(pkgH.ListVersions)))
-	s.mux.Handle("GET /api/v1/packages/{org}/{name}/{version}/download",
-		optionalAuth(http.HandlerFunc(pkgH.Download)))
-	s.mux.Handle("POST /api/v1/packages/{org}/{name}/{version}/deprecate",
-		requireAuth(http.HandlerFunc(pkgH.DeprecateVersion)))
-	s.mux.Handle("DELETE /api/v1/packages/{org}/{name}/{version}",
-		requireAuth(http.HandlerFunc(pkgH.DeleteVersion)))
+		// Packages
+		{"GET /api/v1/packages", &public, pkgH.ListPackages},
+		{"POST /api/v1/packages", &writeScope, pkgH.Publish},
+		{"GET /api/v1/packages/{org}/{name}", &public, pkgH.GetPackage},
+		{"GET /api/v1/packages/{org}/{name}/versions", &public, pkgH.ListVersions},
+		{"GET /api/v1/packages/{org}/{name}/{version}/download", &public, pkgH.Download},
+		{"POST /api/v1/packages/{org}/{name}/{version}/deprecate", &writeScope, pkgH.DeprecateVersion},
+		{"DELETE /api/v1/packages/{org}/{name}/{version}", &deleteScope, pkgH.DeleteVersion},
+	}
+	for _, rt := range routes {
+		var h http.Handler = rt.handler
+		if rt.need != nil {
+			h = authn.Require(*rt.need)(h)
+		}
+		s.mux.Handle(rt.pattern, h)
+	}
 
 	// ── Web UI ──────────────────────────────────────────────────────────────
 	// All non-API routes serve the SPA index (hash routing handles the rest client-side)

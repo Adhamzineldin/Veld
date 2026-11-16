@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -104,90 +105,100 @@ type addMemberBody struct {
 	Role     string `json:"role"`
 }
 
-// AddMember handles POST /api/v1/orgs/{org}/members
+// AddMember handles POST /api/v1/orgs/{org}/members. It adds a member or
+// changes an existing member's role, under the rules in auth.MembershipChange.
 func (h *OrgHandler) AddMember(w http.ResponseWriter, r *http.Request) {
-	u := serverauth.GetUser(r)
-	if u == nil {
-		jsonError(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	org, err := h.DB.GetOrgByName(r.PathValue("org"))
-	if err != nil || org == nil {
-		jsonError(w, "org not found", http.StatusNotFound)
-		return
-	}
-	caller, err := h.DB.GetOrgMember(org.ID, u.ID)
-	if err != nil || caller == nil || (caller.Role != "owner" && caller.Role != "admin") {
-		jsonError(w, "forbidden", http.StatusForbidden)
-		return
-	}
-
 	var body addMemberBody
-	json.NewDecoder(r.Body).Decode(&body)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		jsonError(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
 	if body.Username == "" {
 		jsonError(w, "username is required", http.StatusBadRequest)
 		return
 	}
-	if body.Role == "" {
-		body.Role = "member"
-	}
-	if body.Role != "owner" && body.Role != "admin" && body.Role != "member" {
-		jsonError(w, "role must be owner, admin or member", http.StatusBadRequest)
+	role, err := serverauth.ParseRole(body.Role)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	// Non-owners cannot grant owner role
-	if body.Role == "owner" && caller.Role != "owner" {
-		jsonError(w, "only owners can grant owner role", http.StatusForbidden)
-		return
-	}
-
-	target, err := h.DB.GetUserByUsername(body.Username)
-	if err != nil || target == nil {
-		jsonError(w, "user not found", http.StatusNotFound)
-		return
-	}
-	if err := h.DB.AddOrgMember(org.ID, target.ID, body.Role); err != nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
-		return
-	}
-	jsonOK(w, map[string]string{"message": "member added"})
+	h.changeMember(w, r, body.Username, role, func(orgID, userID string) error {
+		return h.DB.AddOrgMember(orgID, userID, string(role))
+	}, func() { jsonOK(w, map[string]string{"message": "member saved"}) })
 }
 
-// RemoveMember handles DELETE /api/v1/orgs/{org}/members/{username}
+// RemoveMember handles DELETE /api/v1/orgs/{org}/members/{username}.
 func (h *OrgHandler) RemoveMember(w http.ResponseWriter, r *http.Request) {
+	h.changeMember(w, r, r.PathValue("username"), serverauth.RoleNone, h.DB.RemoveOrgMember,
+		func() { jsonNoContent(w) })
+}
+
+// changeMember loads everything the membership policy needs, checks it, and
+// applies the change. Every member mutation goes through here.
+func (h *OrgHandler) changeMember(w http.ResponseWriter, r *http.Request, username string, next serverauth.Role,
+	apply func(orgID, userID string) error, respond func()) {
 	u := serverauth.GetUser(r)
 	if u == nil {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	org, err := h.DB.GetOrgByName(r.PathValue("org"))
-	if err != nil || org == nil {
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
+	if org == nil || !serverauth.TokenAllowsOrg(r, org.ID) {
 		jsonError(w, "org not found", http.StatusNotFound)
 		return
 	}
-	caller, err := h.DB.GetOrgMember(org.ID, u.ID)
-	if err != nil || caller == nil || (caller.Role != "owner" && caller.Role != "admin") {
-		jsonError(w, "forbidden", http.StatusForbidden)
+	target, err := h.DB.GetUserByUsername(username)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
-
-	target, err := h.DB.GetUserByUsername(r.PathValue("username"))
-	if err != nil || target == nil {
+	if target == nil {
 		jsonError(w, "user not found", http.StatusNotFound)
 		return
 	}
-	// Prevent removing last owner
-	if caller.Role == "owner" {
-		tgtMember, _ := h.DB.GetOrgMember(org.ID, target.ID)
-		if tgtMember != nil && tgtMember.Role == "owner" {
-			count, _ := h.DB.CountOrgOwners(org.ID)
-			if count <= 1 {
-				jsonError(w, "cannot remove the last owner", http.StatusConflict)
-				return
-			}
-		}
+	actorRole, err := h.memberRole(org.ID, u.ID)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
 	}
+	currentRole, err := h.memberRole(org.ID, target.ID)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
+	owners, err := h.DB.CountOrgOwners(org.ID)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
+	change := serverauth.MembershipChange{Actor: actorRole, Current: currentRole, Next: next, Owners: owners}
+	if err := change.Check(); err != nil {
+		status := http.StatusForbidden
+		if errors.Is(err, serverauth.ErrLastOwner) {
+			status = http.StatusConflict
+		}
+		jsonError(w, err.Error(), status)
+		return
+	}
+	if err := apply(org.ID, target.ID); err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
+	respond()
+}
 
-	h.DB.RemoveOrgMember(org.ID, target.ID)
-	jsonNoContent(w)
+// memberRole returns userID's role in orgID, or RoleNone if not a member.
+func (h *OrgHandler) memberRole(orgID, userID string) (serverauth.Role, error) {
+	m, err := h.DB.GetOrgMember(orgID, userID)
+	if err != nil {
+		return serverauth.RoleNone, err
+	}
+	if m == nil {
+		return serverauth.RoleNone, nil
+	}
+	return serverauth.Role(m.Role), nil
 }
