@@ -92,7 +92,10 @@ fn the_test_handler_changes_nothing_in_the_production_files() {
         // The one runtime file that differs: `HandlerHooks.withRulesOutput` is emitted only with
         // `testing` (`spec/targets/java.md` section 14: the test handler's own entry).
         if path.ends_with("/runtime/HandlerHooks.java") {
-            let (a, b) = (String::from_utf8_lossy(bytes), String::from_utf8_lossy(other));
+            let (a, b) = (
+                String::from_utf8_lossy(bytes),
+                String::from_utf8_lossy(other),
+            );
             assert!(
                 b.contains("withRulesOutput") && !a.contains("withRulesOutput"),
                 "{path} differs with `testing = true` by more than `withRulesOutput`"
