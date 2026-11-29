@@ -12,6 +12,7 @@ use serde_json::json;
 
 const EXAMPLES: &str = "tests/rules/endpoints/tenancy.veld";
 const CONTRACT: &str = "tests/toolchain/contract/platform_p1/tenancy.veld";
+const QUERY_CONTRACT: &str = "tests/toolchain/contract/platform_p1/tenancy_query.veld";
 const EVENTS: &str = "tests/wire/events/tenant.veld";
 
 /// The 17 examples of the file through the generated test handler.
@@ -62,6 +63,33 @@ fn tenancy_behaves_over_the_production_handler_es2020() {
 #[test]
 fn tenancy_behaves_over_the_production_handler_es2022() {
     http_run("es2022", "tenancy-http-2022-");
+}
+
+/// A `@tenant` member of a query object (`spec/platform.md` 9.1): a query that lacks it is not a
+/// `422`, one that carries it is kept as received and validated, and what is answered in another
+/// tenant is never sent.
+fn query_run(edition: &str, prefix: &str) {
+    let Some(tsc) = tsc_path() else { return };
+    let ir = compile_path(QUERY_CONTRACT);
+    let guard = scratch(prefix);
+    let work = guard.path();
+    build_service(work, &tsc, &ir, "Finder", &["tenancy_query_http.ts"], edition);
+    run(
+        std::process::Command::new("node")
+            .arg("out/tenancy_query_http.js")
+            .current_dir(work),
+        "node tenancy_query_http.js",
+    );
+}
+
+#[test]
+fn a_tenant_member_of_a_query_object_over_the_production_handler_es2020() {
+    query_run("es2020", "tenancy-query-2020-");
+}
+
+#[test]
+fn a_tenant_member_of_a_query_object_over_the_production_handler_es2022() {
+    query_run("es2022", "tenancy-query-2022-");
 }
 
 #[test]
