@@ -22,6 +22,7 @@ use veld_project::output::{WriteOptions, write};
 
 const CHECKOUT: &str = "tests/toolchain/contract/sagas/checkout.veld";
 const SHOP: &str = "tests/toolchain/contract/sagas/shop.veld";
+const WIRE: &str = "tests/toolchain/contract/sagas/wire.veld";
 const PENDING: &str = "tests/rules/endpoints/sagas.veld.pending";
 const VECTORS: &str = "tests/rules/sagas/orchestrator.json";
 
@@ -318,6 +319,25 @@ fn the_gate_of_section_21_stop_after_every_save_and_resume() {
         ("es2020", true),
     );
     node(work, "sagas_resume.js", &[]);
+}
+
+/// The state keeps the value of a step in wire form and the orchestrator decodes it when a later
+/// call reads it (`spec/platform.md` 18.1 item 13): a model with `@wire` names, with fake clients.
+#[test]
+fn the_state_keeps_step_values_in_wire_form() {
+    let Some(tsc) = tsc_path() else { return };
+    let ir = compile_path(WIRE);
+    let guard = scratch("sagas-wire-");
+    let work = guard.path();
+    build_saga(
+        work,
+        &tsc,
+        &ir,
+        "Wire",
+        &["sagas_wire.ts"],
+        ("es2020", false),
+    );
+    node(work, "sagas_wire.js", &[]);
 }
 
 /// The generated files are the same on every run.
