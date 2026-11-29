@@ -40,6 +40,17 @@ impl RuntimeCfg {
         }
     }
 
+    /// The name of the clients struct of the target: `BookingsClients` for `BookingsRuntime`.
+    #[must_use]
+    pub fn clients_type(&self) -> String {
+        format!(
+            "{}Clients",
+            self.type_name
+                .strip_suffix("Runtime")
+                .unwrap_or(&self.type_name)
+        )
+    }
+
     /// The parameter of the server entry, after the hooks (and the loaders).
     #[must_use]
     pub fn param(&self) -> String {

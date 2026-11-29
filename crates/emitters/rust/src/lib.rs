@@ -23,6 +23,7 @@ pub mod policies;
 pub mod retention;
 pub mod rules;
 pub mod runtime;
+pub mod sagas;
 pub mod server;
 pub mod testing;
 pub mod timed;
@@ -73,6 +74,10 @@ pub struct Options {
     /// (`spec/rules.md` section 17.3). **A capture contains whatever the caller sent.** Server role
     /// only (a client has none); the hooks can turn it off per server. Default: `false`.
     pub capture_violations: Option<bool>,
+    /// `"experimental"` lets a server have a `saga` endpoint (`spec/platform.md` section 17): the
+    /// orchestrator, the store and `resume_<service>_sagas`. Without it a contract with a saga is
+    /// `E0801` for the server; a client needs no option. Any other value is `E0802`.
+    pub sagas: Option<sagas::SagasMode>,
 }
 
 /// The Rust generator (roles `server` and `client`).
@@ -122,6 +127,7 @@ fn all_capabilities() -> Capabilities {
         .with(Feature::Limits)
         .with(Feature::Messages)
         .with(Feature::Retention)
+        .with(Feature::Sagas)
 }
 
 fn precheck(req: &GenRequest<'_>, caps: &Capabilities) -> Result<(), Vec<GenDiagnostic>> {
@@ -261,6 +267,11 @@ impl Generator for Rust {
                 "generator `rust` supports the `server` and `client` roles only",
             )]);
         }
+        // A saga is experimental: the capability is declared, and the option is the opt-in. The
+        // clients of the services a saga calls are generated like those of `consumes`.
+        sagas::require_option(req, opts.sagas)?;
+        let extended = sagas::with_callees(req);
+        let req = &extended;
         precheck(req, &self.capabilities(req.role))?;
         let model = RuntimeModel::for_request(req, profile).map_err(|d| vec![d])?;
         let runtime = model.as_ref().map(config::RuntimeCfg::of);
@@ -340,6 +351,8 @@ impl Generator for Rust {
         let flags_http = server && !served_flag_services(req, flags).is_empty();
         let flags_server = flags_http || (server && event_flags);
         let p1 = platform::uses(req);
+        sagas::refusals(req, p1.tenancy)?;
+        let sagas = sagas::served(req);
         // The test handler of a service that is only idempotent, or whose only rules are flagged
         // invariants, runs the steps of the pipeline too: it needs the endpoint rules runtime.
         let endpoint_rules = server
@@ -354,6 +367,7 @@ impl Generator for Rust {
         // A runtime config with `rules.output` needs the rules runtime to carry the mode.
         let derived = crate_has_derived(req);
         let rules = crate_has_rules(req)
+            || sagas::any_computed(req)
             || derived
             || p1.server()
             || flags
@@ -426,6 +440,7 @@ impl Generator for Rust {
             messages: catalogs,
             messages_server: catalogs && serving,
             retention: server && !req.ir.retention_plan(&req.services).is_empty(),
+            sagas,
             limits: serving && p1.limits,
             limits_client: p1.limits_client,
             pii: p1.pii,
@@ -478,6 +493,11 @@ impl Generator for Rust {
                 mods.entry(sid)
                     .or_default()
                     .push(events::events_mod(req.ir.service(sid)));
+            }
+            for sid in sagas::emit(&mut files, &main)? {
+                mods.entry(sid)
+                    .or_default()
+                    .push(sagas::sagas_mod(req.ir.service(sid)));
             }
             for sid in testing::emit(&mut files, &main, opts.testing == Some(true))? {
                 mods.entry(sid)

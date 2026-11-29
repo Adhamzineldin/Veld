@@ -362,11 +362,48 @@ fn rust_generates_version_and_idempotency() {
     veld_emit_conformance::check_idempotency_is_generated(&Rust).unwrap();
 }
 
-/// Sagas (`spec/platform.md` sections 17 and 18): until the Rust generator declares `sagas`, a
-/// contract with a `saga post` endpoint is refused with `E0801` at the endpoint, in every role.
+/// Sagas (`spec/platform.md` sections 17 and 18): the Rust server declares `sagas` and generates a
+/// contract with a `saga post` endpoint only with the target option `sagas = "experimental"`; the
+/// client needs nothing new and generates it either way.
 #[test]
-fn rust_refuses_sagas() {
-    veld_emit_conformance::check_sagas_are_refused(&Rust).unwrap();
+fn rust_generates_sagas() {
+    let mut options = veld_emit_conformance::options();
+    options["sagas"] = serde_json::json!("experimental");
+    veld_emit_conformance::check_sagas_are_generated_with(&Rust, &options).unwrap();
+}
+
+/// Without the option a server is refused with `E0801`, one diagnostic at the saga endpoint, and
+/// the message names the option. A client is not refused.
+#[test]
+fn rust_refuses_a_saga_without_the_option_and_names_it() {
+    for (ir, line) in veld_emit_conformance::compiled_saga_contracts() {
+        let req = GenRequest {
+            ir: &ir,
+            role: Role::Server,
+            services: ir.services.iter().map(|s| s.id).collect(),
+            consumes: vec![],
+            framework: None,
+        };
+        let err = Rust
+            .generate_dyn(&req, &veld_emit_conformance::options())
+            .unwrap_err();
+        assert_eq!(err.len(), 1, "{err:?}");
+        assert_eq!(err[0].code, "E0801");
+        assert!(
+            err[0].message.contains("sagas = \"experimental\""),
+            "{}",
+            err[0].message
+        );
+        assert_eq!(err[0].origin.as_ref().map(|o| o.line), Some(line));
+        let client = GenRequest {
+            role: Role::Client,
+            ..req
+        };
+        assert!(
+            Rust.generate_dyn(&client, &veld_emit_conformance::options())
+                .is_ok()
+        );
+    }
 }
 
 #[test]

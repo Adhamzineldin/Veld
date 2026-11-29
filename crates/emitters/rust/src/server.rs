@@ -26,8 +26,11 @@ pub(crate) struct Needs {
     basic: bool,
     api_key: bool,
     middleware: Vec<String>,
-    /// An `@idempotent` endpoint: the hooks give the store.
+    /// An `@idempotent` endpoint that is not a saga: the hooks give the store.
     idempotency: bool,
+    /// A saga endpoint: the hooks give the saga store, the clients of its steps and the hook of a
+    /// saga that is stuck. Holds the name of the clients struct of the target.
+    sagas: Option<String>,
     /// An `@idempotent` endpoint whose keys are scoped to the caller: the hooks give the caller text.
     caller: bool,
     /// An endpoint can reach a flag: the hooks give the provider.
@@ -54,7 +57,12 @@ pub(crate) fn needs(tree: &Tree<'_>, svc: &Service) -> Needs {
         basic: false,
         api_key: false,
         middleware: Vec::new(),
-        idempotency: crate::conditional::svc_idempotent(svc),
+        idempotency: crate::sagas::svc_has_store_endpoint(svc),
+        sagas: crate::sagas::svc_has_sagas(svc).then(|| {
+            tree.runtime
+                .as_ref()
+                .map_or_else(String::new, |r| r.clients_type())
+        }),
         caller: crate::conditional::svc_needs_caller(svc),
         flags: crate::flags::svc_reads_flags(tree, svc),
         outbox: crate::outbox::svc_emits(svc),
@@ -88,6 +96,8 @@ impl Needs {
             || self.api_key
             || !self.middleware.is_empty()
             || self.idempotency
+            || self.caller
+            || self.sagas.is_some()
             || self.flags
             || self.outbox
             || self.audit
@@ -203,7 +213,8 @@ fn service_trait(w: &mut CodeWriter, ctx: &Ctx<'_, '_>, svc: &Service) {
     w.line("///").line("/// Return a declared error (`Err(NotFound { .. }.into())`) to answer with its status. Any other");
     w.line("/// error becomes `Internal` without its message; the original goes to `on_error`.");
     w.open(format!("pub trait {name}Service: Send + Sync + 'static"));
-    for ep in &svc.endpoints {
+    // A saga endpoint has no method: its implementation is generated (`spec/platform.md` section 18).
+    for ep in svc.endpoints.iter().filter(|e| !crate::sagas::is_saga(e)) {
         endpoints::method_docs(w, ep);
         block::transition_docs(w, ep);
         crate::conditional::version_docs(w, ep);
@@ -287,7 +298,13 @@ fn hooks_trait(
         crate::platform::capture_hook(w);
     }
     if n.idempotency {
-        idempotency_hooks(w, n, typed);
+        idempotency_hooks(w);
+    }
+    if n.caller {
+        idempotency_caller_hook(w, typed);
+    }
+    if let Some(clients) = &n.sagas {
+        saga_hooks(w, clients);
     }
     if reads_flags {
         crate::flags::hooks(w);
@@ -375,6 +392,7 @@ fn dispatch(w: &mut CodeWriter, tree: &Tree<'_>, svc: &Service, n: &Needs, typed
     // The test handler of a service with endpoint rules reaches into its dispatch.
     let vis = if block::has_block(svc)
         || n.idempotency
+        || n.caller
         || crate::flags::svc_reads_flags(tree, svc)
         || crate::platform::svc_uses(tree.ir, svc)
     {
@@ -382,6 +400,10 @@ fn dispatch(w: &mut CodeWriter, tree: &Tree<'_>, svc: &Service, n: &Needs, typed
     } else {
         ""
     };
+    if svc.endpoints.iter().all(crate::sagas::is_saga) {
+        // A service of sagas only has no method to call: its implementation is generated.
+        w.line("#[allow(dead_code)]");
+    }
     w.line(format!("{vis}service: S,"));
     w.line(format!("{vis}hooks: H,"));
     if loaders {
@@ -454,8 +476,11 @@ fn dispatch(w: &mut CodeWriter, tree: &Tree<'_>, svc: &Service, n: &Needs, typed
     if n.limits {
         crate::platform::limit_forwards(w, svc, (n.address, n.caller), typed);
     }
-    if n.idempotency {
+    if n.idempotency || n.caller {
         idempotency_forwards(w, n, typed);
+    }
+    if n.sagas.is_some() {
+        saga_forwards(w, tree, svc);
     }
     auth_forwards(w, n, typed);
     call_methods(w, tree, svc);
@@ -692,7 +717,7 @@ fn call_methods(w: &mut CodeWriter, tree: &Tree<'_>, svc: &Service) {
         .endpoints
         .iter()
         .enumerate()
-        .filter(|(_, e)| endpoints::kind(e) == Kind::Http)
+        .filter(|(_, e)| endpoints::kind(e) == Kind::Http && !crate::sagas::is_saga(e))
         .collect();
     w.open(format!("async fn call(&self, endpoint: usize, {args}, ctx: &veld::server::RequestContext) -> Result<serde_json::Value, veld::Error>"));
     if http.is_empty() {
@@ -963,7 +988,7 @@ fn handler(w: &mut CodeWriter, tree: &Tree<'_>, svc: &Service, n: &Needs) {
 /// The members of the hooks of a service with an `@idempotent` endpoint: the store, and the caller
 /// text when a key is scoped to the caller. The types require them, so a server without them does
 /// not build (`spec/rules.md` section 11.12).
-fn idempotency_hooks(w: &mut CodeWriter, n: &Needs, typed: Option<&str>) {
+fn idempotency_hooks(w: &mut CodeWriter) {
     w.blank();
     w.line("/// The store of the idempotency keys of the `@idempotent` endpoints. Implement");
     w.line("/// `veld::idempotency::IdempotencyStore` over your database, or use");
@@ -972,15 +997,53 @@ fn idempotency_hooks(w: &mut CodeWriter, n: &Needs, typed: Option<&str>) {
     w.blank();
     w.line("/// The store the `@idempotent` endpoints use.");
     w.line("fn idempotency_store(&self) -> &Self::IdempotencyStore;");
-    if n.caller {
-        let principal = typed.map_or_else(|| "veld::server::Principal".to_string(), str::to_string);
-        w.blank();
-        w.line("/// The text that tells callers apart: the scope of an idempotency key includes it, so that one");
-        w.line("/// caller's key never replays another caller's answer. Two callers must not give the same text.");
-        w.line(format!(
-            "fn idempotency_caller(&self, principal: &{principal}, ctx: &veld::server::RequestContext) -> String;"
-        ));
-    }
+}
+
+/// The caller hook of an endpoint whose keys are scoped to the caller (a saga included).
+fn idempotency_caller_hook(w: &mut CodeWriter, typed: Option<&str>) {
+    let principal = typed.map_or_else(|| "veld::server::Principal".to_string(), str::to_string);
+    w.blank();
+    w.line("/// The text that tells callers apart: the scope of an idempotency key includes it, so that one");
+    w.line("/// caller's key never replays another caller's answer. Two callers must not give the same text.");
+    w.line(format!(
+        "fn idempotency_caller(&self, principal: &{principal}, ctx: &veld::server::RequestContext) -> String;"
+    ));
+}
+
+/// The members of the hooks of a service with a saga (`spec/targets/rust.md` section 20): the
+/// store, the clients of the services its steps call, the hook of a stuck saga and the time.
+fn saga_hooks(w: &mut CodeWriter, clients: &str) {
+    w.blank();
+    w.line("/// The store of the sagas of the service (`spec/platform.md` section 18): the record of the key of");
+    w.line("/// each saga endpoint. Implement `veld::sagas::SagaStore` over your database, or use");
+    w.line("/// `veld::sagas::MemorySagaStore` in tests.");
+    w.line("type SagaStore: veld::sagas::SagaStore;");
+    w.blank();
+    w.line("/// The store the saga endpoints use.");
+    w.line("fn saga_store(&self) -> &Self::SagaStore;");
+    w.blank();
+    w.line("/// The transport of the clients the steps call through.");
+    w.line("type SagaTransport: veld::client::Transport;");
+    w.blank();
+    w.line("/// The clients of the services the steps call, with the application's own credentials: a step is");
+    w.line("/// never called with the caller's, because a saga that is resumed after a crash has none. Build them");
+    w.line("/// with `runtime_config::clients`. An application whose step services scope keys by caller must give");
+    w.line("/// these clients one stable identity.");
+    w.line(format!(
+        "fn saga_clients(&self) -> &crate::runtime_config::{clients}<Self::SagaTransport>;"
+    ));
+    w.blank();
+    w.line("/// Called once when a saga ends `stuck`: a compensation failed for good and a person is needed.");
+    w.line("/// The state stays in the store. The default does nothing.");
+    w.line("fn on_saga_stuck<'a>(&'a self, _state: &'a veld::sagas::SagaState) -> impl std::future::Future<Output = ()> + Send + 'a {");
+    w.line("    async {}");
+    w.line("}");
+    w.blank();
+    w.line("/// The clock, the wait between two attempts and the limit of one call of the orchestrator. The");
+    w.line("/// default is the real time; a test gives one that waits for nothing.");
+    w.open("fn saga_time(&self) -> &dyn veld::sagas::SagaTime");
+    w.line("&veld::sagas::REAL_TIME");
+    w.close();
 }
 
 /// `conditional` of a dispatch: what each endpoint owes to `@version` and `@idempotent`.
@@ -1030,6 +1093,9 @@ fn idempotency_forwards(w: &mut CodeWriter, n: &Needs, typed: Option<&str>) {
         };
         w.close().blank();
     }
+    if !n.idempotency {
+        return;
+    }
     w.open("fn idem_begin<'a>(&'a self, _endpoint: usize, scope: &'a str, key: &'a str, fingerprint: &'a str, _ctx: &'a veld::server::RequestContext) -> impl std::future::Future<Output = Result<veld::idempotency::Begin, veld::Error>> + Send + 'a");
     w.line("veld::idempotency::IdempotencyStore::begin(self.hooks.idempotency_store(), scope, key, fingerprint)");
     w.close().blank();
@@ -1040,5 +1106,36 @@ fn idempotency_forwards(w: &mut CodeWriter, n: &Needs, typed: Option<&str>) {
     w.line(
         "veld::idempotency::IdempotencyStore::release(self.hooks.idempotency_store(), scope, key)",
     );
+    w.close().blank();
+}
+
+/// `saga_endpoint` and `saga_start` of a dispatch: the saga endpoints of the service, and the
+/// orchestrator of its generated module.
+fn saga_forwards(w: &mut CodeWriter, tree: &Tree<'_>, svc: &Service) {
+    let module = format!(
+        "{}::{}::{}",
+        tree.root,
+        tree.pkg_mod(svc.package),
+        crate::sagas::sagas_mod(svc)
+    );
+    let host = format!("{}Sagas", service_type(svc));
+    let indexes: Vec<String> = svc
+        .endpoints
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| crate::sagas::is_saga(e))
+        .map(|(i, _)| i.to_string())
+        .collect();
+    w.open("fn saga_endpoint(&self, endpoint: usize) -> bool");
+    w.line(format!("[{}].contains(&endpoint)", indexes.join(", ")));
+    w.close().blank();
+    w.line("#[allow(clippy::manual_async_fn)]");
+    w.open("fn saga_start<'a>(&'a self, endpoint: usize, new: veld::sagas::NewSaga) -> impl std::future::Future<Output = Result<veld::sagas::Reply, veld::Error>> + Send + 'a");
+    w.open("async move");
+    w.line(format!("let host = {module}::{host}(&self.hooks);"));
+    w.line(format!(
+        "veld::sagas::start(&host, &{module}::SAGAS, endpoint, new).await"
+    ));
+    w.close();
     w.close().blank();
 }

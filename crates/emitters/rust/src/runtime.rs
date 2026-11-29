@@ -123,6 +123,10 @@ pub struct Features {
     /// A served service reaches a model with `@retain` (`spec/platform.md` section 23): the crate
     /// has `src/retention.rs`.
     pub retention: bool,
+    /// A served service has a `saga` endpoint (`spec/platform.md` sections 17 and 18):
+    /// `src/veld/sagas.rs` (the orchestrator) is emitted and the `// @if sagas` regions of the
+    /// server core are kept. Implies `idempotency` and `client`.
+    pub sagas: bool,
 }
 
 impl Features {
@@ -158,6 +162,7 @@ impl Features {
             "flags" => self.flags,
             "rollout_endpoint" => self.rollout && self.endpoint_rules,
             "rules_plain" => self.rules && !self.rollout,
+            "sagas" => self.sagas,
             _ => false,
         }
     }
@@ -205,6 +210,7 @@ impl Features {
             "split" => self.idempotency || (self.timeouts && self.server),
             "reqwest" => self.reqwest,
             "ureq" => self.ureq,
+            "sagas" => self.sagas,
             _ => false,
         }
     }
@@ -252,6 +258,7 @@ const EVENTS: &str = include_str!("../runtime/events.rs");
 const PAGE: &str = include_str!("../runtime/page.rs");
 const PLATFORM: &str = include_str!("../runtime/platform.rs");
 const REGEX: &str = include_str!("../runtime/regex.rs");
+const SAGAS: &str = include_str!("../runtime/sagas.rs");
 const SCHEMA: &str = include_str!("../runtime/schema.rs");
 const SERVER: &str = include_str!("../runtime/server.rs");
 const SPEC: &str = include_str!("../runtime/spec.rs");
@@ -286,6 +293,7 @@ pub fn mod_rs(f: &Features) -> String {
         ("platform", f.platform()),
         ("regex", true),
         ("rules", f.rules),
+        ("sagas", f.sagas),
         ("schema", true),
         ("server", f.server),
         ("spec", true),
@@ -348,6 +356,7 @@ pub fn emit(files: &mut FileSet, f: &Features) -> Result<(), Vec<GenDiagnostic>>
     put("src/veld/rules/instant.rs", RULES_INSTANT, f.rules)?;
     put("src/veld/rules/num.rs", RULES_NUM, f.rules)?;
     put("src/veld/rules/text.rs", RULES_TEXT, f.rules)?;
+    put("src/veld/sagas.rs", SAGAS, f.sagas)?;
     put("src/veld/schema.rs", SCHEMA, true)?;
     put("src/veld/server.rs", SERVER, f.server)?;
     put("src/veld/spec.rs", SPEC, true)?;

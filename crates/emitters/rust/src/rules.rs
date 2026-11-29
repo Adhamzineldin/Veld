@@ -1189,3 +1189,40 @@ fn derived_statement(w: &mut CodeWriter, ctx: &Ctx<'_, '_>, d: &Decl, f: &Field,
 pub(crate) mod reach;
 #[cfg(test)]
 mod tests;
+
+/// The code of an argument of a saga call, as an expression that yields the typed JSON of the
+/// value (`serde_json::Value`) and ends in `?`: a plain path is serialised as it is, anything else
+/// is computed by the rules runtime and converted to the type `target` of the parameter or field
+/// it is for (`spec/platform.md` section 18).
+///
+/// # Errors
+/// What the printer cannot express.
+pub(crate) fn saga_expr(
+    ctx: &Ctx<'_, '_>,
+    scope: Scope,
+    expr: &Expr,
+    target: &Type,
+) -> Result<String, String> {
+    let mut printer = RustPrinter::for_block(ctx, scope);
+    if let Some(place) = printer.raw_place(expr) {
+        return Ok(if place.contains("vr::") {
+            format!("veld::sagas::computed((|| -> vr::Res<_> {{ Ok(&{place}) }})())?")
+        } else {
+            format!("veld::sagas::typed(&{place})?")
+        });
+    }
+    let mut printed = print_expr(&mut printer, expr);
+    let to = ExprType::Type(target.clone());
+    if printer.kind(&expr.t) != printer.kind(&to) {
+        printed = printer.widen(printed, &expr.t, &to);
+    }
+    if let Some(what) = printer.unsupported.first() {
+        return Err(what.clone());
+    }
+    let form = printer
+        .field_form(target, &printed)
+        .ok_or_else(|| "a value of this type is not supported".to_string())?;
+    Ok(format!(
+        "veld::sagas::computed((|| -> vr::Res<_> {{ Ok({form}) }})())?"
+    ))
+}
