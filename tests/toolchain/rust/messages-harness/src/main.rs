@@ -26,11 +26,15 @@ use bookings_server::bookings::bookings_server::{
     BookingsFactLoaders, BookingsHandler, BookingsHooks, BookingsService, PayFacts, PayRequest,
 };
 use bookings_server::bookings::intake_server::{IntakeHandler, IntakeHooks, IntakeRequest, IntakeService};
+use bookings_server::bookings::notes_server::{
+    AddNoteFacts, AddNoteRequest, NotesDispatch, NotesFactLoaders, NotesHandler, NotesHooks, NotesService,
+};
 use bookings_server::bookings::tickets_server::{
     CloseFacts, CloseRequest, TicketsFactLoaders, TicketsHandler, TicketsHooks, TicketsService,
 };
 use bookings_server::bookings::veld_messages::CATALOGS;
 use bookings_server::veld::messages as server_messages;
+use bookings_server::veld::idempotency::MemoryIdempotencyStore;
 use bookings_server::veld::rules::{RuleEvent, Transition};
 use bookings_server::veld::server::{Body, Handler, Request, RequestContext, Response};
 use bookings_server::veld::Error;
@@ -48,6 +52,8 @@ struct World {
     events: Mutex<Vec<RuleEvent>>,
     /// The ticket the loader of `close` finds.
     ticket: Mutex<Ticket>,
+    /// The idempotency keys of `Notes`.
+    store: MemoryIdempotencyStore,
 }
 
 fn user() -> User {
@@ -115,7 +121,27 @@ impl TicketsFactLoaders for Impl {
     }
 }
 
+impl NotesService for Impl {
+    async fn add_note(&self, _r: AddNoteRequest, facts: AddNoteFacts, _version: Option<i64>, _c: &RequestContext) -> Result<Booking, Error> {
+        Ok(facts.booking)
+    }
+}
+
+impl NotesFactLoaders for Impl {
+    async fn booking(&self, _key: String, _ctx: &RequestContext) -> Result<Option<Booking>, Error> {
+        Ok(Some(self.0.booking.lock().unwrap().clone()))
+    }
+}
+
 struct Hooks(Arc<World>);
+
+impl NotesHooks for Hooks {
+    type IdempotencyStore = MemoryIdempotencyStore;
+
+    fn idempotency_store(&self) -> &MemoryIdempotencyStore {
+        &self.0.store
+    }
+}
 
 impl BookingsHooks for Hooks {
     async fn auth_bearer<'a>(&'a self, token: &'a str, _ctx: &'a RequestContext) -> Option<User> {
@@ -147,12 +173,16 @@ struct Servers {
     bookings: Handler<bookings_server::bookings::bookings_server::BookingsDispatch<Impl, Hooks, Impl>>,
     intake: Handler<bookings_server::bookings::intake_server::IntakeDispatch<Impl, Hooks>>,
     tickets: Handler<bookings_server::bookings::tickets_server::TicketsDispatch<Impl, Hooks, Impl>>,
+    notes: Handler<NotesDispatch<Impl, Hooks, Impl>>,
 }
 
 struct Answer {
     status: u16,
     language: Option<String>,
     doc: Value,
+    /// The bytes of the body, and whether the answer is a replay (`Veld-Idempotent-Replay`).
+    body: Vec<u8>,
+    replayed: bool,
 }
 
 impl Servers {
@@ -165,20 +195,35 @@ impl Servers {
             headers.push(("accept-language".into(), l.into()));
         }
         headers.extend(extra.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())));
+        self.dispatch(method, path, body, headers).await
+    }
+
+    /// A request with exactly these headers (and a JSON body): for an endpoint without auth.
+    async fn send_raw(&self, method: &str, path: &str, body: Value, headers: &[(&str, &str)]) -> Answer {
+        let mut all = vec![("content-type".to_string(), "application/json".to_string())];
+        all.extend(headers.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())));
+        self.dispatch(method, path, body, all).await
+    }
+
+    async fn dispatch(&self, method: &str, path: &str, body: Value, headers: Vec<(String, String)>) -> Answer {
         let req = Request { method: method.into(), path: path.into(), query: String::new(), headers, body: body.to_string().into_bytes() };
         let resp: Response = match self.bookings.handle(req.clone()).await {
             Some(r) => r,
             None => match self.tickets.handle(req.clone()).await {
                 Some(r) => r,
-                None => self.intake.handle(req).await.expect("a route"),
+                None => match self.notes.handle(req.clone()).await {
+                    Some(r) => r,
+                    None => self.intake.handle(req).await.expect("a route"),
+                },
             },
         };
-        let doc = match &resp.body {
-            Body::Bytes(bytes) => serde_json::from_slice(bytes).unwrap_or(Value::Null),
-            _ => Value::Null,
+        let bytes = match &resp.body {
+            Body::Bytes(bytes) => bytes.clone(),
+            _ => Vec::new(),
         };
-        let language = resp.headers.iter().find(|(k, _)| k == "content-language").map(|(_, v)| v.clone());
-        Answer { status: resp.status, language, doc }
+        let doc = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        let header = |name: &str| resp.headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+        Answer { status: resp.status, language: header("content-language"), doc, body: bytes, replayed: header("veld-idempotent-replay").is_some() }
     }
 }
 
@@ -494,6 +539,39 @@ async fn keys_of_clauses(s: &Servers, world: &World, ar: &BTreeMap<String, BTree
     assert_eq!(a.status, 200, "{:?}", a.doc);
 }
 
+/// A replayed idempotent answer is the one that was stored, in the language of the request that stored
+/// it: the replay of a `422` stored for `ar` is the same bytes for `pt-br` and for no language, and
+/// it keeps its `Content-Language`; it is not written again for the language of the replaying request.
+async fn a_replay_is_the_answer_that_was_stored(s: &Servers, cat: &BTreeMap<String, BTreeMap<String, String>>) {
+    let note = |language: Option<&'static str>, key: &'static str| async move {
+        let mut headers = vec![("idempotency-key", key)];
+        if let Some(l) = language {
+            headers.push(("accept-language", l));
+        }
+        s.send_raw("POST", &format!("/notes/{ID}"), json!({ "amount": "0" }), &headers).await
+    };
+    let first = note(Some("ar"), "k1").await;
+    assert_eq!(first.status, 422, "{:?}", first.doc);
+    assert_eq!(violation_key(&first.doc, 0), "bookings/Notes.addNote.require");
+    assert_eq!(violation_text(&first.doc, 0), text_of(cat, "ar", "bookings/Notes.addNote.require"));
+    assert_eq!(first.language.as_deref(), Some("ar"));
+    assert!(!first.replayed);
+    for language in [Some("pt-br"), None, Some("fr")] {
+        let again = note(language, "k1").await;
+        assert!(again.replayed, "{language:?}: the answer is a replay");
+        assert_eq!(again.body, first.body, "{language:?}: the bytes that were stored");
+        assert_eq!(again.language.as_deref(), Some("ar"), "{language:?}: the language it was stored in");
+    }
+    // A key of its own, stored with no language and replayed for one: the contract's text stays.
+    let first = note(None, "k2").await;
+    assert_eq!(violation_text(&first.doc, 0), "The note must be positive");
+    assert_eq!(first.language, None);
+    let again = note(Some("pt-br"), "k2").await;
+    assert!(again.replayed);
+    assert_eq!(again.body, first.body, "not written again for pt-br");
+    assert_eq!(again.language, None);
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -507,15 +585,18 @@ async fn main() {
         status: Mutex::new(None),
         events: Mutex::new(Vec::new()),
         ticket: Mutex::new(ticket()),
+        store: MemoryIdempotencyStore::new(),
     });
     let servers = Servers {
         bookings: BookingsHandler::create(Impl(world.clone()), Hooks(world.clone()), Impl(world.clone()), None).unwrap(),
         intake: IntakeHandler::create(Impl(world.clone()), Hooks(world.clone()), None).unwrap(),
         tickets: TicketsHandler::create(Impl(world.clone()), Hooks(world.clone()), Impl(world.clone()), None).unwrap(),
+        notes: NotesHandler::create(Impl(world.clone()), Hooks(world.clone()), Impl(world.clone()), None).unwrap(),
     };
     invariants(&servers, &world, &catalogs).await;
     statements(&servers, &world, &catalogs).await;
     keys_of_clauses(&servers, &world, &catalogs).await;
+    a_replay_is_the_answer_that_was_stored(&servers, &catalogs).await;
     the_client().await;
     println!("messages http ok");
 }

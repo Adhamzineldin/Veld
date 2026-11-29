@@ -32,10 +32,10 @@ fn catalog_files() -> Vec<CatalogFile> {
         .filter(|p| p.extension().is_some_and(|x| x == "toml"))
         .map(|p| CatalogFile {
             name: p.file_name().unwrap().to_str().unwrap().to_owned(),
-            text: if p.file_name().is_some_and(|n| n == "ar.toml") {
-                format!("{}\n{KEYS_AR}", read(&p))
-            } else {
-                read(&p)
+            text: match p.file_name().and_then(|n| n.to_str()) {
+                Some("ar.toml") => format!("{}\n{KEYS_AR}", read(&p)),
+                Some("pt-br.toml") => format!("{}\n{KEYS_PT}", read(&p)),
+                _ => read(&p),
             },
         })
         .collect();
@@ -87,8 +87,26 @@ service Tickets at \"/tickets\" {
 }
 ";
 
-/// What the catalog `ar` says of the second `Twin` clause: the first has no text in it.
-const KEYS_AR: &str = "\"bookings/Twin.forbid2\" = \"the second twin\"\n";
+/// An idempotent endpoint whose `require` fails after the key is held: its `422` is stored, and the
+/// replay of it must be the answer that was stored, in the language it was stored in.
+const REPLAY: &str = "
+@auth(none)
+service Notes at \"/notes\" {
+  @idempotent
+  post \"/{id}\" addNote(id: uuid, body: Payment) -> Booking {
+    fact booking: Booking = id
+    require body.amount > 0
+      message \"The note must be positive\"
+  }
+}
+";
+
+/// What the catalog `ar` says of the second `Twin` clause (the first has no text in it) and of the
+/// `require` of `addNote`.
+const KEYS_AR: &str = "\"bookings/Twin.forbid2\" = \"the second twin\"\n\"bookings/Notes.addNote.require\" = \"ar: positive\"\n";
+
+/// What the catalog `pt-br` says of the `require` of `addNote`.
+const KEYS_PT: &str = "\"bookings/Notes.addNote.require\" = \"pt: positivo\"\n";
 
 fn compile_member(text: String, package: &str, files: Vec<CatalogFile>) -> Ir {
     let catalogs: Catalogs = if files.is_empty() {
@@ -130,7 +148,7 @@ fn compile_member(text: String, package: &str, files: Vec<CatalogFile>) -> Ir {
 
 fn workspace_ir(with_catalogs: bool) -> Ir {
     let text = format!(
-        "{}{INTAKE}{KEYS}",
+        "{}{INTAKE}{KEYS}{REPLAY}",
         read(&workspace().join("contracts/bookings.veld"))
     );
     compile_member(
@@ -270,6 +288,23 @@ fn a_denial_carries_the_clause_that_denied() {
     assert!(!policies.contains("Denied"));
 }
 
+/// A replayed idempotent answer is the one that was stored (`spec/platform.md` section 22): the
+/// server stores the answer as it is sent, with its language, and the replay is not written again.
+#[test]
+fn a_stored_answer_is_stored_as_sent_and_replayed_as_stored() {
+    let files = server(&workspace_ir(true));
+    let core = text(&files, "src/veld/server.rs");
+    for word in [
+        "fn stored_as_sent(",
+        "let answer = self.stored_as_sent(&resp, ctx);",
+        "language: find(\"content-language\"),",
+        "k == \"veld-idempotent-replay\" || k == \"content-language\"",
+    ] {
+        assert!(core.contains(word), "`{word}` is missing");
+    }
+    assert!(text(&files, "src/veld/idempotency.rs").contains("pub language: Option<String>"));
+}
+
 /// A contract without catalogs has none of the words, in any file, and is what it was.
 #[test]
 fn a_contract_without_catalogs_has_none_of_the_words() {
@@ -303,6 +338,8 @@ fn a_contract_without_catalogs_has_none_of_the_words() {
                 "with_keys",
                 "fn localized",
                 "content-language",
+                "stored_as_sent",
+                "pub language: Option<String>",
             ] {
                 assert!(!body.contains(word), "{what}: `{word}` in {path}");
             }

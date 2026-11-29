@@ -26,6 +26,11 @@ pub struct StoredAnswer {
     pub content_type: Option<String>,
     pub etag: Option<String>,
     pub location: Option<String>,
+    // @if messages_server
+    /// The `Content-Language` of the answer, when a message of it came from a catalog
+    /// (`spec/platform.md` section 22): a replay is written in the language it was stored in.
+    pub language: Option<String>,
+    // @end
 }
 
 /// What the store says about a key (`spec/rules.md` section 11.12).
@@ -331,6 +336,9 @@ fn seeded_answer(
                 content_type: Some("application/problem+json".to_string()),
                 etag: None,
                 location: None,
+                // @if messages_server
+                language: None,
+                // @end
             })
         }
         None => {
@@ -350,6 +358,9 @@ fn seeded_answer(
                 content_type: (!data.is_null()).then_some("application/json".to_string()),
                 etag,
                 location: None,
+                // @if messages_server
+                language: None,
+                // @end
             })
         }
     }
