@@ -59,6 +59,9 @@ pub fn describe(a: &Analysis, f: &Found) -> Option<String> {
             endpoint,
             index,
         } => param_hover(ix, *service, *endpoint, *index),
+        What::Flow { decl, flow } => crate::hover_platform::flow_hover(a, *decl, *flow),
+        What::Flag(name) => Some(crate::hover_platform::flag_hover(a, name)),
+        What::Service(s) => crate::hover::service_hover(ix, *s),
         What::Lambda(l) => Some(format!(
             "```veld\n{}: {}\n```\nThe variable of the lambda: it stands for each element of the list in turn.",
             l.name,
@@ -245,6 +248,11 @@ fn local_hover(a: &Analysis, l: &Local) -> Option<String> {
                 l.name, p.name.name
             ))
         }
+        LocalKind::Step {
+            service,
+            endpoint,
+            step,
+        } => crate::hover_platform::step_hover(a, (*service, *endpoint, *step), l),
         LocalKind::Now => words::word("now").map(words::describe),
         LocalKind::Result => Some(format!(
             "```veld\nresult: {ty}\n```\nThe success value of the endpoint, in an `ensure`.\n"

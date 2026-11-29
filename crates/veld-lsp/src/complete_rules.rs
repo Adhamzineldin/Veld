@@ -33,7 +33,7 @@ pub(crate) fn word_item(w: &Word) -> CompletionItem {
     i
 }
 
-fn words_items(names: &[&str]) -> Vec<CompletionItem> {
+pub(crate) fn words_items(names: &[&str]) -> Vec<CompletionItem> {
     words::statement_words(names)
         .into_iter()
         .map(word_item)
@@ -41,7 +41,7 @@ fn words_items(names: &[&str]) -> Vec<CompletionItem> {
 }
 
 /// Words that cannot end an operand.
-fn is_operator_word(t: &Tk) -> bool {
+pub(crate) fn is_operator_word(t: &Tk) -> bool {
     t.is_word()
         && matches!(
             t.text.as_str(),
@@ -63,7 +63,7 @@ fn is_operator_word(t: &Tk) -> bool {
 }
 
 /// True when the token can end a value: a name, a literal or a closing bracket.
-fn ends_operand(t: &Tk) -> bool {
+pub(crate) fn ends_operand(t: &Tk) -> bool {
     match t.k {
         K::Word => !is_operator_word(t),
         K::Num | K::Str => true,
@@ -72,7 +72,7 @@ fn ends_operand(t: &Tk) -> bool {
 }
 
 /// `a.b.c` read backwards from the token before `end`.
-fn path_before(toks: &[Tk], end: usize) -> Option<Vec<String>> {
+pub(crate) fn path_before(toks: &[Tk], end: usize) -> Option<Vec<String>> {
     let mut segs = Vec::new();
     let mut i = end;
     loop {
@@ -92,7 +92,7 @@ fn path_before(toks: &[Tk], end: usize) -> Option<Vec<String>> {
 }
 
 /// The value of the path `segs`, read in `scope`.
-fn resolve_segs(ix: &Index, scope: &Scope, lams: &[Lambda], segs: &[String]) -> Val {
+pub(crate) fn resolve_segs(ix: &Index, scope: &Scope, lams: &[Lambda], segs: &[String]) -> Val {
     let Some((first, rest)) = segs.split_first() else {
         return Val::unknown();
     };
@@ -123,6 +123,7 @@ impl Cx<'_> {
             }
             Frame::Decl { kw, name } if kw == "enum" => self.in_enum(&s, &name),
             Frame::Endpoint { service, name } => self.in_endpoint(&s, &service, &name),
+            Frame::Saga { service, name } => self.in_saga(&s, &service, &name),
             Frame::Payload { error } => self.in_payload(&s, &error),
             Frame::Policy { name } => self.in_policy(&s, &name),
             Frame::Example => self.in_example(&s),
@@ -161,7 +162,7 @@ impl Cx<'_> {
 
     /// The items for an expression whose tokens end the text before the cursor. `from` is the
     /// index of the first token of the expression; `ops` are the words that may follow it.
-    fn expr_items(
+    pub(crate) fn expr_items(
         &self,
         s: &Site,
         scope: &Scope,
@@ -181,7 +182,12 @@ impl Cx<'_> {
         }
     }
 
-    fn after_dot(&self, s: &Site, scope: &Scope, lams: &[Lambda]) -> Vec<CompletionItem> {
+    pub(crate) fn after_dot(
+        &self,
+        s: &Site,
+        scope: &Scope,
+        lams: &[Lambda],
+    ) -> Vec<CompletionItem> {
         let ix = self.ix();
         let dot = s.toks.len().saturating_sub(1);
         let prev = dot.checked_sub(1).and_then(|p| s.toks.get(p));
@@ -253,6 +259,7 @@ impl Cx<'_> {
                 LocalKind::Fact { .. } => (CompletionItemKind::VARIABLE, "fact"),
                 LocalKind::Principal { .. } => (CompletionItemKind::VARIABLE, "the caller"),
                 LocalKind::Now | LocalKind::Result => (CompletionItemKind::VARIABLE, "built-in"),
+                LocalKind::Step { .. } => (CompletionItemKind::VARIABLE, "step"),
             };
             let mut i = item(&l.name, kind, Some(&format!("{what}: {}", l.val.show(ix))));
             i.sort_text = Some(format!("0{}", l.name));
@@ -289,7 +296,7 @@ impl Cx<'_> {
 
     // ---- scopes ------------------------------------------------------------------------
 
-    fn endpoint_ref(&self, service: &str, endpoint: &str) -> Option<(usize, usize)> {
+    pub(crate) fn endpoint_ref(&self, service: &str, endpoint: &str) -> Option<(usize, usize)> {
         let ix = self.ix();
         let si = ix
             .services
@@ -302,7 +309,7 @@ impl Cx<'_> {
         Some((si, ei))
     }
 
-    fn endpoint_scope_at(&self, service: &str, endpoint: &str, phase: Phase) -> Scope {
+    pub(crate) fn endpoint_scope_at(&self, service: &str, endpoint: &str, phase: Phase) -> Scope {
         match self.endpoint_ref(service, endpoint) {
             Some((si, ei)) => endpoint_scope(self.ix(), si, ei, phase),
             None => Scope {
@@ -316,18 +323,26 @@ impl Cx<'_> {
 
     fn in_record(&self, s: &Site, name: &str) -> Option<Vec<CompletionItem>> {
         let st = s.stmt_toks();
+        if !s.line_start
+            && let Some(found) = self.derived_items(s, name)
+        {
+            return Some(found);
+        }
         if s.first() != Some("rule") {
             // A field line: nothing to complete, but a new line may start a rule.
             return s.line_start.then(|| words_items(&["rule"]));
         }
         if s.line_start && st.last().is_some_and(ends_operand) && s.opens.is_empty() {
             let mut out = words_items(&["rule"]);
-            out.extend(operator_items(&["message"]));
+            out.extend(operator_items(&["message", "when"]));
             return Some(out);
         }
         let Some(colon) = st.iter().position(|t| t.is(":")) else {
             return Some(Vec::new());
         };
+        if let Some(found) = self.flag_tail(st, false) {
+            return Some(found);
+        }
         if st.iter().skip(colon).any(|t| t.is("message")) {
             return Some(Vec::new());
         }
@@ -343,7 +358,7 @@ impl Cx<'_> {
             },
             |d| rule_scope(ix, d),
         );
-        Some(self.expr_items(s, &scope, s.stmt + colon + 1, &["message"]))
+        Some(self.expr_items(s, &scope, s.stmt + colon + 1, &["message", "when"]))
     }
 
     // ---- state machines -----------------------------------------------------------------
@@ -353,6 +368,12 @@ impl Cx<'_> {
         let (Some(first), Some(last)) = (st.first(), st.last()) else {
             return s.line_start.then(|| words_items(&["flow", "final"]));
         };
+        if first.is("flow")
+            && !s.line_start
+            && let Some(found) = self.flow_tail(s, st)
+        {
+            return Some(found);
+        }
         let wants_state = match first.text.as_str() {
             "flow" => last.is("flow") || last.is("->"),
             "final" => last.is("final") || last.is(","),
@@ -384,11 +405,16 @@ impl Cx<'_> {
         if s.line_start && complete {
             let mut out = words_items(&words);
             out.extend(operator_items(if first == "require" {
-                &["else", "message"]
+                &["else", "message", "when"]
             } else {
-                &["message"]
+                &["message", "when"]
             }));
             return Some(out);
+        }
+        if matches!(first, "require" | "ensure")
+            && let Some(found) = self.flag_tail(st, false)
+        {
+            return Some(found);
         }
         let from = s.stmt + 1;
         Some(match first {
@@ -396,7 +422,7 @@ impl Cx<'_> {
             "require" => self.require_items(s, service, endpoint, from),
             "ensure" => {
                 let scope = self.endpoint_scope_at(service, endpoint, Phase::Ensure);
-                self.statement_expr(s, &scope, from, &["message"])
+                self.statement_expr(s, &scope, from, &["message", "when"])
             }
             "allow" => self.allow_items(s, service, endpoint),
             "transition" => self.transition_items(s, service, endpoint),
@@ -435,13 +461,13 @@ impl Cx<'_> {
             return match after.last() {
                 None => self.error_items(service, endpoint),
                 Some(t) if t.is_word() && !t.is("message") && after.len() == 1 => {
-                    operator_items(&["message"])
+                    operator_items(&["message", "when"])
                 }
                 Some(_) => Vec::new(),
             };
         }
         let scope = self.endpoint_scope_at(service, endpoint, Phase::Require);
-        self.statement_expr(s, &scope, from, &["else", "message"])
+        self.statement_expr(s, &scope, from, &["else", "message", "when"])
     }
 
     fn fact_items(&self, s: &Site, service: &str, endpoint: &str) -> Vec<CompletionItem> {
@@ -486,6 +512,12 @@ impl Cx<'_> {
         let ix = self.ix();
         let st = s.stmt_toks();
         let scope = self.endpoint_scope_at(service, endpoint, Phase::Require);
+        if let Some(found) = self.flag_tail(st, false) {
+            return found;
+        }
+        if let Some(found) = self.transition_tail(s, st, &scope) {
+            return found;
+        }
         let Some(colon) = st.iter().position(|t| t.is(":")) else {
             // The path: a fact, then fields.
             let toks = s.toks.get(s.stmt + 1..).unwrap_or(&[]);
@@ -504,11 +536,14 @@ impl Cx<'_> {
         let val = resolve_segs(ix, &scope, &[], &segs);
         match (st.last(), val.ty.enum_decl(ix)) {
             (Some(t), Some(d)) if t.is(":") || t.is(",") || t.is("->") => variant_items(ix, &[d]),
+            (Some(t), _) if t.is_word() && st.iter().any(|x| x.is("->")) => {
+                words_items(&["since", "when"])
+            }
             (Some(_) | None, _) => Vec::new(),
         }
     }
 
-    fn operands_of(
+    pub(crate) fn operands_of(
         &self,
         scope: &Scope,
         keep: impl Fn(&scope::Local) -> bool,
@@ -561,7 +596,7 @@ impl Cx<'_> {
         };
         if s.line_start && st.last().is_some_and(ends_operand) && s.opens.is_empty() {
             let mut out = words_items(&["permit", "forbid"]);
-            out.extend(operator_items(&["message"]));
+            out.extend(operator_items(&["message", "when"]));
             return Some(out);
         }
         if !matches!(first, "permit" | "forbid") {
@@ -574,6 +609,9 @@ impl Cx<'_> {
                 Vec::new()
             });
         };
+        if let Some(found) = self.flag_tail(st, true) {
+            return Some(found);
+        }
         if st.iter().skip(when).any(|t| t.is("message")) {
             return Some(Vec::new());
         }
@@ -588,7 +626,7 @@ impl Cx<'_> {
             },
             |i| policy_scope(ix, self.file, i),
         );
-        Some(self.expr_items(s, &scope, s.stmt + when + 1, &["message"]))
+        Some(self.expr_items(s, &scope, s.stmt + when + 1, &["message", "when"]))
     }
 
     /// Every policy of the workspace, those of this package first.
@@ -666,6 +704,7 @@ impl Cx<'_> {
         }
         Some(match first.text.as_str() {
             "given" => self.given_items(st, last),
+            "expect" => self.expect_items(st),
             "as" | "at" | "ifMatch" | "key" => Vec::new(),
             _ => self.call_items(s, st, last),
         })
@@ -673,7 +712,7 @@ impl Cx<'_> {
 
     /// The words that start a line of an example: the givens and the call.
     fn example_starts(&self, after_call: bool) -> Vec<CompletionItem> {
-        let mut out = words_items(&["given", "as", "at", "ifMatch", "key"]);
+        let mut out = words_items(&["given", "as", "at", "ifMatch", "key", "expect"]);
         out.extend(self.endpoint_items(None));
         if after_call {
             out.extend(words_items(&["returns"]));
@@ -689,7 +728,12 @@ impl Cx<'_> {
 
     fn given_items(&self, st: &[Tk], last: &Tk) -> Vec<CompletionItem> {
         if st.len() == 1 {
-            return self.fact_name_items();
+            let mut out = self.fact_name_items();
+            out.extend(self.given_platform_words());
+            return out;
+        }
+        if let Some(found) = self.given_platform(st) {
+            return found;
         }
         if last.is("=") {
             return words_items(&["absent"]);
@@ -850,7 +894,7 @@ impl Cx<'_> {
     }
 }
 
-fn operator_items(ops: &[&str]) -> Vec<CompletionItem> {
+pub(crate) fn operator_items(ops: &[&str]) -> Vec<CompletionItem> {
     let mut names = vec!["in", "implies"];
     names.extend(ops);
     words_items(&names)
@@ -873,7 +917,7 @@ fn list_open(toks: &[Tk]) -> Option<usize> {
 }
 
 /// The variants of the enums `decls`, once for each name.
-fn variant_items(ix: &Index, decls: &[usize]) -> Vec<CompletionItem> {
+pub(crate) fn variant_items(ix: &Index, decls: &[usize]) -> Vec<CompletionItem> {
     let mut seen: Vec<&str> = Vec::new();
     let mut out = Vec::new();
     for &d in decls {

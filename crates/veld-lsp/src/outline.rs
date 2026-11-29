@@ -115,7 +115,46 @@ fn members(
     all
 }
 
+/// The steps of a saga, and its `timeout`, as symbols.
+fn saga_symbols(ix: &Index, lines: &LineIndex, saga: &ast::SagaDecl) -> Vec<DocumentSymbol> {
+    let call = |c: &ast::SagaCallDecl| format!("{}.{}", c.service.name, c.endpoint.name);
+    let mut out: Vec<DocumentSymbol> = saga
+        .steps
+        .iter()
+        .map(|st| {
+            let undo = st
+                .compensate
+                .as_ref()
+                .map_or(String::new(), |c| format!(", undone by {}", call(c)));
+            let detail = Some(format!("{}{undo}", call(&st.call)));
+            let spans = (st.span, st.name.span);
+            let kind = SymbolKind::FUNCTION;
+            symbol(lines, &st.name.name, detail, kind, spans, Vec::new())
+        })
+        .collect();
+    if let Some(t) = &saga.timeout {
+        let sel = Span {
+            file: t.span.file,
+            ..word_span(t.span.start, "timeout")
+        };
+        let detail = Some(one_line(ix, t.expr.span));
+        let kind = SymbolKind::CONSTANT;
+        out.push(symbol(
+            lines,
+            "timeout",
+            detail,
+            kind,
+            (t.span, sel),
+            Vec::new(),
+        ));
+    }
+    out
+}
+
 fn statement_symbols(ix: &Index, lines: &LineIndex, ep: &ast::Endpoint) -> Vec<DocumentSymbol> {
+    if let Some(saga) = &ep.saga {
+        return saga_symbols(ix, lines, saga);
+    }
     let Some(block) = &ep.block else {
         return Vec::new();
     };
@@ -163,7 +202,11 @@ fn statement_symbols(ix: &Index, lines: &LineIndex, ep: &ast::Endpoint) -> Vec<D
                 let path: Vec<&str> = t.path.iter().map(|p| p.name.as_str()).collect();
                 let from: Vec<&str> = t.from.iter().map(|p| p.name.as_str()).collect();
                 let name = format!("transition {}", path.join("."));
-                let detail = format!("{} -> {}", from.join(", "), t.to.name);
+                let since = t.since.as_ref().map_or(String::new(), |p| {
+                    let p: Vec<&str> = p.iter().map(|i| i.name.as_str()).collect();
+                    format!(" since {}", p.join("."))
+                });
+                let detail = format!("{} -> {}{since}", from.join(", "), t.to.name);
                 let sel = Span {
                     file: t.span.file,
                     ..word_span(t.span.start, "transition")
@@ -277,7 +320,11 @@ fn fields(ix: &Index, lines: &LineIndex, fs: &[ast::Field]) -> Vec<DocumentSymbo
     fs.iter()
         .map(|f| {
             let opt = if f.optional { "?" } else { "" };
-            let detail = format!("{opt}: {}", src(ix, f.ty.span));
+            let derived = f
+                .derived
+                .as_ref()
+                .map_or(String::new(), |e| format!(" = {}", one_line(ix, e.span)));
+            let detail = format!("{opt}: {}{derived}", src(ix, f.ty.span));
             let spans = (f.span, f.name.span);
             symbol(
                 lines,
@@ -369,7 +416,8 @@ fn decl_symbol(ix: &Index, lines: &LineIndex, d: &ast::Decl) -> DocumentSymbol {
                 .iter()
                 .map(|e| {
                     let m = src(ix, e.method_span).to_uppercase();
-                    let detail = Some(format!("{m} {}", e.path.value));
+                    let saga = if e.saga.is_some() { "saga " } else { "" };
+                    let detail = Some(format!("{saga}{m} {}", e.path.value));
                     let spans = (e.span, e.name.span);
                     let kids = statement_symbols(ix, lines, e);
                     symbol(lines, &e.name.name, detail, SymbolKind::METHOD, spans, kids)
@@ -486,7 +534,10 @@ fn rules_tokens(a: &Analysis, file: FileId, out: &mut Vec<Raw>) {
             0
         };
         let (ty, mods) = match &f.what {
-            What::Keyword(_) => (T_KEYWORD, 0),
+            What::Keyword(_) | What::Flow { .. } => (T_KEYWORD, 0),
+            // A flag name is a string: the grammar colours it.
+            What::Flag(_) => continue,
+            What::Service(_) => (T_TYPE, 0),
             What::Rule { .. } | What::Require { .. } | What::Ensure { .. } => {
                 let is_word = matches!(src(ix, f.span), "rule" | "require" | "ensure");
                 if is_word {
@@ -498,7 +549,9 @@ fn rules_tokens(a: &Analysis, file: FileId, out: &mut Vec<Raw>) {
             What::Local(l) => match l.kind {
                 LocalKind::Field { .. } => (T_PROPERTY, decl),
                 LocalKind::Param { .. } | LocalKind::PolicyParam { .. } => (T_PARAM, decl),
-                LocalKind::Fact { .. } | LocalKind::Principal { .. } => (T_VARIABLE, decl),
+                LocalKind::Fact { .. } | LocalKind::Principal { .. } | LocalKind::Step { .. } => {
+                    (T_VARIABLE, decl)
+                }
                 LocalKind::Now | LocalKind::Result => (T_VARIABLE, M_DEFAULT_LIBRARY),
             },
             What::Lambda(_) | What::Param { .. } => (T_PARAM, decl),
