@@ -319,6 +319,20 @@ impl<'a> Tree<'a> {
         self.flags
     }
 
+    /// Whether a flag context of the tree can have a tenant (`spec/platform.md` section 11): the
+    /// tree has flags and a service whose principal has a `@tenant` field.
+    #[must_use]
+    pub fn uses_flag_tenant(&self) -> bool {
+        self.flags
+            && self.services.iter().any(|s| {
+                self.ir
+                    .service(*s)
+                    .principal
+                    .as_ref()
+                    .is_some_and(|p| self.ir.decl(p.decl).tenant_field().is_some())
+            })
+    }
+
     /// Switches the orchestrator of sagas on for a server tree that has a saga endpoint
     /// (`spec/platform.md` section 17): the `sagas` regions of the runtime and `runtime/sagas.ts`.
     /// When an argument of a step is more than a plain path, the invariant helpers print it, so
@@ -415,6 +429,7 @@ impl<'a> Tree<'a> {
             timeouts: self.timeouts,
             slo: self.slo,
             flags: self.flags,
+            flag_tenant: self.uses_flag_tenant(),
             visibility: self.visibility,
             tenancy: self.tenancy,
             tenant_fields: self.tenant_fields,
