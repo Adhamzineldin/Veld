@@ -379,7 +379,7 @@ impl<T: Transport> Core<T> {
             .exchange(ep, &value)
             .await?
             .ok_or_else(|| Error::Transport(format!("{}: the endpoint has no response body", ep.name)))?;
-        serde_json::from_value(typed).map_err(|e| Error::Transport(format!("{}: unreadable response: {e}", ep.name)))
+        serde_json::from_value(typed).map_err(|_| Error::Transport(format!("{}: unreadable response", ep.name)))
     }
 
     /// Calls an endpoint that answers without a body.
