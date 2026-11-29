@@ -1,7 +1,6 @@
 //! Platform phase P2 through the real binary (`spec/platform.md` sections 10 to 13): `veld test`
 //! runs the pending vector contracts offline, `veld check` accepts them and lists the flags,
-//! `veld fmt` leaves them alone once formatted, `veld generate` refuses what no generator
-//! implements yet, and `veld export slo` writes OpenSLO.
+//! `veld fmt` leaves them alone once formatted, `veld generate` generates them, and `veld export slo` writes OpenSLO.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
@@ -151,24 +150,23 @@ fn check_accepts_the_contracts_and_fmt_is_stable() {
     }
 }
 
+/// The default generators implement timed edges, flags, `@timeout` and `@slo` (spec/platform.md
+/// 10 to 13): generation succeeds for each contract. `@slo` is documentation only (no code).
 #[test]
-fn a_generator_that_does_not_implement_the_features_refuses_with_e0801() {
-    for (contract, feature) in [
-        (vectors("timed.veld.pending"), "rules_timed"),
-        (vectors("flags.veld.pending"), "rules_flags"),
-        (
-            SLO.replace("@slo(p99: ms(300), errors: 0.1)\n  ", ""),
-            "timeouts",
-        ),
-        (SLO.replace("@timeout(seconds(2))\n  ", ""), "slo"),
+fn the_default_generators_implement_the_features() {
+    for contract in [
+        vectors("timed.veld.pending"),
+        vectors("flags.veld.pending"),
+        SLO.replace("@slo(p99: ms(300), errors: 0.1)\n  ", ""),
+        SLO.replace("@timeout(seconds(2))\n  ", ""),
     ] {
         let tmp = project_with(&contract);
-        veld(tmp.path())
-            .arg("generate")
-            .assert()
-            .failure()
-            .stderr(predicate::str::contains("E0801"))
-            .stderr(predicate::str::contains(feature));
+        veld(tmp.path()).arg("generate").assert().success();
+        assert!(
+            tmp.path()
+                .join("generated/server/runtime/veld.ts")
+                .is_file()
+        );
     }
 }
 
