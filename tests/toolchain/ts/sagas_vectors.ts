@@ -17,7 +17,7 @@ async function main(): Promise<void> {
   const path = process.env['VELD_SAGA_CASES'];
   assert.ok(path !== undefined, 'VELD_SAGA_CASES names the file of the cases');
   const cases = JSON.parse(readFileSync(path, 'utf8')) as SagaCase[];
-  assert.equal(cases.length, 27, 'the vector file holds 27 cases');
+  assert.equal(cases.length, 29, 'the vector file holds 29 cases');
   const failures: string[] = [];
   for (const c of cases) {
     const outcome = await runCase(c);
