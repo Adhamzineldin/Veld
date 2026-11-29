@@ -272,11 +272,5 @@ fn the_flag_context_has_the_tenant_of_the_caller() {
     if !require_javac("the_flag_context_has_the_tenant_of_the_caller") {
         return;
     }
-    run_driver(
-        "flags_tenant",
-        "FlagsTenant",
-        Role::Server,
-        "gen.b",
-        false,
-    );
+    run_driver("flags_tenant", "FlagsTenant", Role::Server, "gen.b", false);
 }
