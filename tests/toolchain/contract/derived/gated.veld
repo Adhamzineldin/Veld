@@ -21,6 +21,11 @@ policy Anything(user: User, n: int) {
   permit when n != 123456
 }
 
+// Reads the derived field inside the policy: the whole model is the argument.
+policy Whole(user: User, part: Part) {
+  permit when part.next != 123456
+}
+
 @auth(bearer)
 service Gate at "/gate" {
   post "/absent" absent(body: Part) -> 204 {
@@ -29,5 +34,9 @@ service Gate at "/gate" {
 
   post "/ratio" ratio(body: Part) -> 204 {
     allow Anything(user, 100 / body.qty)
+  }
+
+  post "/whole" whole(body: Part) -> 204 {
+    allow Whole(user, body)
   }
 }
