@@ -456,7 +456,7 @@ fn dispatch(w: &mut CodeWriter, tree: &Tree<'_>, svc: &Service, n: &Needs, typed
     }
     conditional_method(w, tree, svc);
     if crate::flags::svc_reads_flags(tree, svc) {
-        crate::flags::forwards(w);
+        crate::flags::forwards(w, tree.p1.tenancy || tree.p1.limits);
     }
     if svc.endpoints.iter().any(|e| e.slo.is_some()) {
         w.open("fn metrics(&self, metric: &veld::server::Metric)");

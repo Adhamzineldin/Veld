@@ -120,13 +120,20 @@ pub fn names_fn(w: &mut CodeWriter, tree: &Tree<'_>, svc: &Service) {
     w.close().close().blank();
 }
 
-/// `read_flags` of a dispatch: asks the provider of the hooks for each flag of the endpoint.
-pub fn forwards(w: &mut CodeWriter) {
+/// `read_flags` of a dispatch: asks the provider of the hooks for each flag of the endpoint. The
+/// context has the caller's tenant text, the text the tenant check compares, when the crate keeps
+/// the tenant of the caller (`tenant_types`); it is absent without one.
+pub fn forwards(w: &mut CodeWriter, tenant_types: bool) {
     w.open("async fn read_flags(&self, endpoint: usize, ctx: &veld::server::RequestContext) -> veld::rules::FlagView");
     w.line("let mut view = veld::rules::FlagView::new();");
     w.line("let names = flag_names(endpoint);");
     w.line("if names.is_empty() { return view; }");
-    w.line("let context = veld::flags::FlagContext { principal: ctx.principal.clone(), tenant: None, operation: ENDPOINTS[endpoint].sig.to_string() };");
+    let tenant = if tenant_types {
+        "ctx.tenant().map(veld::platform::Tenant::text)"
+    } else {
+        "None"
+    };
+    w.line(format!("let context = veld::flags::FlagContext {{ principal: ctx.principal.clone(), tenant: {tenant}, operation: ENDPOINTS[endpoint].sig.to_string() }};"));
     w.open("for name in names");
     w.open("match veld::flags::FlagProvider::is_on(self.hooks.flags(), name, &context).await");
     w.line("Ok(true) => view.insert(name, veld::rules::Reading::On),");
