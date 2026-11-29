@@ -59,7 +59,7 @@ async function main(): Promise<void> {
 
   // The boundary: exactly due, one millisecond early, a since in the future, one that cannot be read.
   const exact = put(1, since(day));
-  assert.equal((await handler(request(`/bookings/${exact}/archive`)))?.status, 200);
+  assert.equal((await handler(request(`/bookings/${exact}/archive`)))?.status, 201);
   const early = put(2, since(day - 1));
   const refused = await handler(request(`/bookings/${early}/archive`));
   assert.equal(refused?.status, 409);

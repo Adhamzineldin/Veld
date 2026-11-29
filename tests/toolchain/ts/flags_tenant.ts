@@ -36,8 +36,8 @@ async function book(token: string): Promise<number> {
 }
 
 async function main(): Promise<void> {
-  assert.equal(await book(TENANT), 200);
-  assert.equal(await book('none'), 200);
+  assert.equal(await book(TENANT), 201);
+  assert.equal(await book('none'), 201);
   assert.equal(contexts.length, 2, 'one reading per request');
   assert.equal(contexts[0]?.tenant, TENANT, 'the tenant is the text the tenant check compares');
   assert.equal(contexts[1]?.tenant, undefined, 'a caller without a tenant has none');
