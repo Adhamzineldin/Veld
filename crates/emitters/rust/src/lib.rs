@@ -513,7 +513,7 @@ impl Generator for Rust {
             req,
             tr,
             (validate, rules, derived, timeouts),
-            p1_of(p1, serving),
+            (slo, p1_of(p1, serving)),
         )?;
         package::emit_lib(&mut files, &packages, has_clients, &f, req.role)?;
         Ok(files)
@@ -644,7 +644,7 @@ fn emit_consumed(
     req: &GenRequest<'_>,
     tr: Transports,
     (validate, rules, derived, timeouts): (bool, bool, bool, bool),
-    p1: platform::Flags,
+    (slo, p1): (bool, platform::Flags),
 ) -> Result<bool, Vec<GenDiagnostic>> {
     if req.consumes.is_empty() {
         return Ok(false);
@@ -660,6 +660,7 @@ fn emit_consumed(
             .with_rules(rules)
             .with_derived(derived)
             .with_p1(p1)
+            .with_slo(slo)
             .with_timeouts(timeouts);
         models::emit(files, &tree)?;
         policies::emit(files, &tree)?;
