@@ -470,3 +470,27 @@ The Rust server declares `visibility`, `tenancy`, `audit` and `limits`; the Rust
 ### 18.7 Not done, and said so
 
 (a) a replayed idempotent answer is not shown again and its audit event has `hidden: []` (the stored answer does not keep the paths); (b) the `address` hook has no peer address (18.5); (c) a `by: user` limit on a service whose principal is not a model of the contract has no caller hook of its own: the hook takes `veld::server::Principal`; (d) the notice of the memory limiter is not tested; (e) an event that is owed to a request whose future was dropped while the hook ran is delivered at least once (the hook that was cut is called again, so a hook must tolerate a repeat); (f) the flag provider's context has no tenant (as the Node target's).
+
+## 19. Platform phase P4: no message repeats a value, captures, message catalogs, retention (`spec/rules.md` 17.3 and 19.3, `spec/platform.md` sections 22 and 23)
+
+Node is the reference target of this phase (`spec/targets/typescript.md` 5l) and Java the second (`spec/targets/java.md` 18): this section holds the names and the choices of the Rust target. A contract that uses none of the four (no catalog, no `@retain`, no `capture-violations`) gets the bytes it got before in every file, except the texts of 19.1. The shared contracts of the tests are in `tests/toolchain/contract/platform_p4/`; the harness programs are `tests/toolchain/rust/no-values-harness`, `tests/toolchain/rust/events/no_values.rs` and the ones of the parts below, the tests are `tests/platform_no_values.rs`, `platform_capture.rs`, `platform_messages.rs` and `platform_retention.rs`.
+
+### 19.1 No message repeats a value
+
+Every interpolation of the embedded runtime (`runtime/*.rs`, the adapter, the brokers) and of the generated code was read. A message is a `message` of an issue or a violation, a `title`, the text of an `Error` the runtime builds (`Error::Transport`, `Error::Other`, `Error::Invalid`) and a text the runtime hands to `on_error`. What changed (the only changes of bytes of this part, in a contract that uses none of the rest):
+
+| Where | Before | Now |
+|---|---|---|
+| `server::decode_args`, `decode_key` and the WebSocket decode of a message | the text of the `serde_json` error (`invalid type: string "<value>", expected i32`, `unknown variant`) | `the parameters do not fit the types of the endpoint`, `<key>: the value does not fit its type`, `the message does not fit its type` |
+| `veld::VeldDecl::from_wire`, the client's `unreadable response`, `unreadable event` and `unreadable message` | the same `serde_json` text | the text without it |
+| `transport_reqwest`: every failure | `e.to_string()` of `reqwest::Error`, which names the address (`error sending request for url (http://host/things/<id>)`) | one of `the request timed out`, `the connection could not be made`, `the body could not be read`, `the request could not be built`, `the request failed` |
+| `transport_ureq`: a failure to talk to the server | `Transport::to_string()`, which names the URL | `the request failed: <kind>` (the kind of `ureq::ErrorKind`) |
+| `events`, step 1 of the consumer (the same defect as the reference) | `` `datacontenttype` is `<value>` `` | `` `datacontenttype` is not `application/json` `` |
+| `events`, a payload that passed the shape and then failed to decode | the text of the `serde_json` error | `` `data` could not be read as the event's type `` |
+| the audit log, a failing hook (`on_error`) | `the hook failed for <endpoint>: <error>; event <canonical event>`: the event holds the caller's parameters | the same without the event (the hook was given it) |
+
+The reference evaluator had the same defect in step 1 (`crates/veld-rules/src/envelope/consume.rs`) and is changed with it; no golden under `tests/wire/events/` holds the text (they hold the outcome `malformed`), so none changed.
+
+What was checked and is kept: validation issues say what the schema says (`must be one of` lists the contract's variants, `must match` its pattern), the messages of a rule are the author's text or `rule <name> could not be evaluated`, the `found `state`` of the target check of a move is a variant of the contract, a failure of a helper of the rule evaluator is one of the codes `overflow`, `division_by_zero`, `non_finite`, `invalid_value`, the runtime config's messages take the path of what the caller wrote, a JSON syntax error names an offset (`serde_json` does not quote the text), the text of a broker's own error and of a WebSocket library's error is the platform's (as the `cause` of a Node `VeldTransportError`), and paths may hold a map key (`$.extra.<key>` names where the issue is). **Not covered:** the base64 header and JSON of the test handler (`testing = true`), which is never mounted in production, and the text `{err}` of an application's own error that the audit log passes on to `on_error`.
+
+Tests: `no-values-harness` (a marker string through every validation issue code, every kind of violation, a path, a query and a header value, an unknown route, a refused caller, every guard of `pay`, a fact that is not a decimal, a client's local check, a scripted transport that answers badly and the real `reqwest` transport against a closed port: every message, `detail`, `title`, header and `on_error` text is searched for it), `events/no_values.rs` (the publisher's refusals, a malformed envelope, a content type that is another, a value of the wrong shape) and a static check of the changed texts, in `platform_no_values.rs`.
