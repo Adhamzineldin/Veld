@@ -1,6 +1,6 @@
 # Typed runtime config
 
-Status: **DRAFT. Not implemented.** Proposal: `docs/proposals/rules-and-events.md` sections 4 and 13. It is built after the workspace layout (`workspace.md`), as its own change.
+Status: **Built (29 November 2026) outside the generators and in the Node, Java and Rust generators; nothing of it has been run yet.** Proposal: `docs/proposals/rules-and-events.md` sections 4 and 13. It is built after the workspace layout (`workspace.md`), as its own change.
 
 ## 1. Why
 

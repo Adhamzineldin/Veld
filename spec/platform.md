@@ -1,6 +1,6 @@
 # Veld platform features
 
-Status: **DRAFT.** Phase P1 is implemented outside the generators (the generators refuse it with `E0801`). Proposal: `docs/proposals/rules-and-events.md` section 12. Sections 1 to 9 are phase **P1** (field visibility, tenancy, the audit log, rate limits). Phase **P2** (timed moves, flags, deadlines and service levels) is sections 10 to 16, **P3** (sagas) sections 17 to 21, and **P4** (message catalogs, retention) sections 22 to 24. The MCP export of the proposal's P4 belongs to the teammates.
+Status: **Built (29 November 2026) outside the generators and in the Node, Java and Rust generators; nothing of it has been run yet.** Proposal: `docs/proposals/rules-and-events.md` section 12. Sections 1 to 9 are phase **P1** (field visibility, tenancy, the audit log, rate limits). Phase **P2** (timed moves, flags, deadlines and service levels) is sections 10 to 16, **P3** (sagas) sections 17 to 21, and **P4** (message catalogs, retention) sections 22 to 24. The MCP export of the proposal's P4 belongs to the teammates.
 
 This file extends `spec/language.md` and `spec/rules.md`. Where it is silent, those files apply. Each feature is optional, has its own capability, and changes no byte of a contract that does not use it.
 
@@ -240,7 +240,7 @@ Written after the Node generator built the four features (`spec/targets/typescri
 
 # Phase P2: time, flags and service levels
 
-Status: **DRAFT, written 26 November 2026. Not implemented.** Section 16 lists what this text chose and where it differs from the proposal. Sections 1 and 6 above apply: each feature is optional, has its own capability, and changes no byte of a contract that does not use it.
+Status: **Built (29 November 2026) outside the generators and in the Node, Java and Rust generators; nothing of it has been run yet.** Section 16 lists what this text chose and where it differs from the proposal. Sections 1 and 6 above apply: each feature is optional, has its own capability, and changes no byte of a contract that does not use it.
 
 ## 10. Timed moves: `flow … after`
 
@@ -324,7 +324,7 @@ policy ManageBooking(user: User, booking: Booking) {
 flagged = "when" "flag" "(" STRING ")" ;      // after a rule, a require, an ensure, a permit, a forbid, a flow
 ```
 
-- `when flag("f")` is a suffix of one statement: an invariant, a `require` (after its `else`), an `ensure`, a `permit` or `forbid` clause (after its own `when`), and a `flow` with one edge. It says the statement exists only while the flag `f` is on. It is not an expression: `flag` cannot be called inside one. A flag name is 1 to 64 characters of `A-Z a-z 0-9 _ . -`, starting with a letter (`E0937`, also for the suffix on anything else and for a `flow` with more than one edge).
+- `when flag("f")` is a suffix of one statement: an invariant, a `require` (after its `else`), an `ensure` (the suffix comes last, after the statement's `message` when it has one: `rule r: e message "m" when flag("f")`), a `permit` or `forbid` clause (after its own `when`), and a `flow` with one edge. It says the statement exists only while the flag `f` is on. It is not an expression: `flag` cannot be called inside one. A flag name is 1 to 64 characters of `A-Z a-z 0-9 _ . -`, starting with a letter (`E0937`, also for the suffix on anything else and for a `flow` with more than one edge).
 - **The provider.** The hooks object of a server whose contract uses flags requires `flags`, an interface with one operation: `isOn(name, context)`, where the context has the principal (absent without one), the caller's tenant text (absent without one) and the operation signature. A memory provider is generated for tests.
 - **One reading per request.** The server asks for each flag at most once per request and uses that answer until the response is sent. It asks before the first statement that could need the flag, and never for a request that step 4 refuses; a target may ask at once, after binding and validation, for every flag the endpoint can reach (its own statements, the clauses of the policies it names, the edges of its transition, the flagged invariants of the declarations it reaches), which is what the three built-in generators do.
 - **Off** means the statement is not there: not evaluated, not reported, and for a `flow`, not an edge. **On** means it is an ordinary statement.
@@ -489,7 +489,7 @@ Built as drafted unless the owner says otherwise.
 
 # Phase P3: sagas
 
-Status: **DRAFT, written 26 November 2026. Not implemented. Experimental** when built: a server gets a saga only with the target option `sagas = "experimental"`, until the crash tests of section 21 exist for that target.
+Status: **Built (29 November 2026) outside the generators and in the Node, Java and Rust generators; nothing of it has been run yet.** **Experimental**: a server gets a saga only with the target option `sagas = "experimental"`, until the crash tests of section 21 exist for that target.
 
 ## 17. A saga
 
@@ -615,7 +615,7 @@ For each server target, with the memory store and real HTTP between the services
 
 # Phase P4: messages in other languages, and retention
 
-Status: **DRAFT, written 26 November 2026. Not implemented.** The MCP export of the proposal's P4 belongs to the teammates.
+Status: **Built (29 November 2026) outside the generators and in the Node, Java and Rust generators; nothing of it has been run yet.** The MCP export of the proposal's P4 belongs to the teammates.
 
 ## 22. Message catalogs
 
