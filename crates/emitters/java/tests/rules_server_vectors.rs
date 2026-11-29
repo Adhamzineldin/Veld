@@ -130,7 +130,8 @@ fn run_group(stem: &str) -> (usize, usize) {
     for (id, c) in cases.iter().enumerate() {
         lines.push_str(
             &serde_json::json!({
-                "id": id, "type": c.ty, "value": c.value, "request": c.request, "output": c.output
+                "id": id, "type": c.ty, "value": c.value, "request": c.request, "output": c.output,
+                "flags": c.flags, "provider": c.provider
             })
             .to_string(),
         );

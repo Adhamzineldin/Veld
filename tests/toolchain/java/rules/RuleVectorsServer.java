@@ -40,10 +40,33 @@ public final class RuleVectorsServer {
   private static String failure = "";
   private static final java.util.Map<String, String> TYPES = new java.util.HashMap<>();
 
+  /** The flags that are on in the case, and whether its provider fails (spec/platform.md section 11). */
+  private static List<String> flagsOn = List.of();
+  private static boolean providerFailed = false;
+
+  /**
+   * The hooks of the contract: a contract that uses flags takes the provider ({@code Flags.Provider},
+   * which only exists then, so it is reached by name), any other takes none.
+   */
+  private static Object newHooks(Class<?> hooksClass) throws Exception {
+    try {
+      return hooksClass.getConstructor().newInstance();
+    } catch (NoSuchMethodException e) {
+      Class<?> type = Class.forName("gen.v.runtime.Flags$Provider");
+      Object provider = Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> {
+        if (providerFailed) {
+          throw new IllegalStateException("the flag provider failed");
+        }
+        return flagsOn.contains((String) args[0]);
+      });
+      return hooksClass.getConstructor(type).newInstance(provider);
+    }
+  }
+
   private static VeldHandler handler(List<RuleWalk.Event> events, RuleWalk.OutputMode mode) throws Exception {
     Class<?> service = Class.forName("gen.v.t.server.VectorsService");
     Class<?> hooksClass = Class.forName("gen.v.t.server.VectorsHooks");
-    Object hooks = hooksClass.getConstructor().newInstance();
+    Object hooks = newHooks(hooksClass);
     hooks = hooksClass.getMethod("onRuleViolation", RuleWalk.Hook.class).invoke(hooks, (RuleWalk.Hook) events::add);
     hooks = hooksClass.getMethod("onError", HandlerHooks.ErrorHook.class).invoke(hooks, (HandlerHooks.ErrorHook) (e, ctx) -> failure = String.valueOf(e));
     Object impl = Proxy.newProxyInstance(
@@ -92,6 +115,14 @@ public final class RuleVectorsServer {
     boolean off = c.get("output") instanceof Json.Str mode && mode.value().equals("off");
     VeldHandler handler = handler(events, off ? RuleWalk.OutputMode.OFF : RuleWalk.OutputMode.STRICT);
     String type = c.get("type").asString();
+    List<String> names = new ArrayList<>();
+    if (c.get("flags") instanceof Json.Arr on) {
+      for (Json n : on.items()) {
+        names.add(n.asString());
+      }
+    }
+    flagsOn = names;
+    providerFailed = c.get("provider") instanceof Json.Str p && p.value().equals("failed");
     boolean request = c.get("request") != null && c.get("request").asBoolean();
     current = c.get("value");
     VeldRequest in = request

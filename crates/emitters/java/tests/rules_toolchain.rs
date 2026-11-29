@@ -25,7 +25,9 @@ fn vector_dirs() -> Vec<PathBuf> {
 /// model of the same name (`lists` and `rollout` both have a `Party`) are in different groups.
 #[derive(Clone, Copy)]
 enum Group {
-    /// Every file but those of audited rules.
+    /// Every file but those of audited rules, and `derived` and `flags`, which declare models of
+    /// the same names as the others and have a driver of their own (`derived.rs`, and `Only("flags")`
+    /// below).
     Core,
     /// One of the files of audited rules (`@rollout(audit)`), alone.
     Only(&'static str),
@@ -34,7 +36,7 @@ enum Group {
 impl Group {
     fn has(self, stem: &str) -> bool {
         match self {
-            Group::Core => !stem.starts_with("rollout"),
+            Group::Core => !stem.starts_with("rollout") && !matches!(stem, "derived" | "flags"),
             Group::Only(only) => stem == only,
         }
     }
