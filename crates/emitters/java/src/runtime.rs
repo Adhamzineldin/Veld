@@ -77,6 +77,20 @@ const MESSAGE_FILES: &[&str] = &["Catalogs"];
 /// and its error. A target that has a runtime config only.
 const RUNTIME_CONFIG_FILES: &[&str] = &["RuntimeCheck", "VeldConfigException"];
 
+/// The runtime classes of the sagas (`spec/platform.md` sections 17 and 18, `spec/targets/java.md`
+/// section 19): the orchestrator, the state, the store and the plan. A server with a `saga` endpoint
+/// only; they need the `conditional` classes (a saga is `@idempotent`).
+const SAGA_FILES: &[&str] = &[
+    "MemorySagaStore",
+    "SagaHooks",
+    "SagaOptions",
+    "SagaPlan",
+    "SagaState",
+    "SagaStore",
+    "SagaTimeout",
+    "Sagas",
+];
+
 /// The package the embedded adapter sources declare. It is replaced by `<base>.adapters`.
 const ADAPTER_PACKAGE: &str = "dev.veld.adapters";
 
@@ -122,6 +136,7 @@ runtime_files!(
     "Metric",
     "Outbox",
     "OutboxEntry",
+    "MemorySagaStore",
     "Page",
     "Platform",
     "Policy",
@@ -133,6 +148,13 @@ runtime_files!(
     "Router",
     "Rules",
     "RuntimeCheck",
+    "SagaHooks",
+    "SagaOptions",
+    "SagaPlan",
+    "SagaState",
+    "SagaStore",
+    "SagaTimeout",
+    "Sagas",
     "Schema",
     "ServerEndpoint",
     "SseEvent",
@@ -334,6 +356,9 @@ pub struct Flags {
     pub messages_server: bool,
     /// Rate limits of a server (`limits`, section 5): an endpoint has a `@limit`.
     pub limits_server: bool,
+    /// Sagas (`spec/platform.md` sections 17 and 18, `// #if sagas` regions and `SAGA_FILES`): a
+    /// server with a `saga` endpoint. Needs `conditional`.
+    pub sagas: bool,
     /// Rate limits of a client: the call waits and sends again on a `429`.
     pub limits: bool,
     /// A declaration of the tree has a `@tenant` field (a client's request may lack it).
@@ -393,6 +418,7 @@ pub fn emit_with(
             && (flags.preconditions || !PRECONDITION_FILES.contains(&name))
             && (flags.runtime_config || !RUNTIME_CONFIG_FILES.contains(&name))
             && (flags.platform() || !PLATFORM_FILES.contains(&name))
+            && (flags.sagas || !SAGA_FILES.contains(&name))
     };
     let enabled = |region: &str| match region {
         "rules" => flags.rules,
@@ -462,6 +488,7 @@ pub fn emit_with(
         "visibility" => flags.visibility,
         "tenancy" => flags.tenancy,
         "limits_server" => flags.limits_server,
+        "sagas" => flags.sagas,
         "limits" => flags.limits,
         "not_limits" => !flags.limits,
         "preconditions_limits" => flags.preconditions && flags.limits,
@@ -723,6 +750,41 @@ mod tests {
                     server,
                     "{flags:?}"
                 );
+            }
+        }
+    }
+
+    /// Sagas (`spec/targets/java.md` section 19): the regions of `sagas` pair up with every
+    /// combination of the other gates, no marker survives, the saga classes are there exactly when
+    /// the gate is on, and without it no class mentions a saga.
+    #[test]
+    fn the_regions_of_the_sagas_pair_up_in_every_combination() {
+        for base in older() {
+            for sagas in [false, true] {
+                let flags = Flags {
+                    sagas,
+                    conditional: base.conditional || sagas,
+                    ..base
+                };
+                let mut files = FileSet::new();
+                emit_with(&mut files, "a.b", Streaming::default(), flags).unwrap();
+                let has = |name: &str| files.paths().any(|p| p.ends_with(name));
+                assert_eq!(has("/runtime/Sagas.java"), sagas, "{flags:?}");
+                assert_eq!(has("/runtime/SagaPlan.java"), sagas, "{flags:?}");
+                assert_eq!(has("/runtime/MemorySagaStore.java"), sagas, "{flags:?}");
+                for (path, bytes) in files.iter() {
+                    let text = String::from_utf8_lossy(bytes);
+                    assert!(
+                        !text.contains("// #if") && !text.contains("// #endif"),
+                        "{path} in {flags:?}"
+                    );
+                    if !sagas {
+                        assert!(
+                            !text.contains("Saga") && !text.contains("sagas"),
+                            "{path} in {flags:?}"
+                        );
+                    }
+                }
             }
         }
     }

@@ -141,6 +141,11 @@ public final class Router implements VeldHandler {
       // #if limits_server
       Platform.assertHooks(hooks, e.spec());
       // #endif
+      // #if sagas
+      if (e.call() instanceof SagaPlan && hooks.sagas() == null) {
+        throw new IllegalStateException(e.spec().name() + ": hooks.sagas is required");
+      }
+      // #endif
     }
   }
 
@@ -428,6 +433,11 @@ public final class Router implements VeldHandler {
         return startSse(ep, ep.sse().call(params, ctx), ctx);
       }
       // veld:end
+      // #if sagas
+      if (ep.call() instanceof SagaPlan<?, ?, ?> plan) {
+        return saga(ep, plan, guarded.bound, ctx, params);
+      }
+      // #endif
       // #if conditional
       Conditions found = conditions.get(spec.sig());
       String key = found == null ? null : found.key(ctx);
@@ -602,6 +612,76 @@ public final class Router implements VeldHandler {
   }
   // #endif
 
+  // #if sagas
+  /**
+   * Step 5b of a saga endpoint (spec/platform.md section 18): the saga store, not the idempotency
+   * store, is the record of the key. A new key creates the saga and runs it; the response is written
+   * when the saga ends. A key that names a saga that exists is {@code 409 Conflict} (other
+   * parameters, or still running) or the saved answer, sent again with {@code Veld-Idempotent-Replay:
+   * true}, {@code SagaFailed} included. A store that throws is {@code 500 Internal}, reported to
+   * {@code onError}.
+   */
+  private VeldResponse saga(ServerEndpoint ep, SagaPlan<?, ?, ?> plan, Bound bound, RequestContext ctx, Json.Obj params) {
+    EndpointSpec spec = ep.spec();
+    Conditions held = conditions.get(spec.sig());
+    String key = held == null ? null : held.key(ctx);
+    Conditions.Idempotency idem = held == null ? null : held.idempotency();
+    try {
+      if (key == null || idem == null) {
+        throw new IllegalStateException(spec.name() + ": a saga endpoint needs its idempotency key");
+      }
+      String caller = null;
+      if (idem.caller()) {
+        caller = hooks.idempotencyCaller().caller(ctx.principal(), ctx);
+        if (caller == null) {
+          throw new IllegalStateException(spec.name() + ": the idempotency caller hook returned no text");
+        }
+      }
+      Sagas.Start start =
+          Sagas.start(plan, hooks.sagas(), new Sagas.Request(spec.sig(), caller, key, params, fingerprint(bound)));
+      if (start instanceof Sagas.Start.Conflict conflict) {
+        String message = conflict.running() ? Conditions.RUNNING_MESSAGE : Conditions.OTHER_MESSAGE;
+        Json data = Json.object().put("message", Json.of(message)).build();
+        return problem(idem.conflictSig(), "Conflict", idem.conflictStatus(), spec.sig(), data);
+      }
+      if (start instanceof Sagas.Start.Replay replay) {
+        return sagaReplayed(sagaAnswer(ep, replay.answer(), ctx));
+      }
+      return sagaAnswer(ep, ((Sagas.Start.Ended) start).answer(), ctx);
+    } catch (InterruptedException err) {
+      // The request was cancelled (its deadline passed): the saga goes on, and the answer is dropped.
+      Thread.currentThread().interrupt();
+      return problem(std.internal(), "Internal", 500, spec.sig(), Json.object().build());
+    } catch (Exception | StackOverflowError err) {
+      observe(err, ctx);
+      return problem(std.internal(), "Internal", 500, spec.sig(), Json.object().build());
+    }
+  }
+
+  /** The HTTP answer of a saga that has ended: the saved answer, written as any answer of the router is. */
+  private VeldResponse sagaAnswer(ServerEndpoint ep, SagaState.Answer answer, RequestContext ctx) {
+    EndpointSpec spec = ep.spec();
+    if (answer.error() == null) {
+      return success(ep, answer.body());
+    }
+    SagaPlan<?, ?, ?> plan = (SagaPlan<?, ?, ?>) ep.call();
+    String sig = plan.errorSig(answer.error());
+    for (EndpointSpec.Declared d : spec.errors()) {
+      if (d.sig().equals(sig)) {
+        Json data = answer.body() == null ? Json.object().build() : answer.body();
+        return failure(d.factory().create(data, d.status(), spec.sig()), spec, ctx);
+      }
+    }
+    return problem(std.internal(), "Internal", 500, spec.sig(), Json.object().build());
+  }
+
+  private static VeldResponse sagaReplayed(VeldResponse response) {
+    Map<String, String> headers = new LinkedHashMap<>(response.headers());
+    headers.put("veld-idempotent-replay", "true");
+    return new VeldResponse(response.status(), headers, response.body());
+  }
+
+  // #endif
   /** The outcome of the part of the pipeline every transport shares: a response, or the bound values. */
   private static final class Guarded {
     VeldResponse failure;
