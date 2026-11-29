@@ -1,0 +1,13 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1202]: `Rooms.loose` is not `@idempotent`, and a saga repeats every call
+ --> app/app.veld:25:20
+   |
+25 |     step a = Rooms.loose(body: body)
+   |                    ^^^^^
+  = help: annotate the endpoint with `@idempotent`: the saga sends the key `<saga id>.<step>`
+
+== ir ==
+(no IR: compilation failed)

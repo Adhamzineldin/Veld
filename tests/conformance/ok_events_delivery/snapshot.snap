@@ -1,0 +1,785 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+(none)
+
+== ir ==
+{
+  "ir_version": "1.1",
+  "packages": [
+    {
+      "id": 0,
+      "name": "app",
+      "kind": "service"
+    },
+    {
+      "id": 1,
+      "name": "veld",
+      "kind": "prelude"
+    }
+  ],
+  "decls": [
+    {
+      "id": 0,
+      "package": 0,
+      "module": "app",
+      "name": "OrderPlaced",
+      "qualified": "app:app.OrderPlaced",
+      "sig": "veld:app/OrderPlaced@ff39fabee1c11006",
+      "docs": null,
+      "deprecated": null,
+      "origin": {
+        "file": "app.veld",
+        "line": 4,
+        "col": 7
+      },
+      "kind": "event",
+      "fields": [
+        {
+          "name": "orderId",
+          "wire": "orderId",
+          "type": {
+            "scalar": "uuid"
+          },
+          "optional": false,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "app.veld",
+            "line": 5,
+            "col": 3
+          }
+        },
+        {
+          "name": "quantity",
+          "wire": "quantity",
+          "type": {
+            "scalar": "int"
+          },
+          "optional": false,
+          "default": {
+            "lit": "int",
+            "value": 1
+          },
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "app.veld",
+            "line": 6,
+            "col": 3
+          }
+        }
+      ],
+      "rules": [
+        {
+          "name": "atLeastOne",
+          "id": "veld:app/OrderPlaced.atLeastOne@59b4d8fe556f9ddb",
+          "expr": {
+            "t": {
+              "scalar": "bool"
+            },
+            "e": {
+              "bin": {
+                "op": "ge",
+                "l": {
+                  "t": {
+                    "scalar": "int"
+                  },
+                  "e": {
+                    "path": {
+                      "root": "self",
+                      "steps": [
+                        {
+                          "name": "quantity",
+                          "wire": "quantity",
+                          "optional": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                "r": {
+                  "t": {
+                    "scalar": "int"
+                  },
+                  "e": {
+                    "lit": {
+                      "int": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "message": null,
+          "reads": [
+            "quantity"
+          ],
+          "reads_readonly": false,
+          "inherited_from": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "app.veld",
+            "line": 7,
+            "col": 8
+          }
+        }
+      ],
+      "rules_digest": "36bc5722e3a62479"
+    },
+    {
+      "id": 1,
+      "package": 0,
+      "module": "app",
+      "name": "OrderShipped",
+      "qualified": "app:app.OrderShipped",
+      "sig": "veld:app/OrderShipped@0881ed90cd2107df",
+      "docs": null,
+      "deprecated": null,
+      "origin": {
+        "file": "app.veld",
+        "line": 10,
+        "col": 7
+      },
+      "kind": "event",
+      "fields": [
+        {
+          "name": "orderId",
+          "wire": "orderId",
+          "type": {
+            "scalar": "uuid"
+          },
+          "optional": false,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "app.veld",
+            "line": 11,
+            "col": 3
+          }
+        },
+        {
+          "name": "carrier",
+          "wire": "carrier",
+          "type": {
+            "scalar": "string"
+          },
+          "optional": false,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "app.veld",
+            "line": 12,
+            "col": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "package": 1,
+      "module": "prelude",
+      "name": "Internal",
+      "qualified": "veld:prelude.Internal",
+      "sig": "veld:veld/Internal@c2b1f6bb355266e7",
+      "docs": null,
+      "deprecated": null,
+      "origin": {
+        "file": "prelude.veld",
+        "line": 8,
+        "col": 7
+      },
+      "kind": "error",
+      "default_status": 500,
+      "parent": null,
+      "fields": [
+        {
+          "name": "message",
+          "wire": "message",
+          "type": {
+            "scalar": "string"
+          },
+          "optional": true,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "prelude.veld",
+            "line": 8,
+            "col": 29
+          }
+        }
+      ]
+    }
+  ],
+  "services": [
+    {
+      "id": 0,
+      "package": 0,
+      "name": "Fulfilment",
+      "prefix": "",
+      "base_url": null,
+      "docs": null,
+      "auth": {
+        "kind": "none",
+        "header": null
+      },
+      "middleware": [],
+      "endpoints": [],
+      "subscriptions": [
+        {
+          "channel": 3,
+          "group": "fulfilment",
+          "handlers": [
+            {
+              "event": 0,
+              "name": "reserve",
+              "docs": null,
+              "origin": {
+                "file": "app.veld",
+                "line": 47,
+                "col": 5
+              }
+            },
+            {
+              "event": 1,
+              "name": "notifyCustomer",
+              "docs": null,
+              "origin": {
+                "file": "app.veld",
+                "line": 48,
+                "col": 5
+              }
+            }
+          ],
+          "origin": {
+            "file": "app.veld",
+            "line": 46,
+            "col": 3
+          }
+        },
+        {
+          "channel": 0,
+          "group": "audit",
+          "handlers": [
+            {
+              "event": 0,
+              "name": "auditOrder",
+              "docs": null,
+              "origin": {
+                "file": "app.veld",
+                "line": 50,
+                "col": 33
+              }
+            }
+          ],
+          "origin": {
+            "file": "app.veld",
+            "line": 50,
+            "col": 3
+          }
+        },
+        {
+          "channel": 2,
+          "group": "once",
+          "handlers": [
+            {
+              "event": 1,
+              "name": "shippedOnce",
+              "docs": null,
+              "origin": {
+                "file": "app.veld",
+                "line": 51,
+                "col": 31
+              }
+            }
+          ],
+          "origin": {
+            "file": "app.veld",
+            "line": 51,
+            "col": 3
+          }
+        },
+        {
+          "channel": 4,
+          "group": "strict",
+          "handlers": [
+            {
+              "event": 0,
+              "name": "strictOrder",
+              "docs": null,
+              "origin": {
+                "file": "app.veld",
+                "line": 52,
+                "col": 35
+              }
+            }
+          ],
+          "origin": {
+            "file": "app.veld",
+            "line": 52,
+            "col": 3
+          }
+        },
+        {
+          "channel": 1,
+          "group": "kept",
+          "handlers": [
+            {
+              "event": 0,
+              "name": "keepOrder",
+              "docs": null,
+              "origin": {
+                "file": "app.veld",
+                "line": 53,
+                "col": 31
+              }
+            }
+          ],
+          "origin": {
+            "file": "app.veld",
+            "line": 53,
+            "col": 3
+          }
+        }
+      ],
+      "origin": {
+        "file": "app.veld",
+        "line": 45,
+        "col": 9
+      }
+    },
+    {
+      "id": 1,
+      "package": 0,
+      "name": "Orders",
+      "prefix": "/orders",
+      "base_url": null,
+      "docs": null,
+      "auth": {
+        "kind": "none",
+        "header": null
+      },
+      "middleware": [],
+      "endpoints": [
+        {
+          "name": "ping",
+          "method": "GET",
+          "path": "/orders/ping",
+          "sig": "veld:app/Orders.ping@a85da435c9257943",
+          "docs": null,
+          "deprecated": null,
+          "auth": {
+            "kind": "none",
+            "header": null
+          },
+          "middleware": [],
+          "params": [],
+          "success": {
+            "status": 204,
+            "type": null,
+            "stream": false
+          },
+          "errors": [
+            {
+              "status": 500,
+              "decl": 2
+            }
+          ],
+          "origin": {
+            "file": "app.veld",
+            "line": 42,
+            "col": 15
+          }
+        }
+      ],
+      "publishes": [
+        {
+          "channel": 3,
+          "origin": {
+            "file": "app.veld",
+            "line": 41,
+            "col": 13
+          }
+        },
+        {
+          "channel": 0,
+          "origin": {
+            "file": "app.veld",
+            "line": 41,
+            "col": 26
+          }
+        },
+        {
+          "channel": 2,
+          "origin": {
+            "file": "app.veld",
+            "line": 41,
+            "col": 33
+          }
+        },
+        {
+          "channel": 4,
+          "origin": {
+            "file": "app.veld",
+            "line": 41,
+            "col": 39
+          }
+        },
+        {
+          "channel": 1,
+          "origin": {
+            "file": "app.veld",
+            "line": 41,
+            "col": 47
+          }
+        }
+      ],
+      "origin": {
+        "file": "app.veld",
+        "line": 40,
+        "col": 9
+      }
+    },
+    {
+      "id": 2,
+      "package": 0,
+      "name": "once",
+      "prefix": "",
+      "base_url": null,
+      "docs": null,
+      "auth": {
+        "kind": "none",
+        "header": null
+      },
+      "middleware": [],
+      "endpoints": [],
+      "subscriptions": [
+        {
+          "channel": 3,
+          "group": "once",
+          "handlers": [
+            {
+              "event": 0,
+              "name": "once",
+              "docs": null,
+              "origin": {
+                "file": "app.veld",
+                "line": 59,
+                "col": 5
+              }
+            }
+          ],
+          "origin": {
+            "file": "app.veld",
+            "line": 58,
+            "col": 3
+          }
+        }
+      ],
+      "origin": {
+        "file": "app.veld",
+        "line": 57,
+        "col": 9
+      }
+    }
+  ],
+  "consumes": {},
+  "examples": [
+    {
+      "name": "a placed order is handled once when it is delivered twice",
+      "package": 0,
+      "givens": [],
+      "principal": null,
+      "now": null,
+      "args": [],
+      "returns": null,
+      "docs": null,
+      "event": {
+        "decl": 0,
+        "channel": 3,
+        "value": {
+          "object": [
+            {
+              "name": "quantity",
+              "wire": "quantity",
+              "value": {
+                "json": 2
+              }
+            }
+          ]
+        }
+      },
+      "expect": [
+        {
+          "service": 0,
+          "handler": "reserve",
+          "called": true,
+          "once": true
+        },
+        {
+          "service": 2,
+          "handler": "once",
+          "called": true,
+          "once": true
+        }
+      ],
+      "origin": {
+        "file": "app.veld",
+        "line": 63,
+        "col": 1
+      }
+    },
+    {
+      "name": "an event that breaks its rule is rejected",
+      "package": 0,
+      "givens": [],
+      "principal": null,
+      "now": null,
+      "args": [],
+      "returns": null,
+      "docs": null,
+      "event": {
+        "decl": 0,
+        "channel": 3,
+        "value": {
+          "object": [
+            {
+              "name": "quantity",
+              "wire": "quantity",
+              "value": {
+                "json": 0
+              }
+            }
+          ]
+        }
+      },
+      "expect": "rejected",
+      "origin": {
+        "file": "app.veld",
+        "line": 75,
+        "col": 1
+      }
+    },
+    {
+      "name": "called and called once mix",
+      "package": 0,
+      "givens": [],
+      "principal": null,
+      "now": null,
+      "args": [],
+      "returns": null,
+      "docs": null,
+      "event": {
+        "decl": 1,
+        "channel": 3,
+        "value": {
+          "object": [
+            {
+              "name": "carrier",
+              "wire": "carrier",
+              "value": {
+                "json": "dhl"
+              }
+            }
+          ]
+        }
+      },
+      "expect": [
+        {
+          "service": 0,
+          "handler": "notifyCustomer",
+          "called": true,
+          "once": true
+        },
+        {
+          "service": 2,
+          "handler": "once",
+          "called": false
+        }
+      ],
+      "origin": {
+        "file": "app.veld",
+        "line": 69,
+        "col": 1
+      }
+    }
+  ],
+  "channels": [
+    {
+      "name": "Audit",
+      "package": 0,
+      "module": "app",
+      "qualified": "app:app.Audit",
+      "topic": "app.Audit",
+      "events": [
+        0
+      ],
+      "key": null,
+      "docs": null,
+      "deprecated": null,
+      "retry": {
+        "max": 100,
+        "backoff": "fixed"
+      },
+      "dead_letter": true,
+      "origin": {
+        "file": "app.veld",
+        "line": 28,
+        "col": 9
+      }
+    },
+    {
+      "name": "Kept",
+      "package": 0,
+      "module": "app",
+      "qualified": "app:app.Kept",
+      "topic": "app.Kept",
+      "events": [
+        0
+      ],
+      "key": null,
+      "docs": null,
+      "deprecated": null,
+      "dead_letter": true,
+      "origin": {
+        "file": "app.veld",
+        "line": 38,
+        "col": 9
+      }
+    },
+    {
+      "name": "Once",
+      "package": 0,
+      "module": "app",
+      "qualified": "app:app.Once",
+      "topic": "app.Once",
+      "events": [
+        1
+      ],
+      "key": null,
+      "docs": null,
+      "deprecated": null,
+      "retry": {
+        "max": 0,
+        "backoff": "exponential"
+      },
+      "dead_letter": true,
+      "origin": {
+        "file": "app.veld",
+        "line": 32,
+        "col": 9
+      }
+    },
+    {
+      "name": "OrderEvents",
+      "package": 0,
+      "module": "app",
+      "qualified": "app:app.OrderEvents",
+      "topic": "shop.orders.v1",
+      "events": [
+        0,
+        1
+      ],
+      "key": {
+        "name": "orderId",
+        "wire": "orderId",
+        "type": {
+          "scalar": "uuid"
+        }
+      },
+      "docs": "Everything at once.",
+      "deprecated": null,
+      "retry": {
+        "max": 3,
+        "backoff": "exponential"
+      },
+      "dead_letter": true,
+      "ordered": true,
+      "origin": {
+        "file": "app.veld",
+        "line": 20,
+        "col": 9
+      }
+    },
+    {
+      "name": "Strict",
+      "package": 0,
+      "module": "app",
+      "qualified": "app:app.Strict",
+      "topic": "app.Strict",
+      "events": [
+        0
+      ],
+      "key": null,
+      "docs": null,
+      "deprecated": null,
+      "ordered": true,
+      "origin": {
+        "file": "app.veld",
+        "line": 35,
+        "col": 9
+      }
+    }
+  ]
+}

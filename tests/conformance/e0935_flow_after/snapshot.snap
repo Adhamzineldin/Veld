@@ -1,0 +1,60 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0935]: the flow `pending -> paid` is declared again with `after`: an edge has one declaration
+ --> app/app.veld:6:8
+  |
+6 |   flow pending -> paid -> cancelled after hours(1)
+  |        ^^^^^^^^^^^^^^^
+ --> app/app.veld:5:8
+  |
+5 |   flow pending -> paid
+  |        --------------- first declared here
+
+error[E0935]: `after` belongs to a `flow` with exactly one edge
+ --> app/app.veld:6:43
+  |
+6 |   flow pending -> paid -> cancelled after hours(1)
+  |                                           ^^^^^^^^
+  = help: write one `flow a -> b after d` per timed edge
+
+error[E0935]: the duration after `after` must be greater than zero
+ --> app/app.veld:7:35
+  |
+7 |   flow pending -> cancelled after hours(0)
+  |                                   ^^^^^^^^
+
+error[E0935]: `after` takes a positive constant duration: this is a number, not a duration: write `hours(24)`, `ms(500)`
+ --> app/app.veld:8:33
+  |
+8 |   flow pending -> expired after 5
+  |                                 ^
+  = help: for example `after hours(24)`
+
+error[E0935]: the flow `paid -> expired` is declared again with `after`: an edge has one declaration
+ --> app/app.veld:10:8
+   |
+10 |   flow paid -> expired after hours(2)
+   |        ^^^^^^^^^^^^^^^
+ --> app/app.veld:9:8
+  |
+9 |   flow paid -> expired after hours(1)
+  |        --------------- first declared here
+
+error[E0931]: `cancelled` is final but the flow `cancelled -> expired` leaves it
+ --> app/app.veld:11:8
+   |
+11 |   flow cancelled -> expired after now
+   |        ^^^^^^^^^^^^^^^^^^^^
+  = help: a final state has no way out
+
+error[E0935]: `after` takes a positive constant duration: this is not a constant: only `days`, `hours`, `minutes`, `seconds` and `ms` of whole numbers, joined by `+`, `-` and `*`, are
+ --> app/app.veld:11:35
+   |
+11 |   flow cancelled -> expired after now
+   |                                   ^^^
+  = help: for example `after hours(24)`
+
+== ir ==
+(no IR: compilation failed)

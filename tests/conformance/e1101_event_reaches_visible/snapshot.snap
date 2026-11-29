@@ -1,0 +1,17 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1101]: event `GuestRegistered` reaches `Guest.phone`, which is `@visible`
+ --> app/app.veld:14:7
+   |
+14 | event GuestRegistered {
+   |       ^^^^^^^^^^^^^^^
+ --> app/app.veld:11:3
+   |
+11 |   phone?: string @visible(when: user.id == id)
+   |   ----- the field
+  = help: a published event has no caller to decide for: use another model for the event
+
+== ir ==
+(no IR: compilation failed)

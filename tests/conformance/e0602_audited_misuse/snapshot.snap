@@ -1,0 +1,33 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0602]: `@audited` cannot be applied to a model
+ --> app/app.veld:5:1
+  |
+5 | @audited
+  | ^^^^^^^^
+  = help: `@audited` applies to: service, endpoint
+
+error[E0602]: `@audited` cannot be applied to a field
+ --> app/app.veld:6:24
+  |
+6 | model Other { id: uuid @audited }
+  |                        ^^^^^^^^
+  = help: `@audited` applies to: service, endpoint
+
+error[E0602]: `@audited` takes no arguments
+ --> app/app.veld:9:3
+  |
+9 |   @audited(true)
+  |   ^^^^^^^^^^^^^^
+  = help: usage: @audited
+
+error[E0602]: `@audited` is written more than once
+ --> app/app.veld:13:3
+   |
+13 |   @audited
+   |   ^^^^^^^^
+
+== ir ==
+(no IR: compilation failed)
