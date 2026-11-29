@@ -336,6 +336,7 @@ fn write_saga(
     for step in &saga.steps {
         w.open_with("", "{");
         w.line(format!("name: {},", ts_str(&step.name)));
+        write_value_schema(w, fc, &step.call);
         write_call(w, fc, &ctx, ("call", &step.call), diags);
         if let Some(c) = &step.compensate {
             write_call(w, fc, &ctx, ("compensate", c), diags);
@@ -354,6 +355,18 @@ fn write_saga(
     w.line(format!("status: {},", ep.success.status));
     w.close_with("};");
     w.blank();
+}
+
+/// `value:` the schema of what the step answers, which the state stores in wire form (spec/platform.md
+/// 18.1 item 13), or `null` for a call without a body.
+fn write_value_schema(w: &mut CodeWriter, fc: &mut FileCtx<'_, '_>, call: &SagaCall) {
+    match endpoint_of(fc.tree, call).and_then(|e| e.success.ty.as_ref()) {
+        Some(ty) => w.line(format!(
+            "value: {},",
+            schema_expr(fc, ty, &Constraints::default())
+        )),
+        None => w.line("value: null,"),
+    };
 }
 
 /// The method name of an endpoint in the clients.
