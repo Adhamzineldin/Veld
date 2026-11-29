@@ -980,6 +980,9 @@ public final class Platform {
     List<String> hidden = List.of();
     // #endif
     // #if audit
+    // The parameters and the facts are redacted before the list of paths is read.
+    Json.Obj parameters = new Json.Obj(parametersOf(spec, state, redacted));
+    Json.Obj facts = new Json.Obj(factsOf(info, state, redacted));
     TreeSet<String> sorted = new TreeSet<>(BYTES);
     sorted.addAll(redacted);
     return new AuditEvent(
@@ -987,8 +990,8 @@ public final class Platform {
         Canon.isoMillis(Instant.ofEpochMilli(state.nowOrSystem())),
         principal,
         new AuditEvent.Outcome(response.status(), error),
-        new Json.Obj(parametersOf(spec, state, redacted)),
-        new Json.Obj(factsOf(info, state, redacted)),
+        parameters,
+        facts,
         result,
         hidden,
         new ArrayList<>(sorted));
