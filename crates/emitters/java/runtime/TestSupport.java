@@ -124,7 +124,8 @@ public final class TestSupport {
 
   /**
    * The endpoint without authentication and middleware: the principal comes from
-   * {@code Veld-Test-Principal} (the wire JSON, or {@code true} when the header is absent).
+   * {@code Veld-Test-Principal} (the wire JSON, or {@code true} when the header is absent); an
+   * endpoint without authentication has no caller and the header is ignored.
    * Streaming endpoints are returned as they are.
    */
   public static ServerEndpoint endpoint(ServerEndpoint e) {
@@ -135,8 +136,10 @@ public final class TestSupport {
     EndpointSpec open = new EndpointSpec(
         s.name(), s.method(), s.path(), s.sig(), s.status(), null, s.params(), s.success(), s.errors(), s.stream());
     return new ServerEndpoint(open, List.of(), (params, ctx) -> {
-      Json principal = json(ctx, "Veld-Test-Principal");
-      ctx.setPrincipal(principal == null ? Boolean.TRUE : principal);
+      if (s.auth() != null) {
+        Json principal = json(ctx, "Veld-Test-Principal");
+        ctx.setPrincipal(principal == null ? Boolean.TRUE : principal);
+      }
       return e.call().call(params, ctx);
     });
   }
@@ -155,8 +158,10 @@ public final class TestSupport {
     EndpointSpec open = new EndpointSpec(
         s.name(), s.method(), s.path(), s.sig(), s.status(), null, s.params(), s.success(), s.errors(), s.stream());
     return new ServerEndpoint(open, List.of(), (params, ctx) -> {
-      Json principal = json(ctx, "Veld-Test-Principal");
-      ctx.setPrincipal(principal == null ? null : decode.apply(principal));
+      if (s.auth() != null) {
+        Json principal = json(ctx, "Veld-Test-Principal");
+        ctx.setPrincipal(principal == null ? null : decode.apply(principal));
+      }
       return e.call().call(params, ctx);
     });
   }
