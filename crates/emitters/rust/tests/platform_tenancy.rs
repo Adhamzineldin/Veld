@@ -14,6 +14,7 @@ use veld_codegen::{FileSet, Role};
 use veld_ir::Ir;
 
 const TENANCY: &str = "tests/toolchain/contract/platform_p1/tenancy.veld";
+const QUERY: &str = "tests/toolchain/contract/platform_p1/tenancy_query.veld";
 const EXAMPLES: &str = "tests/rules/endpoints/tenancy.veld";
 
 fn tenancy_ir() -> Ir {
@@ -205,5 +206,25 @@ fn the_production_handler_never_sends_a_value_of_another_tenant() {
         ("bookings-server", "bookings-client", "tenancy-harness"),
         &[],
         "tenancy http ok",
+    );
+}
+
+/// A `@tenant` member of a query object (`spec/platform.md` 9.1): a query that lacks it is not a
+/// `422` and the handler sees a placeholder, one that carries it is kept as received and validated,
+/// and what is answered in another tenant is never sent.
+#[test]
+fn a_tenant_member_of_a_query_object_is_kept_as_received() {
+    if !cargo_or_skip() {
+        return;
+    }
+    let ir = compile_path(QUERY, "bookings");
+    let server = server(&ir, false);
+    let client = gen_client(&ir, "bookings-client", None);
+    let ws = harness_workspace("tenancy-query-ws", &server, &client, "tenancy-query-harness");
+    build_lint_and_run(
+        &ws,
+        ("bookings-server", "bookings-client", "tenancy-query-harness"),
+        &[],
+        "tenancy query ok",
     );
 }
