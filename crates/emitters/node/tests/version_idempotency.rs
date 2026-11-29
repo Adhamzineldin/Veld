@@ -53,6 +53,18 @@ fn idempotency_ir() -> Ir {
     compile_path(IDEMPOTENCY)
 }
 
+/// The idempotency contract with an `ar` catalog (the text of a refused `If-Match`): a server of a
+/// member with catalogs stores the language of an answer (`spec/rules.md` section 11.12).
+fn idempotency_messages_ir() -> Ir {
+    let mut ir = idempotency_ir();
+    let catalog = std::collections::BTreeMap::from([(
+        "veld/version".to_owned(),
+        "\u{62a}\u{63a}\u{64a}\u{631}\u{62a} \u{627}\u{644}\u{646}\u{633}\u{62e}\u{629}".to_owned(),
+    )]);
+    ir.packages[0].messages.insert("ar".to_owned(), catalog);
+    ir
+}
+
 // --- what is generated -------------------------------------------------------------------------
 
 #[test]
@@ -330,7 +342,7 @@ fn version_compiles_strict_and_passes_every_example_es2022() {
 
 fn idempotency_examples_run(edition: &str, prefix: &str) {
     let Some(tsc) = tsc_path() else { return };
-    let ir = idempotency_ir();
+    let ir = idempotency_messages_ir();
     let guard = scratch(prefix);
     let work = guard.path();
     build_service(

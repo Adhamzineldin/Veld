@@ -310,6 +310,8 @@ pub fn source_gated(gates: Gates) -> Result<String, GateError> {
         // The server's guard needs the endpoint machinery (a guard has a fact).
         "version_guard" => g.version && g.endpoint_rules,
         "idempotency" => g.idempotency,
+        // The language of a stored answer (`spec/rules.md` section 11.12).
+        "idempotency_messages" => g.idempotency && g.messages_server,
         // A saga endpoint (`spec/platform.md` section 17): the orchestrator takes it after step 5.
         "sagas" => g.sagas,
         // `EarlyResponse` for a contract with `@idempotent` and no endpoint rules: the test handler needs it.

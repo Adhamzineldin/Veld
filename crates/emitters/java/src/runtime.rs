@@ -450,6 +450,7 @@ pub fn emit_with(
         "machine_messages" => flags.machine && flags.messages_server,
         "derived_messages" => flags.derived && flags.messages_server,
         "conditional_messages" => flags.conditional && flags.messages_server,
+        "conditional_not_messages" => flags.conditional && !flags.messages_server,
         "timed_messages" => flags.timed && flags.messages_server,
         "timed_not_messages" => flags.timed && !flags.messages_server,
         "timeouts_conditional" => flags.timeouts && flags.conditional,

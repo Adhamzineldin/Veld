@@ -4602,6 +4602,12 @@ export interface StoredAnswer {
   contentType?: string;
   etag?: string;
   location?: string;
+  // #endif
+  // #if idempotency_messages
+  /** The `Content-Language` of the answer, when a message of it came from a catalog: a replay is sent with it. */
+  contentLanguage?: string;
+  // #endif
+  // #if idempotency
 }
 
 /** What the store says about a key. */
@@ -4833,6 +4839,11 @@ function replayOf(a: StoredAnswer): VeldResponse {
   if (a.contentType !== undefined) headers['content-type'] = a.contentType;
   if (a.etag !== undefined) headers['etag'] = a.etag;
   if (a.location !== undefined) headers['location'] = a.location;
+  // #endif
+  // #if idempotency_messages
+  if (a.contentLanguage !== undefined) headers['content-language'] = a.contentLanguage;
+  // #endif
+  // #if idempotency
   headers['veld-idempotent-replay'] = 'true';
   return { status: a.status, headers, body: a.body };
 }
@@ -4909,6 +4920,12 @@ async function settle(lease: Lease, res: VeldResponse | null): Promise<VeldRespo
       if (contentType !== undefined) answer.contentType = contentType;
       if (etag !== undefined) answer.etag = etag;
       if (location !== undefined) answer.location = location;
+      // #endif
+      // #if idempotency_messages
+      const language = res.headers['content-language'];
+      if (language !== undefined) answer.contentLanguage = language;
+      // #endif
+      // #if idempotency
       try {
         await store.complete(scope, key, answer);
       } catch (err) {
