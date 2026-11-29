@@ -32,7 +32,7 @@ export interface SagaStepError {
 export interface SagaStepState {
   name: string;
   status: SagaStepStatus;
-  /** The wire value of the success body, present from `done` on (`null` for a call without a body). */
+  /** The wire value of the success body (what `toWire` gives for the step's schema), present from `done` on; `null` for a call without a body. */
   value?: unknown;
   /** The error, present when the step is `failed` by a declared error. */
   error?: SagaStepError;
@@ -235,6 +235,8 @@ export type SagaSend = (clients: never, key: string, init: SagaCallInit) => Prom
 
 export interface SagaStepPlan {
   name: string;
+  /** The schema of what the call answers: the state keeps it in wire form. `null` for a call without a body. */
+  value: Schema | null;
   call: SagaCallPlan;
   compensate?: SagaCallPlan;
 }
@@ -356,14 +358,20 @@ function parametersOf(run: Run): Record<string, unknown> {
   return p;
 }
 
-/** The values the steps have answered so far, by step name. */
+/** The values the steps have answered so far, by step name, decoded from the wire form the state keeps. */
 function valuesOf(run: Run): Record<string, unknown> {
   const f: Record<string, unknown> = {};
   run.plan.steps.forEach((step, i) => {
     const held = stateAt(run, i);
-    if (held.value !== undefined && held.value !== null) f[step.name] = held.value;
+    if (step.value !== null && held.value !== undefined && held.value !== null) f[step.name] = fromWire(step.value, held.value);
   });
   return f;
+}
+
+/** What a step answered, as the state keeps it: in wire form (`null` for a call without a body). */
+function wireOf(run: Run, i: number, value: unknown): unknown {
+  const schema = stepAt(run.plan, i).value;
+  return schema === null || value === null || value === undefined ? null : toWire(schema, value);
 }
 
 function declaredError(e: { title: string; sig: string; status: number; data: unknown; constructor: unknown }): SagaStepError {
@@ -436,8 +444,8 @@ async function failStep(run: Run, i: number, status: SagaStepStatus, error?: Sag
 
 async function complete(run: Run): Promise<void> {
   const last = run.state.steps[run.state.steps.length - 1];
-  const held = last?.value ?? null;
-  const body = run.plan.success === null || held === null ? null : toWire(run.plan.success, held);
+  // The value of the last step is kept in wire form already, which is what the answer holds.
+  const body = run.plan.success === null ? null : (last?.value ?? null);
   run.state.answer = { status: run.plan.status, error: null, body };
   run.state.status = 'completed';
   await save(run);
@@ -451,7 +459,7 @@ async function runStep(run: Run, i: number): Promise<boolean> {
   switch (got.k) {
     case 'ok':
       held.status = 'done';
-      held.value = got.value;
+      held.value = wireOf(run, i, got.value);
       if (run.state.steps.every((s) => s.status === 'done')) {
         await complete(run);
         return false;
@@ -509,7 +517,7 @@ async function learn(run: Run, i: number): Promise<boolean> {
   }
   if (got.k === 'ok') {
     held.status = 'done';
-    held.value = got.value;
+    held.value = wireOf(run, i, got.value);
   } else {
     held.status = 'failed';
     held.error = got.error;
