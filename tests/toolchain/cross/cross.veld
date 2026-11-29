@@ -1,0 +1,61 @@
+// The contract of the cross-language broker test (crates/emitters/java/tests/cross_brokers.rs):
+// one language generates the publisher, another the subscriber, from this text. An invoice
+// covers every kind of value the envelope has to carry between languages: a uuid key, a decimal,
+// a datetime with milliseconds, a long above 2^53, an enum, an optional field, a nested list and
+// a non-ASCII string. The test replaces `@@RUN@@` with a name of its own for every run, so the
+// topics and groups are new.
+//
+// Two channels, so that each direction of a run has its own topic: `CrossA` carries what Node
+// publishes to Java and Rust, `CrossB` what Java and Rust publish to Node. A handler that throws
+// for the memo `boom` gives the dead-letter copy.
+
+enum Tier { gold, silver }
+
+model Line {
+  sku: string
+  qty: int = 1
+}
+
+event InvoiceSettled {
+  invoiceId: uuid
+  total: decimal
+  settledAt: datetime
+  big: long
+  tier: Tier
+  memo?: string
+  customer: string
+  lines: Line[]
+  rule positive: total > 0
+}
+
+@topic("veld.cross.@@RUN@@.a")
+@retry(max: 1, backoff: fixed)
+@deadLetter
+channel CrossA {
+  carries InvoiceSettled
+  key invoiceId
+}
+
+@topic("veld.cross.@@RUN@@.b")
+@retry(max: 1, backoff: fixed)
+@deadLetter
+channel CrossB {
+  carries InvoiceSettled
+  key invoiceId
+}
+
+service Sender {
+  publishes CrossA, CrossB
+}
+
+service ReceiverA {
+  subscribes CrossA as "recv-a-@@RUN@@" {
+    on InvoiceSettled -> settled
+  }
+}
+
+service ReceiverB {
+  subscribes CrossB as "recv-b-@@RUN@@" {
+    on InvoiceSettled -> settled
+  }
+}
