@@ -69,7 +69,7 @@ export const nav: NavGroup[] = [
     items: [
       { id: 'microservices', label: 'Workspaces and consumes' },
       { id: 'ms-clients', label: 'Service clients' },
-      { id: 'ms-base-urls', label: 'Base URLs' },
+      { id: 'ms-base-urls', label: 'Service addresses' },
       { id: 'ms-libraries', label: 'Shared libraries' },
     ],
   },

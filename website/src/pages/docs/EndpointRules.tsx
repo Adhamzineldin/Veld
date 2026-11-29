@@ -112,13 +112,17 @@ export function createLoaders(store: Store): BookingsFactLoaders {
         <P>
           The server also checks what <strong>it</strong> sends: the invariants of the returned value and the{' '}
           <code>ensure</code> lines. The default, <code>strict</code>, answers <code>500 Internal</code> with no detail when
-          your code returns something that breaks a rule. Choose another mode when you create the handler.
+          your code returns something that breaks a rule. Choose another mode in the runtime config, the last argument
+          of the handler.
         </P>
-        <CodeBlock title="Handler options" lang="ts">{`createBookingsHandler(service, {
-  facts: loaders,
-  rules: { output: 'audit' },      // 'strict' (default), 'audit' or 'off'
-  onRuleViolation: (event) => log.warn(event.rule, event.outcome, event.position),
-});`}</CodeBlock>
+        <CodeBlock title="Hooks and runtime config" lang="ts">{`createBookingsHandler(
+  service,
+  {
+    facts: loaders,
+    onRuleViolation: (event) => log.warn(event.rule, event.outcome, event.position),
+  },
+  { rules: { output: 'audit' } },   // the runtime config: 'strict' (default), 'audit' or 'off'
+);`}</CodeBlock>
         <Table
           head={['Mode', 'A broken rule in your own answer']}
           rows={[
@@ -132,7 +136,10 @@ export function createLoaders(store: Store): BookingsFactLoaders {
           is for logs and metrics. An exception inside it never changes the response.
         </P>
         <Info>
-          The output mode is an option of the handler. It is set in code, not in <code>veld.toml</code>.
+          The output mode is the setting <code>rules.output</code> of the <a href="#runtime-config">runtime config</a>: you
+          fill it from your own settings or from an environment variable you name, not from <code>veld.toml</code>. A
+          misspelt value or key is reported by the check when the server starts. The test handler (
+          <code>testing = true</code>) takes the mode as a member of its own hooks.
         </Info>
       </Section>
     </>

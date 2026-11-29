@@ -21,7 +21,6 @@ framework = "express"`}</CodeBlock>
 [service]
 name = "accounts"
 contracts = "../../contracts/accounts"
-base-url = "http://account-service:3002"
 consumes = ["iam", "transactions"]
 owners = ["team-accounts"]`}</CodeBlock>
         <P>
@@ -80,13 +79,20 @@ out = "src/generated"`}</CodeBlock>
         <P>
           Every server target also gets a generated client for each consumed service, in the server's own
           language, under <code>&lt;out&gt;/clients/&lt;service&gt;/</code>. Set <code>clients = false</code> on
-          the target to opt out. In TypeScript they come through the same package as namespaces:
+          the target to opt out. In TypeScript <code>createClients(runtime, options)</code> builds all of them, each
+          with its address from the <a href="#runtime-config">runtime config</a>:
         </P>
-        <CodeBlock title="examples/microservices/backend/account-service" lang="ts">{`import { createAccountsHandler, iam, transactions } from '@veld/accounts-api';
+        <CodeBlock title="examples/microservices/backend/account-service" lang="ts">{`import { createAccountsHandler, createClients, fromEnv } from '@veld/accounts-api';
 
-const profile = await new iam.IamClient({ auth: { bearer: () => token } }).getProfile({});
-const page = await new transactions.TransactionsClient({ auth: { bearer: () => token } })
-  .getHistory({ accountId, query: { page: 1, size: 5 } });`}</CodeBlock>
+// The addresses are settings of the runtime config; the variable names are yours.
+const runtime = fromEnv({
+  'services.iam.url': 'IAM_URL',
+  'services.transactions.url': 'TRANSACTIONS_URL',
+});
+
+const { iam, transactions } = createClients(runtime, { auth: { bearer: () => token } });
+const profile = await iam.getProfile({});
+const page = await transactions.getHistory({ accountId, query: { page: 1, size: 5 } });`}</CodeBlock>
         <P>
           In Java the same clients are packages under <code>&lt;base&gt;.clients.&lt;service&gt;</code>, imported
           like any other class.
@@ -95,21 +101,24 @@ const page = await new transactions.TransactionsClient({ auth: { bearer: () => t
 import com.nexusbank.transactions.transactions.server.TransactionsService;`}</CodeBlock>
       </Section>
 
-      <Section id="ms-base-urls" title="Base URLs">
-        <P>A generated client resolves its base URL in this order, highest priority first.</P>
+      <Section id="ms-base-urls" title="Service addresses">
+        <P>
+          A generated client is told where its service is. There is one way, and it is explicit: the{' '}
+          <code>baseUrl</code> option of the client is required, and the runtime config fills it.
+        </P>
         <Table
-          head={['#', 'Source', 'Example']}
+          head={['How', 'Example']}
           rows={[
-            ['1', 'The constructor argument', <code>new OrdersClient(&#123; baseUrl: '...' &#125;)</code>],
-            ['2', <>The environment variable <code>VELD_&lt;SERVICE&gt;_URL</code> (service name in UPPER_SNAKE)</>, <code>VELD_ORDERS_URL=http://127.0.0.1:3001</code>],
-            ['3', <>The <code>base-url</code> in <code>veld.toml</code></>, <code>base-url = "http://orders:3001"</code>],
-            ['4', 'Otherwise', <>An error at client construction (<code>VeldTransportError</code>)</>],
+            ['The runtime config of the target, from names you choose', <code>createClients(fromEnv(&#123; 'services.orders.url': 'ORDERS_URL' &#125;))</code>],
+            ['Straight into the client', <code>new OrdersClient(&#123; baseUrl: 'http://orders:3001' &#125;)</code>],
           ]}
         />
         <Info>
-          Without Docker, every service of the example reads <code>PORT</code> and the{' '}
-          <code>VELD_&lt;SERVICE&gt;_URL</code> variables for the services it calls, so one set of contracts
-          runs in Compose, in Kubernetes or on a laptop.
+          Generated code reads no environment variable on its own: an earlier beta looked at{' '}
+          <code>VELD_&lt;SERVICE&gt;_URL</code> and at a <code>base-url</code> compiled into the client, and a client could be
+          built without any address. All three are gone. <code>base-url</code> in <code>veld.toml</code> now only feeds the{' '}
+          <code>servers</code> entry of the OpenAPI export. See <a href="#runtime-config">Runtime config</a> for the check, which
+          reports every missing or malformed address when the application starts.
         </Info>
       </Section>
 
@@ -130,8 +139,7 @@ contracts = "."
 
 # orders/veld.toml
 [service]
-contracts = "../contracts/orders"
-base-url = "http://orders:3001"`}</CodeBlock>
+contracts = "../contracts/orders"`}</CodeBlock>
         <CodeBlock title="contracts/orders/orders.veld (excerpt)" lang="veld">{`use common:errors.{PlanLimitReached, Unavailable}
 use common:money.{Money, PageQuery}
 
