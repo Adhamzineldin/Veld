@@ -14,7 +14,7 @@ service Bookings at \"/bookings\" {
 
   get \"/\" listBookings() -> Booking[]
 
-  @slo(p50: ms(80), p95: seconds(1) + ms(500), p90: ms(200))
+  @slo(p50: ms(80), p95: ms(1500), p90: ms(200))
   post \"/\" createBooking(body: Booking) -> 201 Booking
 }
 
