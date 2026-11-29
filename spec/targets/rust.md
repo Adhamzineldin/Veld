@@ -60,6 +60,8 @@ src/clients/<service>/...          a self-contained client tree for each consume
 ```
 Package, module and service names become snake_case module names (`.` and `/` become `_`). Names that would clash with the crate's own modules (`veld`, `prelude`, `adapters`, `clients`, `std`, ...) get a trailing `_`.
 
+**Names that clash.** A declaration of the contract may have the name of a type the generator emits for a service (`<Endpoint>Request`, `<Service>Service`, `<Service>Hooks`, `<Service>Handler`, `<Service>Client`, `<Endpoint>Facts`, `<Service>Sagas`, ...) and generates without a refusal. The types of a service are in a module of their own (`<service>_server`, `<service>_client`), the contract's types are in the module of their package, and generated code names a contract type by its full path (`crate::shop::shop::HoldRequest`), so the two never meet in one scope. This differs from the Java and TypeScript targets, which refuse such a contract with `E0801` (`java.md` and `typescript.md`, "Names that clash"): there a type of the contract is imported into the module that declares the service's own types, and the import would shadow or duplicate them. `crates/emitters/rust/tests/name_clash.rs` builds such a contract and runs clippy on it.
+
 ## 2. Type mapping
 
 | Veld | Rust | Wire |

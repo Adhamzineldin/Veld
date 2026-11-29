@@ -16,6 +16,7 @@ pub mod frameworks;
 pub mod machine;
 pub mod messages;
 pub mod models;
+pub mod names;
 pub mod package;
 pub mod platform;
 pub mod policy;
@@ -170,6 +171,15 @@ pub fn emit_client_tree(
     Ok(modules)
 }
 
+/// Turns the diagnostics of a check into the error of `generate`.
+pub fn refuse(diagnostics: Vec<GenDiagnostic>) -> Result<(), Vec<GenDiagnostic>> {
+    if diagnostics.is_empty() {
+        Ok(())
+    } else {
+        Err(diagnostics)
+    }
+}
+
 impl Generator for TypeScript {
     type Options = Options;
 
@@ -274,6 +284,7 @@ impl Generator for TypeScript {
                 handlers: &[],
             },
         )?;
+        refuse(names::check(&tree, &files, &[]))?;
         Ok(files)
     }
 }
