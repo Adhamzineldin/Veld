@@ -1,7 +1,6 @@
 package veldtest;
 
 import gen.k.server.runtime.Json;
-import gen.k.server.runtime.VeldConfigException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -80,13 +79,17 @@ public final class RuntimeConfigGolden {
     try {
       runtime = build(type, c);
     } catch (InvocationTargetException e) {
-      if (!(e.getCause() instanceof VeldConfigException failure)) {
+      // Each target has its own runtime package, so its `VeldConfigException` is a class of its own:
+      // the driver reads it by name and through reflection.
+      Throwable failure = e.getCause();
+      if (failure == null || !failure.getClass().getSimpleName().equals("VeldConfigException")) {
         throw e;
       }
       List<Json> problems = new ArrayList<>();
-      for (VeldConfigException.Problem p : failure.problems()) {
-        problems.add(
-            Json.object().put("path", Json.of(p.path())).put("message", Json.of(p.message())).build());
+      for (Object p : (List<?>) failure.getClass().getMethod("problems").invoke(failure)) {
+        String path = (String) p.getClass().getMethod("path").invoke(p);
+        String message = (String) p.getClass().getMethod("message").invoke(p);
+        problems.add(Json.object().put("path", Json.of(path)).put("message", Json.of(message)).build());
       }
       return Json.object()
           .put("error", Json.of(failure.getMessage()))
@@ -115,7 +118,7 @@ public final class RuntimeConfigGolden {
       try {
         out = run(c);
       } catch (Exception e) {
-        out = Json.object().put("failure", Json.of(String.valueOf(e))).build();
+        out = Json.object().put("failure", Json.of(String.valueOf(e.getCause() != null ? e.getCause() : e))).build();
       }
       System.out.println(((Json.Obj) out).with("id", c.get("id")).write());
     }
