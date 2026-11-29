@@ -1773,7 +1773,7 @@ impl EventBinding {
                     }
                 })
             }
-            Err(e) => Box::pin(std::future::ready(Run::Undecodable(e.to_string()))),
+            Err(_) => Box::pin(std::future::ready(Run::Undecodable("`data` could not be read as the event's type".to_string()))),
         });
         EventBinding { def, run }
     }
@@ -1846,8 +1846,8 @@ fn parse_envelope(bytes: &[u8]) -> Result<Envelope, String> {
     let (id, source, r#type) = (required_text(&m, "id")?, required_text(&m, "source")?, required_text(&m, "type")?);
     let (subject, time) = (optional_text(&m, "subject")?, optional_text(&m, "time")?);
     let (content_type, veldrules) = (optional_text(&m, "datacontenttype")?, optional_text(&m, "veldrules")?);
-    if let Some(ct) = content_type.filter(|c| c != "application/json") {
-        return Err(format!("`datacontenttype` is `{ct}`"));
+    if content_type.as_deref().is_some_and(|c| c != "application/json") {
+        return Err("`datacontenttype` is not `application/json`".to_string());
     }
     if m.contains_key("data_base64") {
         return Err("`data_base64` is not allowed".to_string());

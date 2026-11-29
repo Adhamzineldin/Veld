@@ -746,7 +746,7 @@ impl<T: Transport> Core<T> {
             .exchange(ep, &value)
             .await?
             .ok_or_else(|| Error::Transport(format!("{}: the endpoint has no response body", ep.name)))?;
-        serde_json::from_value(typed).map_err(|e| Error::Transport(format!("{}: unreadable response: {e}", ep.name)))
+        serde_json::from_value(typed).map_err(|_| Error::Transport(format!("{}: unreadable response", ep.name)))
     }
 
     /// Calls an endpoint that answers without a body.
@@ -877,7 +877,7 @@ impl<T: Transport, Item: DeserializeOwned + Send + 'static> SseState<T, Item> {
         }
         let wire: Value = serde_json::from_str(&msg.data).map_err(|e| Error::Transport(format!("invalid event data: {e}")))?;
         let schema = self.ep.success.ok_or_else(|| Error::Transport("a stream needs an item type".into()))?;
-        serde_json::from_value(schema.from_wire(&wire, false)).map_err(|e| Error::Transport(format!("unreadable event: {e}")))
+        serde_json::from_value(schema.from_wire(&wire, false)).map_err(|_| Error::Transport("unreadable event".to_string()))
     }
 
     async fn step(mut self) -> Option<(Result<Item, Error>, Self)> {
@@ -1198,7 +1198,7 @@ impl<T: Transport, In: DeserializeOwned, Out: Serialize> WsChannel<T, In, Out> {
             Some(schema) => schema.from_wire(&wire, false),
             None => wire,
         };
-        Some(serde_json::from_value(typed).map_err(|e| Error::Transport(format!("unreadable message: {e}"))))
+        Some(serde_json::from_value(typed).map_err(|_| Error::Transport("unreadable message".to_string())))
     }
 
     /// Closes the socket; `recv` then returns `None`.
