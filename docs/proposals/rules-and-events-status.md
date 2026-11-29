@@ -4,7 +4,28 @@ Branch `feat/rules-and-events`. The plan is `rules-and-events.md`; the normative
 
 > **Handoff, 26 Nov 2026.** The work moved from Windows to Fedora. A new session starts at `docs/proposals/handoff/README.md`: what is built, the three `saved/*` branches with unfinished agent work, the queue, and how the owner wants the work done. **New rule from the owner (26 Nov): build every feature first, with its tests written and the code compiling, and run the whole test suite once at the end, then fix until nothing fails.** Until then no test suites and no toolchain round trips are run while features are built.
 
-> **29 Nov 2026: every feature of the queue is built** in the compiler, the tools and the Node, Java and Rust generators, compared across the three targets and aligned; the language server, the guides and (in progress) the website follow. **Nothing of it has been run.** Next: the one full test run, then fixing until nothing fails. What the run must look at is in `docs/proposals/handoff/final-run-notes.md` and `alignment-fixes.md`.
+> **29 Nov 2026: every feature of the queue is built and the whole suite passes.** The one full test run started at tag `run1-start`, and failures were fixed until none were left.
+>
+> The last run is at tag `run3-final` (`87ffcd0a`): `cargo test --workspace`, **3897 passed, 0 failed, 0 ignored, nothing skipped**. It ran with Kafka, RabbitMQ and PostgreSQL in docker (`VELD_KAFKA`, `VELD_RABBITMQ`, `VELD_PG_URL`, `VELD_REQUIRE_BROKERS=1`, `VELD_REQUIRE_TOOLCHAINS=1`, `VELD_REQUIRE_SOLVER=1`) and `INSTA_UPDATE=no`.
+>
+> The run found real bugs, all fixed with tests:
+> - the flag context lost the caller's tenant (Node, Java);
+> - the Java audit event listed redacted paths before redacting;
+> - Java test hooks threw on a null auth hook;
+> - the Node Kafka adapter dropped the commit of a delivery that ran during `close`;
+> - a Node `allow` that cannot be decided let the call through;
+> - Rust derived fields that fail were mishandled in strict and in audit output;
+> - a missing Rust file header.
+>
+> Most other failures were tests written without being run. Each assertion change cites its spec section in the commit.
+>
+> Mutation checks were run on visibility, tenancy, `allow` denials and saga compensation (20 mutations over 3 targets); the holes they found now have tests.
+>
+> New in the run:
+> - a cross-language broker test for every pair of Node, Java and Rust over Kafka and RabbitMQ (`crates/emitters/java/tests/cross_brokers.rs`);
+> - the registry end-to-end tests against a running PostgreSQL (`VELD_PG_URL`).
+>
+> The vector files lost their `.pending` suffix. The snapshots the run changed are listed in the next section.
 
 > **Fedora session, 26 Nov 2026.** The work continues on the Fedora machine. Under the owner's rule, everything marked `[i]` since the handoff is **written and compiles (check, fmt, clippy) with its tests written, and none of those tests has been run**; they run in the one full run at the end. Merged so far in this session: `@version` and `@idempotent` outside the generators (the 18 saved commits), events in the Java and in the Rust generator (the two saved branches; the saved work was complete and compiled as it was). Agents work in worktrees under `~/veld-work/` on the native disk; the shared rules for them are `docs/proposals/handoff/agents-on-fedora.md`.
 
