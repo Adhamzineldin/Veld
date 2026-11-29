@@ -475,10 +475,6 @@ fn passes(out: &Output, class: &str) {
 /// Every one of the 29 script cases of `tests/rules/sagas/orchestrator.json` through the generated
 /// orchestrator: the calls in order with their keys, arguments and virtual times, every saved
 /// status, the final state, the answer, the hook and the restarts.
-///
-/// Case 12 (`a compensation that answers an error ends the saga stuck`) lists the `step_statuses` of
-/// two of its three steps: `confirm` is missing and should be `pending`. The golden is wrong, not the
-/// orchestrator: this test is expected to report that case, and that one only, until it is fixed.
 #[test]
 fn the_script_vectors_hold_through_the_generated_orchestrator() {
     if !require_javac("the_script_vectors_hold_through_the_generated_orchestrator") {
