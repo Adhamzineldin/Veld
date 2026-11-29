@@ -191,7 +191,7 @@ fn machine(flows: &str, publishes: &str) -> String {
          enum S {{ a, b, c\n{flows}\n final b, c }}\n\
          model M {{ id: uuid, s: S }}\n\
          service P at \"/p\" {{\n  publishes {publishes}\n  \
-         post \"/x\" go(id: uuid) -> M {{\n    fact m: M = id\n    transition m.s: a -> b\n  }}\n}}\n"
+         post \"/x/{{id}}\" go(id: uuid) -> M {{\n    fact m: M = id\n    transition m.s: a -> b\n  }}\n}}\n"
     )
 }
 
