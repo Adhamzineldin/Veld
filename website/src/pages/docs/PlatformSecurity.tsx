@@ -10,6 +10,10 @@ export default function PlatformSecurity() {
         hook returned. The three server targets (<code>node</code>, <code>java</code>, <code>rust</code>) generate them. The
         reference is <code>spec/platform.md</code> sections 1 to 9 and <code>spec/rules.md</code> section 19.3.
       </P>
+      <Info>
+        <strong>Status.</strong> This page describes the specification and what the generators emit. It does not say the
+        feature is tested or ready for production: the test suites of these features had not been run when it was written.
+      </Info>
       <CodeBlock title="guests.veld" lang="veld">{`model User {
   id: uuid
   tenantId: uuid @tenant
