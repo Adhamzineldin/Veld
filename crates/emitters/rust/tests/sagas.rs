@@ -441,7 +441,9 @@ fn the_script_vectors_hold_through_the_generated_orchestrator() {
     if !cargo_or_skip() {
         return;
     }
-    let _build = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _build = BUILD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let ir = checkout_ir();
     let files = server(&ir, "Checkout", json!({}));
     let ws = saga_workspace(
@@ -466,7 +468,9 @@ fn the_saga_examples_hold_through_the_generated_orchestrator() {
     if !cargo_or_skip() {
         return;
     }
-    let _build = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _build = BUILD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let ir = compile_path(PENDING, "checkout");
     let cases: Vec<serde_json::Value> = ir
         .examples
@@ -499,7 +503,9 @@ fn the_test_handler_does_not_serve_a_saga_endpoint() {
     if !cargo_or_skip() {
         return;
     }
-    let _build = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _build = BUILD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let files = server(&checkout_ir(), "Checkout", json!({ "testing": true }));
     let ws = saga_workspace(
         "sagas-test-handler-ws",
@@ -536,7 +542,9 @@ fn a_saga_over_http() {
     if !cargo_or_skip() {
         return;
     }
-    let _build = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _build = BUILD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let ws = shop_workspace("sagas-http-ws");
     build_lint_and_run(
         &ws,
@@ -555,7 +563,9 @@ fn the_gate_of_section_21_stop_after_every_save_and_resume() {
     if !cargo_or_skip() {
         return;
     }
-    let _build = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _build = BUILD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let ws = shop_workspace("sagas-gate-ws");
     build_lint_and_run(
         &ws,
