@@ -1667,6 +1667,10 @@ impl<E: Endpoints> Handler<E> {
         let Body::Bytes(bytes) = &resp.body else {
             return resp;
         };
+        // Only a problem document has violations to write: a success value is not touched.
+        if !resp.headers.iter().any(|(k, v)| k == "content-type" && v.starts_with("application/problem+json")) {
+            return resp;
+        }
         let Ok(mut doc) = serde_json::from_slice::<Value>(bytes) else {
             return resp;
         };
@@ -2210,6 +2214,13 @@ impl<E: Endpoints> Handler<E> {
         }
         // #endif
         let bound = self.bind(ep, caps, req, ctx, ws);
+        // @if capture
+        // Step 4 has passed: the parameters are kept before anything reports a violation of them (an
+        // audited rule, a refused header, a rejected rule) so that its capture has them.
+        if bound.issues.is_empty() && ctx.platform.recording() {
+            super::platform::note_parameters(ep, &bound.value, &ctx.platform);
+        }
+        // @end
         // @if derived
         ctx.absent = bound.absent.clone();
         // @end
@@ -2234,13 +2245,9 @@ impl<E: Endpoints> Handler<E> {
         // Step 4 has passed: the parameters are kept for the audit event, also when step 5 refuses.
         // @if !capture
         if bound.issues.is_empty() && e.endpoints().iter().position(|x| std::ptr::eq(x, ep)).is_some_and(|i| e.audit_spec(i).is_some()) {
-        // @end
-        // @if capture
-        // The audit event and the capture of a violation hold them.
-        if bound.issues.is_empty() && ctx.platform.recording() {
-        // @end
             super::platform::note_parameters(ep, &bound.value, &ctx.platform);
         }
+        // @end
         // @end
         // #if rules
         if bound.issues.is_empty() && !bound.violations.is_empty() {
