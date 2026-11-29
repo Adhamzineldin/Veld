@@ -69,6 +69,17 @@ impl BookingsFactLoaders for HeaderFacts {
 
 }
 
+/// The hooks of the test handler: the hooks of the service, and the rule output mode the
+/// test handler runs in (`spec/runtime-config.md` section 4). Implement it with an empty body
+/// for the default, `Strict`.
+pub trait BookingsTestHooks: BookingsHooks {
+    /// `Strict` (the default) answers `500 Internal` for a violated invariant of a result, `Audit`
+    /// sends it and reports, `Off` does not check.
+    fn rules_output(&self) -> veld::rules::RuleOutput {
+        veld::rules::RuleOutput::Strict
+    }
+}
+
 /// The dispatch of the test handler: the production dispatch, with the test steps in front.
 pub struct BookingsTestDispatch<S, H> {
     inner: BookingsDispatch<S, H, HeaderFacts>,
@@ -149,15 +160,16 @@ impl<S: BookingsService, H: BookingsHooks> Endpoints for BookingsTestDispatch<S,
 }
 
 /// Builds the test handler of the service. Creating it says so once: never mount it in
-/// production.
+/// production. It takes no runtime config: it calls no consumed service.
 #[derive(Debug, Clone, Copy)]
 pub struct BookingsTestHandler;
 
 impl BookingsTestHandler {
     /// The test handler for `service`, with `hooks` (their authentication and middleware are not called).
-    pub fn create<S: BookingsService, H: BookingsHooks>(service: S, hooks: H) -> Handler<BookingsTestDispatch<S, H>> {
+    pub fn create<S: BookingsService, H: BookingsTestHooks>(service: S, hooks: H) -> Handler<BookingsTestDispatch<S, H>> {
+        let output = hooks.rules_output();
         eprintln!("veld: the test handler of `Bookings` is running: anyone can choose the facts, the principal and the clock of a request. Never mount it in production.");
-        Handler::new(BookingsTestDispatch { inner: BookingsDispatch { service, hooks, loaders: HeaderFacts } })
+        Handler::new(BookingsTestDispatch { inner: BookingsDispatch { service, hooks, loaders: HeaderFacts, output } })
     }
 }
 

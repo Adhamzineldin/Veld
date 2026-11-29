@@ -17,6 +17,7 @@ expression: "text(&server, path)"
 #![allow(clippy::result_large_err)]
 
 pub mod prelude;
+pub mod runtime_config;
 pub mod veld;
 pub mod adapters;
 pub mod bookings;
