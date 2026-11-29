@@ -169,6 +169,9 @@ fn the_generated_names_are_the_ones_of_the_spec() {
     ] {
         assert!(files.get(path).is_some(), "{path}");
     }
+    // A passed declared error is answered with the status the step answered (vector case 29), which
+    // the pipeline would otherwise replace with the status of the saga's own declaration of it.
+    assert!(text(&files, "src/veld/server.rs").contains("with_status(resp, answer.status)"));
     assert!(text(&files, "Cargo.toml").contains("features = [\"time\", \"rt\"]"));
     assert!(text(&files, "src/checkout/mod.rs").contains("pub mod checkout_sagas;"));
 }
