@@ -74,6 +74,9 @@ pub fn emit_lib(
         s.push_str("#![allow(clippy::result_large_err)]\n\n");
     }
     s.push_str("pub mod prelude;\n");
+    if f.retention {
+        s.push_str("pub mod retention;\n");
+    }
     if f.config {
         s.push_str("pub mod runtime_config;\n");
     }

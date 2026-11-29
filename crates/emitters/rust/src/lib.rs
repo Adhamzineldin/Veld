@@ -20,6 +20,7 @@ pub mod outbox;
 pub mod package;
 pub mod platform;
 pub mod policies;
+pub mod retention;
 pub mod rules;
 pub mod runtime;
 pub mod server;
@@ -120,6 +121,7 @@ fn all_capabilities() -> Capabilities {
         .with(Feature::Audit)
         .with(Feature::Limits)
         .with(Feature::Messages)
+        .with(Feature::Retention)
 }
 
 fn precheck(req: &GenRequest<'_>, caps: &Capabilities) -> Result<(), Vec<GenDiagnostic>> {
@@ -423,6 +425,7 @@ impl Generator for Rust {
             capture,
             messages: catalogs,
             messages_server: catalogs && serving,
+            retention: server && !req.ir.retention_plan(&req.services).is_empty(),
             limits: serving && p1.limits,
             limits_client: p1.limits_client,
             pii: p1.pii,
@@ -466,6 +469,9 @@ impl Generator for Rust {
             mods.entry(*sid).or_default().push(m);
         }
         messages::emit(&mut files, &main, server, &mut mods)?;
+        if server {
+            retention::emit(&mut files, &main, profile)?;
+        }
         if server {
             server::emit(&mut files, &main)?;
             for sid in events::emit(&mut files, &main)? {

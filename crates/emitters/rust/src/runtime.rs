@@ -120,6 +120,9 @@ pub struct Features {
     /// A served service's member has message catalogs: the server writes its answers in the language
     /// of the request. Implies `messages`.
     pub messages_server: bool,
+    /// A served service reaches a model with `@retain` (`spec/platform.md` section 23): the crate
+    /// has `src/retention.rs`.
+    pub retention: bool,
 }
 
 impl Features {
