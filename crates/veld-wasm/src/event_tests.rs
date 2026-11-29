@@ -59,7 +59,7 @@ fn a_server_generates_events_and_a_client_ignores_them() {
     for (emitter, framework) in [("java", Some("jdk")), ("rust", Some("axum"))] {
         let r = generate(&files(), &target(emitter, "server", framework), &p);
         assert!(
-            r.ok && !r.files.is_empty(),
+            r.ok && r.files.iter().any(|f| f.text.contains("Paid")),
             "{emitter}: {:?}",
             r.diagnostics
         );
