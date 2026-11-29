@@ -112,7 +112,7 @@ fn driver(ir: &Ir, stem: &str, flagged: bool) -> String {
     }
     let runtime_use =
         format!("use {krate}::runtime_config::{{{rt}, RuleOutputMode, RulesSettings}};");
-    let mode = "    let mode = if off { RuleOutputMode::Off } else { RuleOutputMode::Strict };";
+    let mode = "    let mode = match case[\"output\"].as_str() { Some(\"off\") => RuleOutputMode::Off, Some(\"audit\") => RuleOutputMode::Audit, _ => RuleOutputMode::Strict };";
     let create = format!(
         "{krate}::t::vectors_server::VectorsHandler::create(Impl, Hooks {{ events: events.clone() }}, Some(&{rt} {{ rules: RulesSettings {{ output: mode }} }})).unwrap()"
     );
@@ -193,7 +193,6 @@ fn reported(events: &[RuleEvent], outcome: Outcome) -> Vec<Value> {{
 
 fn run(case: &Value) -> Value {{
     let events = Arc::new(Mutex::new(Vec::new()));
-    let off = case["output"].as_str() == Some("off");
 {mode}
     let handler = {create};
     let name = case["type"].as_str().unwrap_or("");
@@ -389,4 +388,74 @@ fn every_core_vector_gives_the_reference_result_on_the_rust_server() {
         "the vectors of audited rules did not run: {audited}"
     );
     let _ = irs;
+}
+
+/// A result whose derived field could not be computed, under the output modes `audit` and `off`
+/// (`spec/rules.md` sections 5.3 and 17.2). The body is the result without the field and the hook
+/// gets what the reference evaluator finds: the failure of the derived field and the invariants
+/// that do not read it, never one that reads it (it is skipped, not run on a stand-in value).
+/// `off` reports nothing and still leaves the field absent.
+#[test]
+fn a_derived_field_that_fails_under_audit_and_off_on_the_rust_server() {
+    if !cargo_or_skip() {
+        return;
+    }
+    let source = std::fs::read_to_string(core_dir().join("derived.veld")).unwrap();
+    let ir = vector_ir("derived", &source);
+    let ws = work_dir().join("rules-server-audit-ws");
+    let _ = std::fs::remove_dir_all(&ws);
+    std::fs::create_dir_all(&ws).unwrap();
+    write_files(&ws.join("derived"), &crate_files(&ir, "derived", false));
+    std::fs::write(
+        ws.join("Cargo.toml"),
+        "[workspace]\nresolver = \"2\"\nmembers = [\"derived\"]\n",
+    )
+    .unwrap();
+    let lock = repo_root().join("tests/toolchain/rust/Cargo.lock");
+    if lock.exists() {
+        std::fs::copy(&lock, ws.join("Cargo.lock")).unwrap();
+    }
+    run_ok(&mut cargo(&ws, &["build", "--workspace", "--bins"]), "cargo build");
+    let cases: Vec<Case> = load_cases(&std::fs::read_to_string(core_dir().join("derived.json")).unwrap())
+        .unwrap()
+        .into_iter()
+        .filter(|c| c.name.starts_with("a division by zero leaves") || c.name.starts_with("an overflow leaves"))
+        .collect();
+    assert_eq!(cases.len(), 2);
+    let mut input = Vec::new();
+    for c in &cases {
+        for mode in ["audit", "off"] {
+            input.push(json!({ "type": c.ty, "value": c.value, "request": false, "output": mode }));
+        }
+    }
+    let file = ws.join("derived.audit.json");
+    std::fs::write(&file, serde_json::to_string(&input).unwrap()).unwrap();
+    let out = run_ok(
+        &mut cargo(
+            &ws,
+            &["run", "-q", "-p", "svec-derived", "--bin", "svectors_derived", "--", &file.to_string_lossy()],
+        ),
+        "audit run",
+    );
+    let lines: Vec<serde_json::Value> = out.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines.len(), input.len());
+    for (i, line) in lines.iter().enumerate() {
+        let case = &cases[i / 2];
+        let audit = i % 2 == 0;
+        assert_eq!(line["status"], 200, "{}: {line}", case.name);
+        let body: serde_json::Value = serde_json::from_str(line["body"].as_str().unwrap()).unwrap();
+        let absent = if case.value["n"] == 0 { "ratio" } else { "next" };
+        assert!(body.get(absent).is_none(), "{}: `{absent}` is absent: {body}", case.name);
+        assert_eq!(body["n"], case.value["n"], "{}: the rest is sent", case.name);
+        assert!(line["violations"].as_array().unwrap().is_empty(), "{}: nothing rejected", case.name);
+        if audit {
+            let mut wanted = case.clone();
+            wanted.audited = case.expect.clone();
+            wanted.expect.clear();
+            let produced: Vec<Produced> = serde_json::from_value(line["audited"].clone()).unwrap();
+            compare_produced_audited(&wanted, &produced).unwrap_or_else(|m| panic!("{} (audit): {m}", case.name));
+        } else {
+            assert!(line["audited"].as_array().unwrap().is_empty(), "{} (off): nothing reported", case.name);
+        }
+    }
 }

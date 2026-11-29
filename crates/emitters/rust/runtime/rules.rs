@@ -1231,10 +1231,61 @@ pub fn complete_wire(schema: &Schema, wire: &Value, path: &str) -> (Value, Vec<V
 /// invariants only.
 #[must_use]
 pub fn check_computed(schema: &Schema, wire: &Value, path: &str, mode: Mode) -> Vec<Violation> {
-    let typed = schema.from_wire(wire, false);
+    let mut typed = schema.from_wire(wire, false);
+    // Reading the wire form puts a stand-in where a derived member is missing; a rule must skip
+    // such a field instead of reading the stand-in (`spec/rules.md` section 17.2).
+    drop_stand_ins(schema, wire, &mut typed);
     let mut out = Vec::new();
     walk(schema, &typed, path, mode, &mut out);
     out
+}
+
+/// Removes from `typed` the derived members that `wire` does not have, at every depth.
+fn drop_stand_ins(schema: &Schema, wire: &Value, typed: &mut Value) {
+    match schema {
+        Schema::Scalar(..) | Schema::Enum(_) => {}
+        Schema::List(of, _) => {
+            let items = wire.as_array().into_iter().flatten();
+            for (w, t) in items.zip(typed.as_array_mut().into_iter().flatten()) {
+                drop_stand_ins(of, w, t);
+            }
+        }
+        Schema::Map(of, _) => {
+            for (k, t) in typed.as_object_mut().into_iter().flatten() {
+                if let Some(w) = wire.get(k) {
+                    drop_stand_ins(of, w, t);
+                }
+            }
+        }
+        Schema::Page(of) => {
+            if let (Some(w), Some(t)) = (wire.get("items"), typed.get_mut("items")) {
+                drop_stand_ins(&Schema::List(of, super::schema::Rules::NONE), w, t);
+            }
+        }
+        Schema::Model(m) => {
+            if let Value::Object(map) = typed {
+                for f in m.fields {
+                    match wire.get(f.wire) {
+                        None if f.derived => {
+                            map.remove(f.wire);
+                        }
+                        Some(w) => {
+                            if let Some(t) = map.get_mut(f.wire) {
+                                drop_stand_ins(f.schema, w, t);
+                            }
+                        }
+                        None => {}
+                    }
+                }
+            }
+        }
+        Schema::Union(u) => {
+            let label = wire.get(u.discriminator).and_then(Value::as_str);
+            if let Some((_, arm)) = label.and_then(|l| u.arms.iter().find(|(name, _)| *name == l)) {
+                drop_stand_ins(arm, wire, typed);
+            }
+        }
+    }
 }
 
 /// The invariants of a typed value whose derived fields are computed, where one that could not be
