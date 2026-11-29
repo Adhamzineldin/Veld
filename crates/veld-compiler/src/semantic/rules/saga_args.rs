@@ -282,6 +282,8 @@ impl<'p> Cx<'p, '_, '_> {
         };
         let mut ok = true;
         let mut given: BTreeMap<&str, RValue> = BTreeMap::new();
+        // A field that was written but is wrong has its own diagnostic: it is not also missing.
+        let mut written: Vec<&str> = Vec::new();
         for f in fields {
             let name = f.name.name.as_str();
             let Some(field) = model.res.fields.iter().find(|x| x.name == name) else {
@@ -300,9 +302,10 @@ impl<'p> Cx<'p, '_, '_> {
                 ok = false;
                 continue;
             };
+            written.push(field.name.as_str());
             ok &= self.object_field(f, field, &mut given, later, level);
         }
-        ok &= self.missing_fields(&model.res.fields, &model.name, &given, span);
+        ok &= self.missing_fields(&model.res.fields, &model.name, &written, span);
         ok.then(|| {
             RValue::Object(
                 model
@@ -362,7 +365,7 @@ impl<'p> Cx<'p, '_, '_> {
         &mut self,
         fields: &[RField],
         model: &str,
-        given: &BTreeMap<&str, RValue>,
+        written: &[&str],
         span: Span,
     ) -> bool {
         let mut ok = true;
@@ -370,7 +373,7 @@ impl<'p> Cx<'p, '_, '_> {
             .iter()
             .filter(|f| !f.optional && f.default.is_none() && !f.readonly && !f.tenant)
         {
-            if !given.contains_key(f.name.as_str()) {
+            if !written.contains(&f.name.as_str()) {
                 self.err(
                     "E1201",
                     format!("`{model}` needs the field `{}`", f.name),

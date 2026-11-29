@@ -1,0 +1,15 @@
+model Hold { id: uuid }
+model Req { roomId: uuid, note?: string }
+
+service Rooms at "/rooms" {
+  @idempotent
+  post "/hold" hold(body: Req) -> Hold
+}
+
+service Checkout at "/checkout" {
+  saga post "/" checkout(body: Req) -> Hold {
+    step a = Rooms.hold(body: { roomId: "notauuid" })
+    step b = Rooms.hold(body: { note: "x" })
+    timeout seconds(5)
+  }
+}
