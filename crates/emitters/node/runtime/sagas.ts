@@ -677,8 +677,21 @@ function answerOf(ep: ServerEndpoint, plan: SagaPlan, answer: SagaAnswer, ctx: R
   const sig = plan.errors[answer.error];
   const spec = ep.errors.find((e) => e.sig === sig);
   if (spec === undefined) return sagaSupport.internal(ep, std);
-  const err = spec.create(fromWire(spec.schema, answer.body), { status: spec.status, op: ep.sig });
-  return sagaSupport.failure(err, ep, ctx, std, hooks);
+  const err = spec.create(fromWire(spec.schema, answer.body), { status: answer.status, op: ep.sig });
+  return withStatus(sagaSupport.failure(err, ep, ctx, std, hooks), sig as string, answer.status);
+}
+
+/**
+ * A declared error that a step answered is answered with the status the step answered, not the one
+ * the saga declares for it (spec/platform.md 18.1 item 9): the status of the response and the
+ * `status` member of its problem document.
+ */
+function withStatus(res: VeldResponse, sig: string, status: number): VeldResponse {
+  if (res.status === status || res.body === null) return res;
+  const doc = JSON.parse(res.body) as Record<string, unknown>;
+  if (doc['type'] !== sig) return res;
+  doc['status'] = status;
+  return { ...res, status, body: JSON.stringify(doc) };
 }
 
 function reportFailure(hooks: HandlerHooks, ctx: RequestContext, err: unknown): void {
