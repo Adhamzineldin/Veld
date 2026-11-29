@@ -61,7 +61,8 @@ fn the_clock_of_the_request(s: &Servers) {
 }
 
 /// An `ensure` sees the whole value (the note the caller then does not get); one that fails is a
-/// `500`, whoever the caller is (unless the rule output is `off`).
+/// `500`, whoever the caller is (unless the rule output is `off`, or request validation is off, which
+/// turns step 9 off too: spec/rules.md 5.3).
 fn an_ensure_sees_the_field(s: &Servers, off: bool) {
     let id = "/desk/checked/00000000-0000-4000-8000-000000000001";
     let a = send(&s.desk, "GET", id, Some("alice"));
@@ -78,6 +79,12 @@ fn a_declared_error(s: &Servers) {
     *s.world.divisor.lock().unwrap() = 0;
     let path = "/desk/00000000-0000-4000-8000-000000000001/cancel";
     let alice = send(&s.desk, "POST", path, Some("alice"));
+    if !s.world.validate {
+        // Request validation off turns every `require` off, so the error is never raised (spec/rules.md 5.3).
+        assert_eq!(alice.status, 201, "{}", alice.doc);
+        *s.world.divisor.lock().unwrap() = 1;
+        return;
+    }
     assert_eq!(alice.status, 409, "{}", alice.doc);
     assert_eq!(alice.doc["data"]["reason"], json!("closed"));
     assert!(alice.doc["data"].get("who").is_none(), "{}", alice.doc);
@@ -111,7 +118,7 @@ fn main() {
         list_and_page(&s);
         an_expression_that_fails_hides_the_field(&s);
         the_clock_of_the_request(&s);
-        an_ensure_sees_the_field(&s, off);
+        an_ensure_sees_the_field(&s, off || !validate);
         a_declared_error(&s);
         a_stream_item(&s);
         no_caller(&s);
