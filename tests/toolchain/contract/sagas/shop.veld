@@ -1,0 +1,49 @@
+// A shop with a saga that books a room and charges a card, for the tests that send real requests:
+// `Rooms` and `Payments` are two small services the saga calls (the tests serve them from a
+// second generated server), and `Shop` is the saga's own service. The saga endpoint has auth, so
+// its keys are scoped to the caller (`spec/rules.md` section 11.9). The `timeout` is short so a
+// test that waits for it does not wait long.
+
+model Order {
+  roomId: string
+  amount: int
+}
+
+model HoldBody { roomId: string }
+model ChargeBody { amount: int }
+model Hold { id: string, bookingId: string }
+model Charge { id: string }
+model Booking { id: string }
+
+error RoomFull 409 { capacity: int }
+error PaymentDeclined 402 { reason: string }
+
+service Rooms at "/rooms" {
+  @idempotent
+  post "/hold" hold(body: HoldBody) -> Hold | RoomFull
+
+  @idempotent
+  post "/release/{id}" release(id: string) -> 204
+}
+
+service Payments at "/payments" {
+  @idempotent
+  post "/charge" charge(body: ChargeBody) -> Charge | PaymentDeclined
+
+  @idempotent
+  post "/refund/{id}" refund(id: string) -> 204
+
+  @idempotent
+  post "/confirm/{id}" confirm(id: string) -> Booking | NotFound
+}
+
+@auth(bearer)
+service Shop at "/shop" {
+  /// Hold the room, charge the card, confirm the booking. The last step cannot be undone.
+  saga post "/book" book(body: Order) -> Booking | RoomFull | PaymentDeclined {
+    step hold    = Rooms.hold(body: { roomId: body.roomId })     compensate Rooms.release(id: hold.id)
+    step charge  = Payments.charge(body: { amount: body.amount }) compensate Payments.refund(id: charge.id)
+    step confirm = Payments.confirm(id: hold.bookingId)
+    timeout seconds(2)
+  }
+}

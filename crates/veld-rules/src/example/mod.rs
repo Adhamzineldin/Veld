@@ -32,6 +32,7 @@ use self::fill::Filler;
 pub use self::matching::{Difference, diff_pattern};
 pub use self::report::{ExampleReport, Mismatch, Verdict, describe_actual, describe_expected};
 pub use self::saga::FIXED_ID as SAGA_FIXED_ID;
+pub use self::saga::saga_example_case;
 use crate::check::{Options, check_type};
 use crate::error::InputError;
 use crate::helpers::instant::parse_datetime;
