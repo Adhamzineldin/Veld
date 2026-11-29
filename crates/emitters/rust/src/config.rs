@@ -13,7 +13,7 @@ use veld_ir::{Ir, Service, ServiceId};
 
 use crate::client::{Transports, client_mod};
 use crate::tree::Tree;
-use crate::util::{add_file, bare, lit, module, snake, type_name, unsupported};
+use crate::util::{HEADER, add_file, bare, lit, module, snake, type_name, unsupported};
 
 /// The module of the runtime config.
 pub const MODULE: &str = "runtime_config";
@@ -146,6 +146,7 @@ pub fn emit(
     let svcs = services(model)?;
     let prefix = rc::pascal_target(model.target());
     let mut w = CodeWriter::with_unit("    ");
+    w.line(HEADER).blank();
     w.line(format!(
         "//! The runtime config of the target `{}` (`spec/runtime-config.md`): what a deployment chooses.",
         model.target()
