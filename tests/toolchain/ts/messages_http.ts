@@ -276,7 +276,12 @@ async function client(): Promise<void> {
   const make = (headers: Record<string, string> = {}): cli.IntakeClient => new cli.IntakeClient({ baseUrl: 'http://bookings.test', fetch, headers });
 
   // The violations of the local check have the key, and the text of the contract; the app picks its own language.
-  const local = await make().intake({ body: intakeBody() as never }).then(
+  // The client rejects locally only while the digest of the last response is its own (spec/rules.md
+  // section 9.7): before the first response it sends anyway, so it makes one call first.
+  const trusting = make();
+  await trusting.intake({ body: intakeBody({ start: '2026-06-10T00:00:00Z', end: '2026-06-12T00:00:00Z' }) as never }).catch(() => undefined);
+  calls.length = 0;
+  const local = await trusting.intake({ body: intakeBody() as never }).then(
     () => null,
     (e: unknown) => e,
   );
