@@ -29,11 +29,11 @@ enum Doc {
   final stale
 }
 
-model Page { id: uuid, state: Doc, stamps: Stamps }
+model Leaf { id: uuid, state: Doc, stamps: Stamps }
 
 service Pages at "/pages" {
   post "/{id}/stale" markStale(id: uuid) -> 204 {
-    fact page: Page = id
+    fact page: Leaf = id
     transition page.state: draft -> stale since page.stamps.entered
   }
 }
