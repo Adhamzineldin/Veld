@@ -37,7 +37,9 @@ export default function Diagnostics() {
         <code>E01xx</code> modules, <code>E02xx</code> names, <code>E03xx</code> types, <code>E04xx</code> declarations,{' '}
         <code>E05xx</code> services, <code>E06xx</code> annotations, <code>E07xx</code> workspace and config,{' '}
         <code>E08xx</code> generation, and <code>E09xx</code> business rules (expressions, endpoint rules, state
-        machines, policies and examples, with the warnings <code>W09xx</code>). The lint <code>L0014</code>,{' '}
+        machines, policies and examples, with the warnings <code>W09xx</code>), <code>E10xx</code> events,{' '}
+        <code>E11xx</code> the security and data features (visibility, tenancy, limits), <code>E12xx</code> sagas and{' '}
+        <code>E13xx</code> message catalogs and retention. The lint <code>L0014</code>,{' '}
         <code>auth-required</code>, warns about an endpoint with no <code>@auth</code>; write <code>@auth(none)</code> when it is
         public. This table is rendered at build time from{' '}
         <code>spec/diagnostics.md</code>, which is generated from the compiler ({diagnostics.length} codes).

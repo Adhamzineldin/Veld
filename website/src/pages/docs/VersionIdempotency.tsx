@@ -9,6 +9,10 @@ export default function VersionIdempotency() {
           as the version of the model and the server compares it for you. The reference is{' '}
           <code>spec/rules.md</code> sections 11.7 to 11.12.
         </P>
+        <Info>
+          <strong>Status.</strong> This page describes the specification and what the generators emit. It does not say the
+          feature is tested or ready for production: the test suites of these features had not been run when it was written.
+        </Info>
         <CodeBlock title="shelves.veld" lang="veld">{`model Shelf {
   id: uuid @readonly
   name: string

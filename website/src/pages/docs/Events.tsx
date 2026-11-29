@@ -10,6 +10,10 @@ export default function Events() {
           breaking-change checks apply. The contract does not name a broker: the adapter the service chose maps
           a channel to a Kafka topic or a RabbitMQ exchange. The reference is <code>spec/events.md</code>.
         </P>
+        <Info>
+          <strong>Status.</strong> This page describes the specification and what the generators emit. It does not say the
+          feature is tested or ready for production: the test suites of these features had not been run when it was written.
+        </Info>
         <CodeBlock title="events.veld" lang="veld">{`/// Published when a booking is paid.
 event BookingPaid {
   bookingId: uuid
