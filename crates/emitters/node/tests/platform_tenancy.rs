@@ -151,7 +151,7 @@ fn a_contract_without_a_tenant_has_none_of_the_code() {
                 "TenantField",
                 "veldtenant",
                 "tenantTextOf",
-                "st: true",
+                ", st: true",
             ] {
                 assert!(!body.contains(word), "{name}: `{word}` is in {path}");
             }

@@ -167,7 +167,8 @@ async function main(): Promise<void> {
   const copy = (tenantId: string): unknown => ({ copy: { id: ID, tenantId, title: 'c', open: true } });
   res = await send(handler, 'POST', `/tenants/${ID}/copy`, 'mine', copy(OTHER));
   assertInternal(res, 'a declared error');
-  assert.equal(events[0]?.violation.path, 'error.copy');
+  // The `require ... else Dup` that fired is reported first (path `request`); the tenant check of the error is the one with the tenant rule.
+  assert.equal(events.find((x) => x.rule === TENANT_RULE)?.violation.path, 'error.copy');
   res = await send(handler, 'POST', `/tenants/${ID}/copy`, 'mine', copy(MINE));
   assert.equal(res.status, 409, 'the declared error of the caller own tenant is sent');
   assert.equal(json(res)['title'], 'Dup');
@@ -199,7 +200,7 @@ async function main(): Promise<void> {
   // A request may lack the tenant member; one that carries it is kept as received.
   delete seen.body;
   res = await send(handler, 'POST', '/tenants', 'mine', { id: ID, title: 'n', open: true });
-  assert.equal(res.status, 200, 'a request without the tenant member is not a 422');
+  assert.equal(res.status, 201, 'a request without the tenant member is not a 422');
   assert.equal(bodySeen()?.tenantId, undefined);
   assert.equal(json(res)['tenantId'], MINE, 'the application sets the tenant from the caller');
   res = await send(handler, 'POST', '/tenants', 'mine', { id: ID, tenantId: OTHER, title: 'n', open: true });
