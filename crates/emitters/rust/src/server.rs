@@ -43,6 +43,9 @@ pub(crate) struct Needs {
     limit_caller: bool,
     /// An endpoint with a `@limit`: the hooks may give a limiter.
     limits: bool,
+    /// The server captures violations: the hooks can turn it off and the dispatch tells the core
+    /// what a capture of each endpoint holds.
+    capture: bool,
 }
 
 pub(crate) fn needs(tree: &Tree<'_>, svc: &Service) -> Needs {
@@ -59,6 +62,7 @@ pub(crate) fn needs(tree: &Tree<'_>, svc: &Service) -> Needs {
         address: crate::platform::svc_limited_by(svc, veld_ir::LimitSubject::Ip),
         limit_caller: false,
         limits: crate::platform::svc_limited(svc),
+        capture: tree.p1.capture && tree.rules,
     };
     n.limit_caller = !n.caller && crate::platform::svc_limited_by(svc, veld_ir::LimitSubject::User);
     for ep in &svc.endpoints {
@@ -152,7 +156,7 @@ fn service_file(
             ctx.tree.rules,
             ctx.tree.timed,
             crate::flags::svc_reads_flags(ctx.tree, svc),
-            crate::platform::svc_uses(ctx.tree.ir, svc),
+            crate::platform::uses_in(ctx.tree, svc),
         ),
         typed.as_deref(),
     );
@@ -278,6 +282,9 @@ fn hooks_trait(
         w.line("/// Observes every violated invariant of an input (rejected) or an output (rejected or");
         w.line("/// audited). It cannot change the response.");
         w.line("fn on_rule_violation(&self, _event: &veld::rules::RuleEvent) {}");
+    }
+    if n.capture {
+        crate::platform::capture_hook(w);
     }
     if n.idempotency {
         idempotency_hooks(w, n, typed);
@@ -405,7 +412,7 @@ fn dispatch(w: &mut CodeWriter, tree: &Tree<'_>, svc: &Service, n: &Needs, typed
     if rules {
         rules_forwards(w, tree, svc);
     }
-    let platform = crate::platform::svc_uses(tree.ir, svc);
+    let platform = crate::platform::uses_in(tree, svc);
     if let Some(ty) = typed.filter(|_| crate::platform::emits_caller_tenant(tree, svc)) {
         crate::platform::emit_caller_tenant(w, tree, svc, ty);
     }
@@ -434,6 +441,9 @@ fn dispatch(w: &mut CodeWriter, tree: &Tree<'_>, svc: &Service, n: &Needs, typed
     complete_principal_method(w, tree, svc, typed);
     if n.audit {
         crate::platform::audit_forwards(w, tree, svc, typed);
+    }
+    if n.capture {
+        crate::platform::capture_forwards(w, svc, typed, !n.audit);
     }
     if n.limits {
         crate::platform::limit_forwards(w, svc, (n.address, n.caller), typed);
@@ -545,7 +555,7 @@ fn audited_ensure(w: &mut CodeWriter, svc: &Service) {
 /// changes no bytes.
 pub(crate) fn typed_principal(ctx: &Ctx<'_, '_>, svc: &Service) -> Option<String> {
     if principal_has_derived(ctx.tree, svc)
-        || crate::platform::svc_reads_caller(ctx.tree.ir, svc)
+        || crate::platform::reads_caller_in(ctx.tree, svc)
         || svc
             .endpoints
             .iter()

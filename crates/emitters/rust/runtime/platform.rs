@@ -23,6 +23,12 @@ pub struct State {
     /// What the request had reached when it ended: the trail of its audit event.
     trail: Mutex<Trail>,
     // @end
+    // @if capture
+    /// Whether the request keeps its parameters, facts and caller: it is audited or captured.
+    recording: std::sync::atomic::AtomicBool,
+    /// Why the capture of a violation could not be built, once.
+    capture_failure: Mutex<Option<String>>,
+    // @end
 }
 
 impl State {
@@ -422,6 +428,10 @@ struct Trail {
     /// Why the event cannot be built: a value that does not have the shape of its type cannot be
     /// known to be clean.
     broken: Option<String>,
+    // @if capture
+    /// The facts of the endpoint have all been loaded: a fact that was not kept is `null`.
+    facts_loaded: bool,
+    // @end
 }
 
 impl State {
@@ -472,6 +482,11 @@ pub(crate) fn note_parameters(ep: &EndpointSpec, args: &Map<String, Value>, stat
 
 /// Keeps a fact in wire form, redacted, once it is loaded. For generated code.
 pub fn note_fact<T: serde::Serialize>(ctx: &super::server::RequestContext, name: &str, schema: &Schema, fact: &T) {
+    // @if capture
+    if !ctx.platform.recording() {
+        return;
+    }
+    // @end
     let Ok(typed) = serde_json::to_value(fact) else {
         return;
     };
@@ -645,6 +660,184 @@ pub(crate) fn build_event(ep: &EndpointSpec, spec: &AuditSpec, state: &State, st
         redacted: redacted.into_iter().collect(),
     })
 }
+// @if capture
+
+// ---------------------------------------------------------------------------------------------
+// The capture of a violation (`spec/rules.md` section 17.3)
+// ---------------------------------------------------------------------------------------------
+
+/// What the server tells about the capture of an endpoint (`Endpoints::capture_spec`).
+#[derive(Debug, Clone, Copy)]
+pub struct CaptureSpec {
+    /// The name of the service block.
+    pub service: &'static str,
+    /// The names of the facts of the endpoint.
+    pub facts: &'static [&'static str],
+}
+
+/// The request that violated a rule, without its `@pii` and `@secret` values. **A capture contains
+/// whatever the caller sent**, except the values of those fields: it is meant for the developer of
+/// the service, to reproduce a violation as an example (`veld test --from-violation`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Capture {
+    /// The name of the service block.
+    pub service: String,
+    /// The name of the endpoint.
+    pub endpoint: String,
+    /// The operation signature.
+    pub operation: String,
+    /// The parameters of step 4 by name, in wire form.
+    pub params: Map<String, Value>,
+    /// The facts loaded, by name, in wire form; `null` for a fact the loader did not find.
+    pub facts: Map<String, Value>,
+    /// The caller in wire form; `None` for a request without one.
+    pub principal: Option<Value>,
+    /// The clock reading of the request, as RFC 3339 text.
+    pub now: String,
+    /// The wire paths of the values left out (`params.body.card`, `facts.booking.card`,
+    /// `principal.email`), sorted.
+    pub redacted: Vec<String>,
+}
+
+impl Capture {
+    /// The JSON of `spec/rules.md` section 17.3.
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("service".into(), Value::from(self.service.as_str()));
+        m.insert("endpoint".into(), Value::from(self.endpoint.as_str()));
+        m.insert("operation".into(), Value::from(self.operation.as_str()));
+        m.insert("params".into(), Value::Object(self.params.clone()));
+        m.insert("facts".into(), Value::Object(self.facts.clone()));
+        m.insert("principal".into(), self.principal.clone().unwrap_or(Value::Null));
+        m.insert("now".into(), Value::from(self.now.as_str()));
+        m.insert("redacted".into(), Value::Array(self.redacted.iter().map(|p| Value::from(p.as_str())).collect()));
+        Value::Object(m)
+    }
+}
+
+tokio::task_local! {
+    /// The state of the request that is being served on this task.
+    pub(crate) static CAPTURE: std::sync::Arc<State>;
+}
+
+thread_local! {
+    /// The state of a request whose violation is reported outside its pipeline (a stream item).
+    static ENTERED: std::cell::RefCell<Option<std::sync::Arc<State>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Puts the state of a request in force on this thread until it is dropped. It is never held across
+/// an `.await`.
+pub(crate) struct Entered(Option<std::sync::Arc<State>>);
+
+impl Entered {
+    pub(crate) fn new(state: &std::sync::Arc<State>) -> Self {
+        Entered(ENTERED.with(|c| c.borrow_mut().replace(std::sync::Arc::clone(state))))
+    }
+}
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        let before = self.0.take();
+        ENTERED.with(|c| *c.borrow_mut() = before);
+    }
+}
+
+/// The state of the request being served, when there is one.
+pub(crate) fn current() -> Option<std::sync::Arc<State>> {
+    ENTERED.with(|c| c.borrow().clone()).or_else(|| CAPTURE.try_with(std::sync::Arc::clone).ok())
+}
+
+impl State {
+    /// Turns the keeping of parameters, facts and the caller on for this request.
+    pub(crate) fn record(&self, on: bool) {
+        self.recording.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the request keeps what it reaches.
+    pub(crate) fn recording(&self) -> bool {
+        self.recording.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Every fact of the endpoint has been asked for.
+    pub(crate) fn facts_loaded(&self) {
+        self.trail(|t| t.facts_loaded = true);
+    }
+
+    fn fail_capture(&self, why: String) {
+        if let Ok(mut failure) = self.capture_failure.lock() {
+            failure.get_or_insert(why);
+        }
+    }
+
+    /// Why a capture could not be built for this request, once.
+    pub(crate) fn take_capture_failure(&self) -> Option<String> {
+        self.capture_failure.lock().ok().and_then(|mut f| f.take())
+    }
+}
+
+/// Marks that the facts of the endpoint are all loaded: from now on a fact that was not kept (not
+/// found, another tenant's, or its key absent) is `null` in a capture. For generated code.
+pub fn facts_loaded(ctx: &super::server::RequestContext) {
+    if ctx.platform.recording() {
+        ctx.platform.facts_loaded();
+    }
+}
+
+/// The wire paths of a capture: the roots of the audit trail are `parameters.<name>`, those of a
+/// capture `params.<name>`.
+fn capture_paths(paths: &BTreeSet<String>) -> Vec<String> {
+    let rooted: BTreeSet<String> = paths
+        .iter()
+        .map(|p| match p.strip_prefix("parameters.") {
+            Some(rest) => format!("params.{rest}"),
+            None => p.clone(),
+        })
+        .collect();
+    rooted.into_iter().collect()
+}
+
+/// The capture of what the request has reached: the parameters and facts kept so far, the caller and
+/// the clock. A value that does not have the shape of its type cannot be known to be clean, so there
+/// is no capture and `on_error` hears why (once, when the request ends).
+pub(crate) fn capture_of(ep: &EndpointSpec, spec: &CaptureSpec, state: &State) -> Option<Capture> {
+    let built = (|| -> Result<Capture, String> {
+        let trail = state.trail.lock().map_err(|_| "the trail of the request is poisoned".to_string())?;
+        if let Some(why) = &trail.broken {
+            return Err(why.clone());
+        }
+        let mut redacted = trail.redacted.clone();
+        let principal = match (&trail.principal, ep.auth.is_some()) {
+            (Some((wire, schema)), true) => Some(redact(schema, wire, "principal", &mut redacted)?),
+            (_, _) => None,
+        };
+        let mut facts = trail.facts.clone();
+        if trail.facts_loaded {
+            for name in spec.facts {
+                facts.entry((*name).to_string()).or_insert(Value::Null);
+            }
+        }
+        let now = trail.now.unwrap_or_else(std::time::SystemTime::now);
+        Ok(Capture {
+            service: spec.service.to_string(),
+            endpoint: ep.name.to_string(),
+            operation: ep.sig.to_string(),
+            params: trail.parameters.clone(),
+            facts,
+            principal,
+            now: format_millis(super::rules::clock_ms(now)),
+            redacted: capture_paths(&redacted),
+        })
+    })();
+    match built {
+        Ok(capture) => Some(capture),
+        Err(why) => {
+            state.fail_capture(why);
+            None
+        }
+    }
+}
+// @end
 // @end
 
 // @if limits

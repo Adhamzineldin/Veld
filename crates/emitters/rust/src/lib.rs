@@ -66,6 +66,11 @@ pub struct Options {
     /// `"rabbitmq"` or a list of both. Server role only; a target none of whose services
     /// publishes or subscribes cannot have it.
     pub messaging: Option<brokers::Messaging>,
+    /// `true` adds a `capture` of the request to the event of `on_rule_violation`: the parameters,
+    /// the facts, the caller and the clock, without the values of `@pii` and `@secret` fields
+    /// (`spec/rules.md` section 17.3). **A capture contains whatever the caller sent.** Server role
+    /// only (a client has none); the hooks can turn it off per server. Default: `false`.
+    pub capture_violations: Option<bool>,
 }
 
 /// The Rust generator (roles `server` and `client`).
@@ -359,6 +364,11 @@ impl Generator for Rust {
                 .services
                 .iter()
                 .any(|s| events::serves_http(req.ir.service(*s)));
+        // The capture of a violation exists where there is an event of `on_rule_violation`: a served
+        // service with rules. It keeps what the audit log keeps, so it brings the audit machinery
+        // and the marks of the schemas with it.
+        let capture = server && serving && rules && opts.capture_violations == Some(true);
+        let p1 = if capture { p1.with_capture(req) } else { p1 };
         let f = Features {
             events: main_tree(req).uses_events(),
             version,
@@ -366,7 +376,8 @@ impl Generator for Rust {
             idempotency,
             conditional: etag || idempotency,
             rules,
-            endpoint_rules,
+            // The clock of the capture is the one of the endpoint rules.
+            endpoint_rules: endpoint_rules || capture,
             guards,
             timed,
             slo,
@@ -403,7 +414,8 @@ impl Generator for Rust {
             tenancy: serving && p1.tenancy,
             tenant_fields: p1.tenant_fields,
             tenant_events: p1.tenant_events,
-            audit_log: serving && p1.audit,
+            audit_log: serving && (p1.audit || capture),
+            capture,
             limits: serving && p1.limits,
             limits_client: p1.limits_client,
             pii: p1.pii,
@@ -486,6 +498,7 @@ fn p1_of(p1: platform::Flags, serving: bool) -> platform::Flags {
             audit: false,
             limits: false,
             pii: false,
+            capture: false,
             ..p1
         }
     }
