@@ -232,7 +232,13 @@ fn a_declared_error(world: &Arc<World>, server: &Server) {
     world.events.lock().unwrap().clear();
     let refused = call(server, "POST", &path, "t1", Some(copy(T2)));
     assert_eq!(refused.0, 500, "{}", refused.1);
-    assert_eq!(heard(world), vec![violation("error.copy")]);
+    // The `require` that answered with `Dup` is told first (spec/rules.md 5.3: every rejection goes to
+    // the hook), then the error that holds a value of another tenant.
+    let told = heard(world);
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(told[0].0.starts_with("veld:bookings/Tenants.copyBooking.require@"), "{told:?}");
+    assert_eq!((&told[0].1[..], told[0].3, told[0].4), ("request", Position::Input, Outcome::Rejected), "{told:?}");
+    assert_eq!(told[1], violation("error.copy"));
 }
 
 /// A caller whose principal has no tenant owns nothing, not even the principal's own model.
@@ -252,10 +258,10 @@ fn a_caller_without_a_tenant(world: &Arc<World>, server: &Server) {
 fn the_member_of_a_request(world: &Arc<World>, server: &Server) {
     reset(world, T1, &[]);
     let without = call(server, "POST", "/tenants", "t1", Some(json!({ "id": ID, "title": "x", "open": true })));
-    assert_eq!(without.0, 200, "{}", without.1);
+    assert_eq!(without.0, 201, "{}", without.1);
     assert_eq!(without.1["tenantId"], json!(T1));
     let carried = call(server, "POST", "/tenants", "t1", Some(json!({ "id": ID, "tenantId": T2, "title": "x", "open": true })));
-    assert_eq!(carried.0, 200, "{}", carried.1);
+    assert_eq!(carried.0, 201, "{}", carried.1);
     assert_eq!(world.created.lock().unwrap().as_deref(), Some(T2), "kept as received");
 }
 
