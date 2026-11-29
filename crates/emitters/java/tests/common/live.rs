@@ -432,14 +432,24 @@ pub fn outcome_count(tally: &Tally, endpoint: &str, outcome: &str) -> usize {
 
 // -- the client jars of the broker tests ---------------------------------------------------
 
+/// Maven's local repository: `~/.m2/repository`, where the home is `USERPROFILE` on Windows (a
+/// runner's `HOME` there is a Git-Bash path that Maven does not use) and `HOME` elsewhere.
+pub fn m2_repository() -> PathBuf {
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = std::env::var_os(var)
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .or_else(|| std::env::var_os("HOME"))
+        .unwrap_or_default();
+    PathBuf::from(home).join(".m2/repository")
+}
+
 pub fn jar(variable: &str, relative: &str) -> Option<PathBuf> {
     let path = std::env::var(variable)
         .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            PathBuf::from(std::env::var("HOME").unwrap_or_default())
-                .join(".m2/repository")
-                .join(relative)
-        });
+        .unwrap_or_else(|_| m2_repository().join(relative));
+    if !path.exists() {
+        eprintln!("client jar not found: {}", path.display());
+    }
     path.exists().then_some(path)
 }
 
@@ -464,9 +474,17 @@ pub fn class_path(test: &str) -> Option<String> {
     // dependencies, so they and what they need are on the class path too.
     let netty = netty_jars();
     if jars.iter().any(Option::is_none) || netty.is_none() {
+        if netty.is_none() {
+            eprintln!(
+                "the Netty 4.2 jars are not complete under {}",
+                m2_repository().join("io/netty").display()
+            );
+        }
         assert!(
             std::env::var("VELD_REQUIRE_TOOLCHAINS").as_deref() != Ok("1"),
-            "toolchain required but a client jar is missing"
+            "toolchain required but a client jar is missing (looked in {}; see the `client jar not \
+             found` lines above; VELD_NETTY_DIR and the VELD_*_JAR variables override it)",
+            m2_repository().display()
         );
         eprintln!("SKIPPED {test}: the Kafka and RabbitMQ client jars are not in ~/.m2");
         return None;
@@ -515,8 +533,7 @@ pub fn netty_jars() -> Option<Vec<PathBuf>> {
             })
             .collect();
     }
-    let base =
-        PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".m2/repository/io/netty");
+    let base = m2_repository().join("io/netty");
     let mut versions: Vec<String> = std::fs::read_dir(base.join("netty-transport"))
         .ok()?
         .flatten()
