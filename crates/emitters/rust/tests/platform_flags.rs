@@ -476,6 +476,10 @@ fn the_flag_context_has_the_tenant_of_the_caller() {
         flags.contains("tenant: ctx.tenant().map(veld::platform::Tenant::text)"),
         "the tenant of the caller is in the context"
     );
+    // A request refused at step 4 has no readings, and no view is put in force for it.
+    let rules = text(&server, "src/veld/rules/mod.rs");
+    assert!(rules.contains("pub fn is_empty(&self) -> bool"));
+    assert!(rules.contains("(!view.is_empty()).then(|| view.clone())"));
     // A server without tenancy has none to give.
     let plain = server_with(&flags_ir(), json!({}));
     assert!(text(&plain, "src/rooms/rooms_server.rs").contains("tenant: None,"));
