@@ -1,7 +1,7 @@
 //! Derived fields through the real binary (`spec/rules.md` section 17.2): `veld test` runs the
 //! pending vector contract offline, `veld check` accepts it, `veld fmt` leaves it alone once
-//! formatted and keeps every expression, and `veld generate` refuses a contract that has a
-//! derived field until a generator implements them.
+//! formatted and keeps every expression, and `veld generate` generates a contract that has a
+//! derived field.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
@@ -97,13 +97,15 @@ fn a_cycle_is_refused_by_check() {
         .stderr(predicate::str::contains("E0960"));
 }
 
+/// The default generators implement derived fields (spec/rules.md 17.2): generation succeeds and
+/// the generated models compute them.
 #[test]
-fn a_generator_that_does_not_implement_derived_fields_refuses_with_e0801() {
+fn the_default_generators_implement_derived_fields() {
     let tmp = project_with(&vectors("endpoints", "derived.veld.pending"));
-    veld(tmp.path())
-        .arg("generate")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("E0801"))
-        .stderr(predicate::str::contains("rules_derived"));
+    veld(tmp.path()).arg("generate").assert().success();
+    let models = fs::read_to_string(tmp.path().join("generated/server/models/rules.ts")).unwrap();
+    assert!(
+        models.contains("derived"),
+        "no derived field in the generated models"
+    );
 }
