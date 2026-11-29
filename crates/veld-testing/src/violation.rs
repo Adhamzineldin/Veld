@@ -8,9 +8,11 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value as Json};
-use veld_ir::{Endpoint, Ir, Service, Type};
+use veld_ir::{DeclKind, Endpoint, Ir, Service, Type};
 use veld_rules::helpers::instant::parse_datetime;
-use veld_rules::{Completer, Outcome, OutputMode, Pipeline, Reported, Request, describe_actual};
+use veld_rules::{
+    Completer, Outcome, OutputMode, Pipeline, Reported, Request, Value, describe_actual,
+};
 
 use crate::fuzz::render_example;
 
@@ -269,7 +271,7 @@ fn request_of(
             return misfit(format!("`{name}` is not a parameter of {}", ep.name));
         };
         let (full, paths) = complete(
-            &mut filler,
+            (ir, &mut filler),
             &p.ty,
             value,
             &format!("params.{name}"),
@@ -291,7 +293,7 @@ fn request_of(
             None
         } else {
             let (full, paths) = complete(
-                &mut filler,
+                (ir, &mut filler),
                 &f.ty,
                 value,
                 &format!("facts.{name}"),
@@ -303,7 +305,7 @@ fn request_of(
         request.facts.insert(name.clone(), full);
     }
     request.principal = principal_of(
-        &mut filler,
+        (ir, &mut filler),
         service,
         &parts.principal,
         &redacted,
@@ -313,7 +315,7 @@ fn request_of(
 }
 
 fn principal_of(
-    filler: &mut Completer<'_>,
+    filler: (&Ir, &mut Completer<'_>),
     service: &Service,
     value: &Json,
     redacted: &[String],
@@ -333,7 +335,7 @@ fn principal_of(
 /// Completes `value`. A required value the capture does not have, and `redacted` does not name,
 /// does not fit the contract. Returns the value and the paths filled in under `redacted`.
 fn complete(
-    filler: &mut Completer<'_>,
+    (ir, filler): (&Ir, &mut Completer<'_>),
     ty: &Type,
     value: &Json,
     root: &str,
@@ -342,6 +344,7 @@ fn complete(
     let done = filler
         .complete(ty, value, root)
         .map_err(|e| ViolationError::DoesNotFit(e.to_string()))?;
+    fits(ir, ty, &done.value, root)?;
     let named = |p: &String| redacted.iter().any(|r| under(p, r));
     if let Some(path) = done.missing.iter().find(|p| !named(p)) {
         return misfit(format!(
@@ -350,6 +353,52 @@ fn complete(
     }
     let filled = done.filled.into_iter().filter(named).collect();
     Ok((done.value, filled))
+}
+
+/// A value of the wrong shape or type does not fit (`spec/rules.md` section 17.3). Scalars, enums,
+/// lists, maps and the fields of models are checked, at any depth.
+fn fits(ir: &Ir, ty: &Type, value: &Json, path: &str) -> Result<(), ViolationError> {
+    if value.is_null() {
+        return Ok(());
+    }
+    let wrong = |e: veld_rules::InputError| {
+        ViolationError::DoesNotFit(format!("`{path}` has a value of the wrong type: {e}"))
+    };
+    match ty {
+        Type::List(inner) => {
+            Value::from_json(ir, ty, value).map_err(wrong)?;
+            for (i, item) in value.as_array().into_iter().flatten().enumerate() {
+                fits(ir, inner, item, &format!("{path}[{i}]"))?;
+            }
+        }
+        Type::Map(inner) => {
+            Value::from_json(ir, ty, value).map_err(wrong)?;
+            for (k, item) in value.as_object().into_iter().flatten() {
+                fits(ir, inner, item, &format!("{path}.{k}"))?;
+            }
+        }
+        Type::Decl(id) => {
+            Value::from_json(ir, ty, value).map_err(wrong)?;
+            let Some(decl) = ir.decls.get(id.index()) else {
+                return Ok(());
+            };
+            if !matches!(
+                decl.kind,
+                DeclKind::Model(_) | DeclKind::Error(_) | DeclKind::Event(_)
+            ) {
+                return Ok(());
+            }
+            for f in decl.fields() {
+                if let Some(v) = value.get(&f.wire) {
+                    fits(ir, &f.ty, v, &format!("{path}.{}", f.wire))?;
+                }
+            }
+        }
+        Type::Scalar(_) | Type::Page(_) => {
+            Value::from_json(ir, ty, value).map_err(wrong)?;
+        }
+    }
+    Ok(())
 }
 
 /// True when `path` is `redacted` or lies below it.
