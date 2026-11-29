@@ -61,4 +61,13 @@ service Checkout at "/checkout" {
     step confirm = Bookings.confirm(id: hold.bookingId)
     timeout ms(1000)
   }
+
+  /// An argument that cannot be built: the charge is computed by dividing, and a zero amount
+  /// cannot be divided by. The step fails at once, with no call.
+  saga post "/split" split(body: Order) -> Booking {
+    step hold    = Rooms.hold(body: { roomId: body.roomId })         compensate Rooms.release(id: hold.id)
+    step charge  = Payments.charge(body: { amount: 1000 / body.amount }) compensate Payments.refund(id: charge.id)
+    step confirm = Bookings.confirm(id: hold.bookingId)
+    timeout seconds(30)
+  }
 }
