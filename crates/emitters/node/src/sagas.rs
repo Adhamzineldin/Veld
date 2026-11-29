@@ -329,6 +329,7 @@ fn write_saga(
     w.open_with("steps:", " [");
     let ctx = Ctx {
         svc,
+        ep,
         request: &request,
         steps: &steps,
         keys,
@@ -441,6 +442,7 @@ fn write_errors(
 /// What printing the calls of one saga needs.
 struct Ctx<'a> {
     svc: &'a Service,
+    ep: &'a Endpoint,
     request: &'a str,
     steps: &'a str,
     keys: &'a BTreeMap<ServiceId, String>,
@@ -472,7 +474,7 @@ fn write_call(
             format!(
                 "{}: {}",
                 prop_key(&a.name),
-                value_code(fc, &mut printer, &a.value)
+                value_code(fc, &mut printer, (&a.value, ctx), diags)
             )
         })
         .collect();
@@ -504,10 +506,11 @@ fn write_call(
 fn value_code(
     fc: &mut FileCtx<'_, '_>,
     printer: &mut EndpointPrinter<'_>,
-    value: &SagaValue,
+    (value, ctx): (&SagaValue, &Ctx<'_>),
+    diags: &mut Vec<GenDiagnostic>,
 ) -> String {
     match value {
-        SagaValue::Expr(e) => expr_code(fc, printer, e),
+        SagaValue::Expr(e) => expr_code(fc, printer, e, (ctx, diags)),
         SagaValue::Object { object } => {
             let fields: Vec<String> = object
                 .iter()
@@ -515,7 +518,7 @@ fn value_code(
                     format!(
                         "{}: {}",
                         prop_key(&f.name),
-                        value_code(fc, printer, &f.value)
+                        value_code(fc, printer, (&f.value, ctx), diags)
                     )
                 })
                 .collect();
@@ -525,8 +528,26 @@ fn value_code(
 }
 
 /// A plain path is read as the application sees it; anything else is computed with the rule
-/// helpers and turned back into the source form of its type.
-fn expr_code(fc: &mut FileCtx<'_, '_>, printer: &mut EndpointPrinter<'_>, e: &Expr) -> String {
+/// helpers and turned back into the source form of its type. A `duration` has no source form in
+/// the clients of this target, so an argument of that type is `E0801`.
+fn expr_code(
+    fc: &mut FileCtx<'_, '_>,
+    printer: &mut EndpointPrinter<'_>,
+    e: &Expr,
+    (ctx, diags): (&Ctx<'_>, &mut Vec<GenDiagnostic>),
+) -> String {
+    if matches!(e.t, ExprType::Duration) {
+        let mut d = GenDiagnostic::new(
+            "E0801",
+            format!(
+                "{}.{}: generator `node` cannot represent an argument that is a duration in a saga",
+                ctx.svc.name, ctx.ep.name
+            ),
+        );
+        d.origin = Some(ctx.ep.origin.clone());
+        diags.push(d);
+        return "undefined".to_string();
+    }
     if let Some(raw) = printer.raw_path(e) {
         return raw;
     }

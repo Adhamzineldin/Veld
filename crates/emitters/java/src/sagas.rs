@@ -708,6 +708,11 @@ fn expr_code<'a>(
     callee: ServiceId,
     diags: &mut Vec<GenDiagnostic>,
 ) -> String {
+    // A `duration` has no developer-facing form in the clients of this target.
+    if matches!(e.t, ExprType::Duration) {
+        diags.push(unsupported(site, "an argument that is a duration"));
+        return "null".to_string();
+    }
     let (code, notes) = {
         let mut printer = JavaExpr::for_endpoint(fc, scope_of(site));
         let code = printer.app_value(e);
