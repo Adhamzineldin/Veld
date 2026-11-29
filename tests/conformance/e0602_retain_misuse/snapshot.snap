@@ -1,0 +1,27 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0602]: `@retain` cannot be applied to an error
+ --> app/app.veld:3:1
+  |
+3 | @retain(days(30), since: seen, then: delete)
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: `@retain` applies to: model
+
+error[E0602]: `@retain` cannot be applied to an enum
+ --> app/app.veld:8:1
+  |
+8 | @retain(days(30), since: seen, then: delete)
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: `@retain` applies to: model
+
+error[E0602]: `@retain` cannot be applied to a field
+ --> app/app.veld:12:18
+   |
+12 |   seen: datetime @retain(days(30), since: seen, then: delete)
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: `@retain` applies to: model
+
+== ir ==
+(no IR: compilation failed)

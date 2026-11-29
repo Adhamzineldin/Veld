@@ -1,0 +1,28 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0960]: derived fields depend on each other in a cycle: `a`, `b`, `c`
+ --> app/app.veld:6:3
+  |
+6 |   a: int = b + 1
+  |   ^
+ --> app/app.veld:7:3
+  |
+7 |   b: int = c + 1
+  |   - part of the cycle
+ --> app/app.veld:8:3
+  |
+8 |   c: int = a + 1
+  |   - part of the cycle
+  = help: a derived field may read other derived fields, but not itself, directly or not
+
+error[E0960]: derived fields depend on each other in a cycle: `itself`
+ --> app/app.veld:9:3
+  |
+9 |   itself: int = itself + 1
+  |   ^^^^^^
+  = help: a derived field may read other derived fields, but not itself, directly or not
+
+== ir ==
+(no IR: compilation failed)

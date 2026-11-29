@@ -1,0 +1,20 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1120]: `@limit(.., by: user)` needs a caller, and endpoint `all` has no auth
+ --> app/app.veld:13:3
+   |
+13 |   @limit(10, per: minute, by: user)
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @limit(10, per: minute, by: user)
+
+error[E1120]: `@limit(.., by: tenant)` needs a principal whose model has a `@tenant` field, for endpoint `all`
+ --> app/app.veld:19:3
+   |
+19 |   @limit(10, per: minute, by: tenant)
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @limit(10, per: minute, by: user)
+
+== ir ==
+(no IR: compilation failed)

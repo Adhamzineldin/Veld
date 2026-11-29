@@ -1,0 +1,13 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1101]: `@visible` field `guestPhone` must be optional
+ --> app/app.veld:12:22
+   |
+12 |   guestPhone: string @visible(when: user.id == guestId)
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: a client already handles an absent optional field, so hiding it breaks no caller: write `name?: T`
+
+== ir ==
+(no IR: compilation failed)

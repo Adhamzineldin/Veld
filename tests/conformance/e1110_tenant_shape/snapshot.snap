@@ -1,0 +1,37 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1110]: `@tenant` field `flag` of `Wrong` is not a `uuid`, `string`, `int` or `long`
+ --> app/app.veld:4:3
+  |
+4 |   flag: bool @tenant
+  |   ^^^^
+  = help: a tenant is an identifier: use one of those four types
+
+error[E1110]: `Twice` has two `@tenant` fields: `a` and `b`
+ --> app/app.veld:9:3
+  |
+9 |   b: uuid @tenant
+  |   ^
+ --> app/app.veld:8:3
+  |
+8 |   a: uuid @tenant
+  |   - the first one
+
+error[E1110]: `@tenant` field `a` of `Maybe` must be required
+ --> app/app.veld:13:3
+   |
+13 |   a?: uuid @tenant
+   |   ^
+  = help: only the model of the principal may have an optional tenant: a caller can have none
+
+error[E1110]: `@tenant` field `t` is on an error
+ --> app/app.veld:17:3
+   |
+17 |   t: uuid @tenant
+   |   ^
+  = help: a tenant stands on a field of a model or an event; an error carries a model if it must hold tenant data
+
+== ir ==
+(no IR: compilation failed)

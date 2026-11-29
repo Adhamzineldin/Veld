@@ -1,0 +1,12 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1203]: a saga has no `require`: its endpoint body is its steps
+ --> app/app.veld:25:5
+   |
+25 |     require true
+   |     ^^^^^^^
+
+== ir ==
+(no IR: compilation failed)

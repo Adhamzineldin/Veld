@@ -1,0 +1,73 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0602]: `@version` applies to `int` and `long` fields
+ --> app/app.veld:4:3
+  |
+4 |   @version
+  |   ^^^^^^^^
+  = help: usage: @version
+
+error[E0602]: `@version` field `revision` cannot be optional
+ --> app/app.veld:9:3
+  |
+9 |   @version
+  |   ^^^^^^^^
+  = help: a version is always there: drop the `?`
+
+error[E0602]: `Twice` has two `@version` fields: `a` and `b`
+ --> app/app.veld:17:3
+   |
+17 |   b: long
+   |   ^
+ --> app/app.veld:15:3
+   |
+15 |   a: int
+   |   - the first one
+
+error[E0602]: `Child` has two `@version` fields: `revision` and `other`
+ --> app/app.veld:27:3
+   |
+27 |   other: int
+   |   ^^^^^
+ --> app/app.veld:22:3
+   |
+22 |   revision: long
+   |   -------- the first one
+
+error[E0602]: `@version` takes no arguments
+ --> app/app.veld:31:3
+   |
+31 |   @version(1)
+   |   ^^^^^^^^^^^
+  = help: usage: @version
+
+error[E0602]: `@version` cannot be applied to a model
+ --> app/app.veld:35:1
+   |
+35 | @version
+   | ^^^^^^^^
+  = help: `@version` applies to: field
+
+error[E0602]: `@version` cannot be applied to a field of an error
+ --> app/app.veld:39:3
+   |
+39 |   @version
+   |   ^^^^^^^^
+
+error[E0602]: `@version` cannot be applied to a field of an event
+ --> app/app.veld:44:3
+   |
+44 |   @version
+   |   ^^^^^^^^
+
+error[E0602]: `@version` cannot be applied to an endpoint
+ --> app/app.veld:49:3
+   |
+49 |   @version
+   |   ^^^^^^^^
+  = help: `@version` applies to: field
+
+== ir ==
+(no IR: compilation failed)

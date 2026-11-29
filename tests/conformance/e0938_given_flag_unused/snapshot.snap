@@ -1,0 +1,20 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0938]: no statement uses the flag `opneOnly`
+ --> app/app.veld:16:14
+   |
+16 |   given flag "opneOnly"
+   |              ^^^^^^^^^^
+  = help: did you mean `openOnly`?
+
+error[E0938]: no statement uses the flag `nothing`
+ --> app/app.veld:22:14
+   |
+22 |   given flag "nothing" off
+   |              ^^^^^^^^^
+  = help: flags in use: openOnly
+
+== ir ==
+(no IR: compilation failed)

@@ -1,0 +1,72 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+warning[W1201]: step `a` has no `compensate`
+ --> app/app.veld:25:10
+   |
+25 |     step a = Roms.hold(body: body)
+   |          ^
+  = help: once it has run, the saga cannot be undone past it: a failure of a later step leaves its effect
+
+error[E1201]: no service `Roms`
+ --> app/app.veld:25:14
+   |
+25 |     step a = Roms.hold(body: body)
+   |              ^^^^
+  = help: did you mean `Rooms`?
+
+warning[W1201]: step `b` has no `compensate`
+ --> app/app.veld:26:10
+   |
+26 |     step b = Rooms.holds(body: body)
+   |          ^
+  = help: once it has run, the saga cannot be undone past it: a failure of a later step leaves its effect
+
+error[E1201]: service `Rooms` has no endpoint `holds`
+ --> app/app.veld:26:20
+   |
+26 |     step b = Rooms.holds(body: body)
+   |                    ^^^^^
+  = help: did you mean `hold`?
+
+warning[W1201]: step `c` has no `compensate`
+ --> app/app.veld:27:10
+   |
+27 |     step c = Rooms.watch()
+   |          ^
+  = help: once it has run, the saga cannot be undone past it: a failure of a later step leaves its effect
+
+error[E1201]: `Rooms.watch` streams, and a step needs one answer
+ --> app/app.veld:27:20
+   |
+27 |     step c = Rooms.watch()
+   |                    ^^^^^
+
+warning[W1201]: step `d` has no `compensate`
+ --> app/app.veld:28:10
+   |
+28 |     step d = Rooms.hold(nope: body)
+   |          ^
+  = help: once it has run, the saga cannot be undone past it: a failure of a later step leaves its effect
+
+error[E1201]: `hold` needs the argument `body`
+ --> app/app.veld:28:14
+   |
+28 |     step d = Rooms.hold(nope: body)
+   |              ^^^^^^^^^^^^^^^^^^^^^^
+
+error[E1201]: `hold` has no parameter `nope`
+ --> app/app.veld:28:25
+   |
+28 |     step d = Rooms.hold(nope: body)
+   |                         ^^^^
+
+error[E1201]: `body` is `uuid`, the parameter takes `Req`
+ --> app/app.veld:29:31
+   |
+29 |     step e = Rooms.hold(body: body.roomId)
+   |                               ^^^^^^^^^^^
+
+== ir ==
+(no IR: compilation failed)

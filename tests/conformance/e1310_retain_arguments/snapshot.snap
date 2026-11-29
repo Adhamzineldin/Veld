@@ -1,0 +1,69 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1310]: `@retain` needs the duration `days(n)`, `since:`, `then:`
+ --> app/app.veld:3:1
+  |
+3 | @retain
+  | ^^^^^^^
+  = help: usage: @retain(days(30), since: checkedOutAt, then: delete | anonymize)
+
+error[E1310]: `@retain` needs `then:`
+ --> app/app.veld:8:1
+  |
+8 | @retain(days(30), since: seen)
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @retain(days(30), since: checkedOutAt, then: delete | anonymize)
+
+error[E1310]: `@retain` needs the duration `days(n)`
+ --> app/app.veld:13:1
+   |
+13 | @retain(since: seen, then: delete)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @retain(days(30), since: checkedOutAt, then: delete | anonymize)
+
+error[E1310]: `hours(..)` is not a whole number of days: write `days(n)`
+ --> app/app.veld:18:9
+   |
+18 | @retain(hours(24), since: seen, then: delete)
+   |         ^^^^^^^^^
+  = help: usage: @retain(days(30), since: checkedOutAt, then: delete | anonymize)
+
+error[E1310]: `days(n)` takes one whole number of days, 1 or more
+ --> app/app.veld:23:9
+   |
+23 | @retain(days(0), since: seen, then: delete)
+   |         ^^^^^^^
+  = help: usage: @retain(days(30), since: checkedOutAt, then: delete | anonymize)
+
+error[E1310]: `days(n)` takes one whole number of days, 1 or more
+ --> app/app.veld:28:9
+   |
+28 | @retain(days(1.5), since: seen, then: delete)
+   |         ^^^^^^^^^
+  = help: usage: @retain(days(30), since: checkedOutAt, then: delete | anonymize)
+
+error[E1310]: `then:` is `delete` or `anonymize`
+ --> app/app.veld:33:32
+   |
+33 | @retain(days(30), since: seen, then: archive)
+   |                                ^^^^^^^^^^^^^
+  = help: usage: @retain(days(30), since: checkedOutAt, then: delete | anonymize)
+
+error[E1310]: `keep:` is not an argument of `@retain`
+ --> app/app.veld:38:46
+   |
+38 | @retain(days(30), since: seen, then: delete, keep: true)
+   |                                              ^^^^^^^^^^
+  = help: usage: @retain(days(30), since: checkedOutAt, then: delete | anonymize)
+
+error[E1310]: `since:` is given more than once
+ --> app/app.veld:43:32
+   |
+43 | @retain(days(30), since: seen, since: seen, then: delete)
+   |                                ^^^^^^^^^^^
+  = help: usage: @retain(days(30), since: checkedOutAt, then: delete | anonymize)
+
+== ir ==
+(no IR: compilation failed)

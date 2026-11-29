@@ -1,0 +1,75 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0602]: the deadline must be greater than zero
+ --> app/app.veld:6:1
+  |
+6 | @timeout(seconds(0))
+  | ^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @timeout(seconds(2))
+
+error[E0602]: expected one duration, such as `seconds(2)`
+ --> app/app.veld:12:3
+   |
+12 |   @timeout
+   |   ^^^^^^^^
+  = help: usage: @timeout(seconds(2))
+
+error[E0602]: expected a duration such as `seconds(2)` or `ms(300)`
+ --> app/app.veld:15:3
+   |
+15 |   @timeout(2)
+   |   ^^^^^^^^^^^
+  = help: usage: @timeout(seconds(2))
+
+error[E0602]: the deadline is at most one hour: `hours(1)`
+ --> app/app.veld:18:3
+   |
+18 |   @timeout(hours(2))
+   |   ^^^^^^^^^^^^^^^^^^
+  = help: usage: @timeout(seconds(2))
+
+error[E0602]: expected one duration, such as `seconds(2)`
+ --> app/app.veld:21:3
+   |
+21 |   @timeout(seconds(1), seconds(2))
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @timeout(seconds(2))
+
+error[E0602]: named arguments are not accepted here
+ --> app/app.veld:24:3
+   |
+24 |   @timeout(d: seconds(1))
+   |   ^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @timeout(seconds(2))
+
+error[E0602]: `@timeout` is written more than once
+ --> app/app.veld:28:3
+   |
+28 |   @timeout(seconds(2))
+   |   ^^^^^^^^^^^^^^^^^^^^
+
+error[E0602]: `@timeout` cannot be applied to an endpoint that streams
+ --> app/app.veld:31:3
+   |
+31 |   @timeout(seconds(1))
+   |   ^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @timeout(seconds(2))
+
+error[E0602]: `@timeout` cannot be applied to an endpoint that streams
+ --> app/app.veld:34:3
+   |
+34 |   @timeout(seconds(1))
+   |   ^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @timeout(seconds(2))
+
+error[E0602]: `@timeout` cannot be applied to a model
+ --> app/app.veld:38:1
+   |
+38 | @timeout(seconds(1))
+   | ^^^^^^^^^^^^^^^^^^^^
+  = help: `@timeout` applies to: service, endpoint
+
+== ir ==
+(no IR: compilation failed)
