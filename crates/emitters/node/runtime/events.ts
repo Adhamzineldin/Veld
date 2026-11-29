@@ -736,8 +736,11 @@ export async function emitEvent(ctx: EmitContext, channel: ChannelDef, def: Even
 export interface RelayOptions {
   /** The most entries one run looks at. Default 100. */
   limit?: number;
-  /** Hears the failure that stopped the run: a transport that refused an entry, or a `done` that failed. */
-  onError?: (error: unknown, entry: OutboxEntry) => void;
+  /**
+   * Hears the failure that stopped the run: a transport that refused an entry, or a `done` that
+   * failed (with that entry), or a `pending` that threw (with no entry: `null`).
+   */
+  onError?: (error: unknown, entry: OutboxEntry | null) => void;
 }
 
 /**
@@ -745,7 +748,8 @@ export interface RelayOptions {
  * its channel (`channels`, by topic), in the order `pending` gave them, and calls `done` after the
  * transport accepted it. It stops at the first entry that fails, so the order of a key is kept, and
  * answers how many entries the transport accepted. An entry whose `done` failed is counted and is
- * pending again: it will be sent again (at least once, section 1).
+ * pending again: it will be sent again (at least once, section 1). When `pending` itself throws the
+ * error goes to `onError` with no entry (`null`) and the answer is 0: the relay never rejects.
  */
 export async function relayOutbox(
   outbox: Outbox,
@@ -754,7 +758,13 @@ export async function relayOutbox(
   options: RelayOptions = {},
 ): Promise<number> {
   const limit = options.limit ?? 100;
-  const entries = (await outbox.pending(limit)).slice(0, Math.max(0, limit));
+  let entries: readonly OutboxEntry[];
+  try {
+    entries = (await outbox.pending(limit)).slice(0, Math.max(0, limit));
+  } catch (error) {
+    hook((e: unknown) => options.onError?.(e, null), error);
+    return 0;
+  }
   let sent = 0;
   for (const entry of entries) {
     try {

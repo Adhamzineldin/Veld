@@ -77,7 +77,7 @@ async function runCase(c: RelayCase): Promise<void> {
       limit: run.limit,
       onError: (error, entry) => {
         // A crash reports nothing: the process is gone.
-        if (error !== CRASH) failure = { entry: entry.id, error: (error as Error).message };
+        if (error !== CRASH) failure = { entry: entry?.id ?? '', error: (error as Error).message };
       },
     });
     assert.deepEqual(published, run.expect.published, `${what}: published`);
