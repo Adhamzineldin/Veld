@@ -28,8 +28,12 @@ pub struct Flags {
     pub limits: bool,
     /// A client of the crate has an endpoint with a `@limit`.
     pub limits_client: bool,
-    /// The schemas carry the `@pii` and `@secret` marks (the crate audits).
+    /// The schemas carry the `@pii` and `@secret` marks (the crate audits or captures).
     pub pii: bool,
+    /// The event of `on_rule_violation` carries a capture (the target option `capture-violations`).
+    /// It keeps what the audit log keeps, so the audit machinery is in the crate; it is not one of
+    /// the four features.
+    pub capture: bool,
 }
 
 impl Flags {
@@ -102,6 +106,19 @@ pub fn svc_reads_caller(ir: &Ir, svc: &Service) -> bool {
     svc.principal.is_some() && svc_uses(ir, svc)
 }
 
+/// Whether the service is served with the platform's clock and typed hooks: it uses one of the four
+/// features, or the crate captures violations (the capture holds the caller and the clock).
+#[must_use]
+pub fn uses_in(tree: &Tree<'_>, svc: &Service) -> bool {
+    svc_uses(tree.ir, svc) || tree.p1.capture
+}
+
+/// Whether the hooks of the service are typed by its principal (`uses_in` and a principal).
+#[must_use]
+pub fn reads_caller_in(tree: &Tree<'_>, svc: &Service) -> bool {
+    svc.principal.is_some() && uses_in(tree, svc)
+}
+
 /// What the crate uses of the four features. `server` is the role; `own` the services the crate
 /// serves (or, for a client crate, generates) and `consumed` the ones a server calls.
 #[must_use]
@@ -132,6 +149,20 @@ pub fn uses(req: &GenRequest<'_>) -> Flags {
         limits: served_endpoints(ir, &served).any(|e| e.limit.is_some()),
         limits_client: served_endpoints(ir, clients).any(|e| e.limit.is_some()),
         pii: audit && crate_has_field(req, |f| f.pii || f.secret),
+        capture: false,
+    }
+}
+
+impl Flags {
+    /// The flags of a crate whose server captures violations: the schemas carry the marks that the
+    /// redaction reads.
+    #[must_use]
+    pub fn with_capture(self, req: &GenRequest<'_>) -> Flags {
+        Flags {
+            capture: true,
+            pii: self.pii || crate_has_field(req, |f| f.pii || f.secret),
+            ..self
+        }
     }
 }
 
@@ -401,6 +432,52 @@ pub fn audit_forwards(w: &mut CodeWriter, tree: &Tree<'_>, svc: &Service, typed:
     w.open("fn audit<'a>(&'a self, event: &'a veld::platform::AuditEvent) -> impl std::future::Future<Output = Result<(), veld::Error>> + Send + 'a");
     w.line("self.hooks.audit(event)");
     w.close().blank();
+}
+
+// ---------------------------------------------------------------------------------------------
+// The capture of a violation
+// ---------------------------------------------------------------------------------------------
+
+/// The hook that turns the capture off: the option `capture-violations` compiles it in, this lets
+/// one build run with and without.
+pub fn capture_hook(w: &mut CodeWriter) {
+    w.blank();
+    w.line("/// Whether the events of `on_rule_violation` carry a capture of the request (`spec/rules.md`");
+    w.line("/// section 17.3): the parameters, the facts, the caller and the clock, without the values of");
+    w.line("/// `@pii` and `@secret` fields. **A capture contains whatever the caller sent**, so do not send it");
+    w.line("/// where that data may not go. The default is `true`: the target option `capture-violations`");
+    w.line("/// asked for it; return `false` to turn it off for this server.");
+    w.line("fn capture_violations(&self) -> bool {");
+    w.line("    true");
+    w.line("}");
+}
+
+/// `audit_principal` (when the audit log does not have it already), `capture_on` and `capture_spec` of
+/// a dispatch whose server captures.
+pub fn capture_forwards(w: &mut CodeWriter, svc: &Service, typed: Option<&str>, principal: bool) {
+    if let Some(ty) = typed.filter(|_| principal) {
+        w.open("fn audit_principal(&self, ctx: &veld::server::RequestContext) -> Option<(serde_json::Value, &'static veld::schema::Schema)>");
+        w.line(format!("let principal = ctx.principal::<{ty}>()?;"));
+        w.line(format!(
+            "Some((<{ty} as veld::VeldDecl>::to_wire(principal), <{ty} as veld::VeldDecl>::schema()))"
+        ));
+        w.close().blank();
+    }
+    w.open("fn capture_on(&self) -> bool");
+    w.line("self.hooks.capture_violations()");
+    w.close().blank();
+    w.open("fn capture_spec(&self, endpoint: usize) -> Option<veld::platform::CaptureSpec>");
+    w.open("match endpoint");
+    for (i, ep) in svc.endpoints.iter().enumerate() {
+        let facts: Vec<String> = ep.rules.facts.iter().map(|f| lit(&f.name)).collect();
+        w.line(format!(
+            "{i} => Some(veld::platform::CaptureSpec {{ service: {}, facts: &[{}] }}),",
+            lit(&svc.name),
+            facts.join(", ")
+        ));
+    }
+    w.line("_ => None,");
+    w.close().close().blank();
 }
 
 // ---------------------------------------------------------------------------------------------

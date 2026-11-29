@@ -754,6 +754,9 @@ fn report(
             outcome,
             violation: violation.clone(),
             elapsed_micros: micros,
+            // @if capture
+            capture: None,
+            // @end
         };
         call_hook(hook, &event);
     }

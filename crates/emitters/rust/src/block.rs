@@ -525,6 +525,10 @@ fn step6(
     for f in &ep.rules.facts {
         load_fact(w, ctx, svc, f, (&sc, ep.audited))?;
     }
+    if ctx.tree.p1.capture {
+        // Every fact has been asked for: one that was not kept is `null` in a capture.
+        w.line("veld::platform::facts_loaded(ctx);");
+    }
     // The policies and the transition guard run whether or not requests are validated: who may
     // call an endpoint and which move is legal must not depend on a validation option.
     let plan = Plan::new(ctx.tree);
@@ -682,7 +686,7 @@ fn load_fact(
             w.close();
         }
     }
-    if audited && ctx.tree.p1.audit {
+    if (audited && ctx.tree.p1.audit) || ctx.tree.p1.capture {
         // The audit event holds the fact as it was loaded: in wire form, redacted, once it is known
         // to be the caller's (`spec/platform.md` section 9.1).
         let schema = schema_ref(ctx, &f.ty, &veld_ir::Constraints::default());

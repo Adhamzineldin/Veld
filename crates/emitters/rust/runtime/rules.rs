@@ -845,7 +845,34 @@ pub struct RuleEvent {
     pub violation: Violation,
     /// How long the check took, in microseconds.
     pub elapsed_micros: u64,
+    // @if capture
+    /// The request that violated the rule, when the server captures (`spec/rules.md` section 17.3).
+    /// **A capture contains whatever the caller sent**, except the values of `@pii` and `@secret`
+    /// fields. `None` when the capture is off, and for a WebSocket message or an event of the events
+    /// runtime.
+    pub capture: Option<super::platform::Capture>,
+    // @end
 }
+// @if capture
+
+impl RuleEvent {
+    /// The event as the JSON `veld test --from-violation` reads (`spec/rules.md` section 17.3).
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        let mut m = serde_json::Map::new();
+        m.insert("rule".into(), Value::from(self.rule.as_str()));
+        m.insert("operation".into(), Value::from(self.operation.as_str()));
+        m.insert("position".into(), Value::from(if self.position == Position::Input { "input" } else { "output" }));
+        m.insert("outcome".into(), Value::from(if self.outcome == Outcome::Rejected { "rejected" } else { "audited" }));
+        m.insert("violation".into(), self.violation.to_json());
+        m.insert("elapsedMicros".into(), Value::from(self.elapsed_micros));
+        if let Some(capture) = &self.capture {
+            m.insert("capture".into(), capture.to_json());
+        }
+        Value::Object(m)
+    }
+}
+// @end
 
 /// A stopwatch for the `elapsed_micros` of an event.
 #[derive(Debug, Clone, Copy)]
