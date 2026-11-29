@@ -20,6 +20,7 @@ mod events_delivery;
 mod events_outbox;
 mod fixtures;
 mod messages;
+mod names;
 mod platform_p1;
 mod platform_p2;
 mod retention;
@@ -55,6 +56,7 @@ pub use messages::{
     CATALOG_FILE, check_messages_are_generated, check_messages_is_refused,
     compiled_messages_contract,
 };
+pub use names::{Clash, KINDS, check_name_clash, clash_source};
 pub use platform_p1::{
     check_audit_is_generated, check_audit_is_refused, check_audited_ws_is_refused,
     check_limits_are_generated, check_limits_are_refused, check_tenancy_is_generated,
