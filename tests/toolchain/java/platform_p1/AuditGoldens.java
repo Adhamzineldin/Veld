@@ -55,10 +55,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * by the test that generates the contract (an operation signature does not change with a limit), so
  * that the case of the limiter runs; the limiter of the program answers what the case says.
  *
- * <p>One difference of representation is bridged, and only for what the handler returns: the golden
- * writes {@code total} of a page as a JSON number as the reference wrote it, while a {@code long} is
- * the text of its digits in the Java value, so the number is turned into text before the handler
- * returns it. The audit event is not touched: it carries {@code total} as a number and every case is
+ * <p>The audit event carries {@code total} of a page as the text that was sent, as the golden has it,
+ * and every case is
  * compared byte for byte. Prints {@code OK}.
  */
 public final class AuditGoldens {
@@ -84,14 +82,6 @@ public final class AuditGoldens {
     return Booking.codec().decode(wireOf(Booking.SCHEMA, returns));
   }
 
-  /** A {@code long} is the text of its digits on the wire of a Java server: the number of the golden becomes text. */
-  private static Json textOfTotal(Json page) {
-    if (page instanceof Json.Obj obj && obj.get("total") instanceof Json.Num total) {
-      return obj.with("total", Json.of(Long.toString((long) total.value())));
-    }
-    return page;
-  }
-
   private static final class Impl implements BookingsService {
     @Override
     public Booking payBooking(
@@ -112,7 +102,7 @@ public final class AuditGoldens {
     @Override
     public Page<Booking> pageBookings(PageBookingsRequest request, RequestContext ctx) {
       return Codec.page(Booking.codec())
-          .decode(wireOf(Schema.page(Booking.SCHEMA), textOfTotal(member("returns"))));
+          .decode(wireOf(Schema.page(Booking.SCHEMA), member("returns")));
     }
 
     @Override
