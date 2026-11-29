@@ -1204,7 +1204,11 @@ pub(crate) fn saga_expr(
     target: &Type,
 ) -> Result<String, String> {
     let mut printer = RustPrinter::for_block(ctx, scope);
-    if let Some(place) = printer.raw_place(expr) {
+    let to = ExprType::Type(target.clone());
+    // A plain path is sent as it is only when it already is the type of the parameter or field it
+    // is for (the compiler widens an argument that is narrower, which makes it no plain path).
+    let plain = printer.kind(&expr.t) == printer.kind(&to);
+    if let Some(place) = plain.then(|| printer.raw_place(expr)).flatten() {
         return Ok(if place.contains("vr::") {
             format!("veld::sagas::computed((|| -> vr::Res<_> {{ Ok(&{place}) }})())?")
         } else {
@@ -1212,8 +1216,7 @@ pub(crate) fn saga_expr(
         });
     }
     let mut printed = print_expr(&mut printer, expr);
-    let to = ExprType::Type(target.clone());
-    if printer.kind(&expr.t) != printer.kind(&to) {
+    if !plain {
         printed = printer.widen(printed, &expr.t, &to);
     }
     if let Some(what) = printer.unsupported.first() {
