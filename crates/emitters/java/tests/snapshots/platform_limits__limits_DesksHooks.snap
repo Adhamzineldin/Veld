@@ -40,7 +40,7 @@ public final class DesksHooks {
    * @param caller who the caller is, as text, for the limits `by: user`
    */
   public DesksHooks(BearerAuth bearer, Caller caller) {
-    builder.bearer(bearer::authenticate);
+    builder.bearer(bearer == null ? null : bearer::authenticate);
     builder.limitCaller(caller == null ? null : (principal, ctx) -> caller.caller((User) principal, ctx));
     builder.clock(ctx -> this.clock.millis());
     builder.principal(Platform.principal(User.class, User::toWire, "tenantId", User.SCHEMA));

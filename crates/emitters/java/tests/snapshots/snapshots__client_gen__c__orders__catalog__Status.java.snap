@@ -47,7 +47,7 @@ public enum Status {
         return v;
       }
     }
-    throw new IllegalArgumentException("unknown Status: " + value);
+    throw new IllegalArgumentException("unknown Status");
   }
 
   /** A codec for use in composite types. */
