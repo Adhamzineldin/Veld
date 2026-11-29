@@ -444,7 +444,7 @@ The server declares `events_outbox` (the client of such a service generates noth
 |---|---|
 | `<base>.runtime.Conditions` | what the router reads for one endpoint: the wire name of the version field of the success (`etag`), the `If-Match` guard (`guard`) and the key (`idempotency`: header, `required`, `caller`, signature and status of `Conflict`). A server only |
 | `<base>.runtime.IdempotencyStore` | the store: `begin`, `complete`, `release`, and the sealed `Begin` with `Started`, `Replay(answer)`, `Running`, `Other`. A server only |
-| `<base>.runtime.StoredAnswer` | `status`, `body` (`byte[]`, the bytes that were sent), `contentType`, `etag`, `location` (the last three may be `null`) |
+| `<base>.runtime.StoredAnswer` | `status`, `body` (`byte[]`, the bytes that were sent), `contentType`, `etag`, `location` (the last three may be `null`), and, only for a server whose member has message catalogs, `contentLanguage` (may be `null`; the replay sends it as `Content-Language`; a constructor without it stays) |
 | `<base>.runtime.MemoryIdempotencyStore` | the generated store for tests: atomic, keeps every entry |
 | `<base>.runtime.IfMatch` | the `If-Match` of a client call: `IfMatch.of(long)` and `IfMatch.any()`. Emitted next to a client that has a guarded endpoint |
 | `<Service>Handler.conditions()` | package-private: the `Conditions` of the service by operation signature, handed to `Router.create(endpoints, conditions, std, hooks)`; the test handler reuses it |
