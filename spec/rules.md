@@ -599,7 +599,7 @@ The code is `L0014`: `L0005` is `missing-description` since v2.0 and codes are n
 
 ### 11.9 Version and idempotency: the exact behaviour, examples and the test handler
 
-**Status: implemented outside the generators.** The language, the checks, the IR, the reference evaluator (`crates/veld-rules`), `veld test`, `veld fmt`, `veld diff`, the OpenAPI export and the language server know both annotations. No generator implements them yet: `rules_version` and `idempotency` are opt-in features (§13), so a generator that does not declare them reports `E0801` at the first use. Sections 11.7 and 11.8 say what the two annotations are for. This section fixes what a server does, so that an example can state it and three generators can be held to it. §11.10 records what the implementation chose where the text was silent, and §11.11 how the tools judge the two annotations.
+**Status: implemented outside the generators.** The language, the checks, the IR, the reference evaluator (`crates/veld-rules`), `veld test`, `veld fmt`, `veld diff`, the OpenAPI export and the language server know both annotations. The Node, Java and Rust generators implement them (§11.12 fixes the shared names); `rules_version` and `idempotency` are opt-in features (§13), so another generator that does not declare them reports `E0801` at the first use. Sections 11.7 and 11.8 say what the two annotations are for. This section fixes what a server does, so that an example can state it and three generators can be held to it. §11.10 records what the implementation chose where the text was silent, and §11.11 how the tools judge the two annotations.
 
 **`@version`**
 
