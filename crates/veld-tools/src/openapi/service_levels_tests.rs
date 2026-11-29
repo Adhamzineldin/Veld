@@ -28,7 +28,13 @@ fn a_timeout_adds_the_extension_and_the_504() {
     assert_eq!(op["x-veld-timeout-ms"], json!(2000));
     let answer = &op["responses"]["504"]["content"]["application/problem+json"]["schema"];
     assert_eq!(answer["properties"]["title"]["const"], "DeadlineExceeded");
-    assert!(answer["properties"]["timeoutMs"].is_object(), "{answer}");
+    // Like every error, the problem document carries its fields under `data` (a reference).
+    assert_eq!(
+        answer["properties"]["data"]["$ref"],
+        "#/components/schemas/veld.DeadlineExceeded"
+    );
+    let schema = &d["components"]["schemas"]["veld.DeadlineExceeded"];
+    assert!(schema["properties"]["timeoutMs"].is_object(), "{schema}");
 }
 
 #[test]
