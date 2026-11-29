@@ -164,7 +164,9 @@ fn a_contract_without_it_has_none_of_the_words() {
 /// clock the program controls, and the 7 keys through the production handlers.
 #[test]
 fn the_goldens_hold_through_the_generated_limiter_and_handlers() {
-    let _build = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _build = BUILD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if !cargo_or_skip() {
         return;
     }
@@ -195,7 +197,9 @@ fn the_goldens_hold_through_the_generated_limiter_and_handlers() {
 /// `429`, a `429` without `retryAfter`, a wait that does not fit).
 #[test]
 fn the_production_handler_and_the_client_behave() {
-    let _build = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _build = BUILD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if !cargo_or_skip() {
         return;
     }
