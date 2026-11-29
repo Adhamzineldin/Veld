@@ -7,7 +7,7 @@
 // and a call of `resume<Service>Sagas`.
 //
 // Expects `./server` generated from a contract with the services `Rooms`, `Payments`, `Bookings`
-// and the service `Checkout` with the sagas `checkout`, `review` and `quick` of
+// and the service `Checkout` with the sagas `checkout`, `review`, `quick` and `split` of
 // tests/rules/sagas/checkout.veld (`HoldRequest` and `ChargeRequest` renamed).
 import * as srv from './server/index';
 

@@ -3127,5 +3127,203 @@
       "calls": [],
       "compensated": []
     }
+  },
+  {
+    "name": "an argument that cannot be built fails the step at once: no call is made and the saga is undone",
+    "endpoint": "Checkout.split",
+    "id": "k-1",
+    "params": {
+      "body": {
+        "roomId": "r-1",
+        "amount": 0
+      }
+    },
+    "script": {
+      "steps": {
+        "hold": [
+          {
+            "kind": "ok",
+            "value": {
+              "id": "h-1",
+              "bookingId": "b-1"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "status": "compensated",
+      "answer": {
+        "status": 502,
+        "error": "SagaFailed",
+        "body": {
+          "step": "charge",
+          "compensated": true
+        }
+      },
+      "calls": [
+        {
+          "phase": "step",
+          "step": "hold",
+          "service": "Rooms",
+          "endpoint": "hold",
+          "key": "k-1.hold",
+          "attempt": 1,
+          "args": {
+            "body": {
+              "roomId": "r-1"
+            }
+          },
+          "at_ms": 0
+        },
+        {
+          "phase": "undo",
+          "step": "hold",
+          "service": "Rooms",
+          "endpoint": "release",
+          "key": "k-1.hold.undo",
+          "attempt": 1,
+          "args": {
+            "id": "h-1"
+          },
+          "at_ms": 0
+        }
+      ],
+      "compensated": [
+        "hold"
+      ],
+      "save_statuses": [
+        "running",
+        "running",
+        "compensating",
+        "compensating",
+        "compensated"
+      ],
+      "step_statuses": {
+        "hold": "undone",
+        "charge": "failed",
+        "confirm": "pending"
+      }
+    }
+  },
+  {
+    "name": "an unanswered step whose learning call finds a declared error: that error is answered with the status the step answered",
+    "endpoint": "Checkout.checkout",
+    "id": "k-1",
+    "params": {
+      "body": {
+        "roomId": "r-1",
+        "amount": 100
+      }
+    },
+    "script": {
+      "steps": {
+        "hold": [
+          {
+            "kind": "ok",
+            "value": {
+              "id": "h-1",
+              "bookingId": "b-1"
+            }
+          }
+        ],
+        "charge": [
+          {
+            "kind": "none",
+            "after_ms": 30000
+          },
+          {
+            "kind": "error",
+            "decl": "PaymentDeclined",
+            "data": {
+              "reason": "funds"
+            },
+            "status": 403
+          }
+        ]
+      }
+    },
+    "expect": {
+      "status": "compensated",
+      "answer": {
+        "status": 403,
+        "error": "PaymentDeclined",
+        "body": {
+          "reason": "funds"
+        }
+      },
+      "calls": [
+        {
+          "phase": "step",
+          "step": "hold",
+          "service": "Rooms",
+          "endpoint": "hold",
+          "key": "k-1.hold",
+          "attempt": 1,
+          "args": {
+            "body": {
+              "roomId": "r-1"
+            }
+          },
+          "at_ms": 0
+        },
+        {
+          "phase": "step",
+          "step": "charge",
+          "service": "Payments",
+          "endpoint": "charge",
+          "key": "k-1.charge",
+          "attempt": 1,
+          "args": {
+            "body": {
+              "amount": 100
+            }
+          },
+          "at_ms": 0
+        },
+        {
+          "phase": "learn",
+          "step": "charge",
+          "service": "Payments",
+          "endpoint": "charge",
+          "key": "k-1.charge",
+          "attempt": 2,
+          "args": {
+            "body": {
+              "amount": 100
+            }
+          },
+          "at_ms": 30200
+        },
+        {
+          "phase": "undo",
+          "step": "hold",
+          "service": "Rooms",
+          "endpoint": "release",
+          "key": "k-1.hold.undo",
+          "attempt": 1,
+          "args": {
+            "id": "h-1"
+          },
+          "at_ms": 30200
+        }
+      ],
+      "compensated": [
+        "hold"
+      ],
+      "save_statuses": [
+        "running",
+        "running",
+        "compensating",
+        "compensating",
+        "compensating",
+        "compensated"
+      ],
+      "step_statuses": {
+        "hold": "undone",
+        "charge": "failed",
+        "confirm": "pending"
+      }
+    }
   }
 ]

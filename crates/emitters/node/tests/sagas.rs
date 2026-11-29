@@ -82,6 +82,7 @@ fn the_generated_names_are_the_ones_of_the_spec() {
         .unwrap();
     assert!(!interface.contains("checkout("), "{interface}");
     assert!(!interface.contains("review(") && !interface.contains("quick("));
+    assert!(!interface.contains("split("));
     // No `IdempotencyStore` is asked for: only sagas are keyed here.
     let hooks = module
         .split("export interface CheckoutHooks")
@@ -230,7 +231,7 @@ fn vectors_case(edition: &str, prefix: &str) {
     );
 }
 
-/// Every one of the 27 script cases of `tests/rules/sagas/orchestrator.json` through the generated
+/// Every one of the 29 script cases of `tests/rules/sagas/orchestrator.json` through the generated
 /// orchestrator: the calls in order with their keys, arguments and virtual times, every saved
 /// status, the final state, the answer, the hook and the restarts.
 #[test]

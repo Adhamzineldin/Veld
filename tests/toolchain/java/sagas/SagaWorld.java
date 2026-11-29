@@ -55,8 +55,8 @@ import javax.net.ssl.SSLParameters;
  * of {@code CheckoutSagas.resume}.
  *
  * <p>Expects {@code gen.b} generated from a contract with the services {@code Rooms}, {@code
- * Payments}, {@code Bookings} and {@code Checkout} with the sagas {@code checkout}, {@code review}
- * and {@code quick} of tests/rules/sagas/checkout.veld ({@code HoldRequest} and {@code
+ * Payments}, {@code Bookings} and {@code Checkout} with the sagas {@code checkout}, {@code review},
+ * {@code quick} and {@code split} of tests/rules/sagas/checkout.veld ({@code HoldRequest} and {@code
  * ChargeRequest} renamed), with the target option {@code sagas = "experimental"}.
  */
 final class SagaWorld {
@@ -518,6 +518,7 @@ final class SagaWorld {
       case "checkout" -> "/checkout";
       case "review" -> "/checkout/review";
       case "quick" -> "/checkout/quick";
+      case "split" -> "/checkout/split";
       default -> throw new IllegalArgumentException("no saga " + endpoint);
     };
   }

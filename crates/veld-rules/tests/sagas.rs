@@ -53,10 +53,10 @@ fn cases() -> Vec<SagaCase> {
 // ---- the shared vectors ---------------------------------------------------------------------------
 
 #[test]
-fn the_script_vectors_hold_twenty_seven_cases_and_the_orchestrator_meets_every_one() {
+fn the_script_vectors_hold_twenty_nine_cases_and_the_orchestrator_meets_every_one() {
     let ir = checkout();
     let cases = cases();
-    assert_eq!(cases.len(), 27);
+    assert_eq!(cases.len(), 29);
     let failures: Vec<String> = cases
         .iter()
         .filter_map(|c| run_case(&ir, c).err())
