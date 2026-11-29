@@ -22,7 +22,10 @@ fn codes(src: &str) -> Vec<&'static str> {
 }
 
 fn endpoints(r: &Parsed) -> &[Endpoint] {
-    let Some(DeclKind::Service(s)) = r.file.decls.first().map(|d| &d.kind) else {
+    let Some(s) = r.file.decls.iter().find_map(|d| match &d.kind {
+        DeclKind::Service(s) => Some(s),
+        _ => None,
+    }) else {
         panic!("no service")
     };
     &s.endpoints
