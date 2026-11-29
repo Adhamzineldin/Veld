@@ -38,6 +38,8 @@ interface Running {
   lost: boolean;
   /** Ends the wait of a message that is waiting to be delivered again. */
   wake: (() => void) | undefined;
+  /** The deliveries that run, commit included. `stop` waits for them before it stops the consumer. */
+  readonly active: Set<Promise<void>>;
 }
 
 /**
@@ -83,7 +85,7 @@ export class KafkaTransport implements Transport {
     // `@ordered` needs nothing here: a consumer takes one message of a partition at a time, and
     // the publisher put every ordered message in partition 0.
     const consumer = this.#kafka.consumer({ ...this.#options.consumer, groupId: group, allowAutoTopicCreation: false });
-    const running: Running = { consumer, closing: false, lost: false, wake: undefined };
+    const running: Running = { consumer, closing: false, lost: false, wake: undefined, active: new Set() };
     const beat = this.#options.consumer?.heartbeatInterval ?? 3000;
     try {
       await consumer.connect();
@@ -135,13 +137,34 @@ export class KafkaTransport implements Transport {
     if (!this.#running.delete(running)) return;
     running.closing = true;
     running.wake?.();
-    // `stop` returns when the delivery that runs has returned.
+    // kafkajs drops a `commitOffsets` made after `stop` was called (`Runner.commitOffsets` returns
+    // at once when the runner is no longer running), so the delivery that runs, and its commit,
+    // finish before the consumer is stopped.
+    while (running.active.size > 0) await Promise.allSettled([...running.active]);
     await running.consumer.stop();
     await running.consumer.disconnect();
   }
 
-  /** The delivery of one record: deliver, and again after a delay until `done`; then commit. */
+  /** Runs one delivery and records it as active until it, and its commit, are over. */
   async #each(
+    running: Running,
+    deliver: (message: TransportMessage) => Promise<Outcome>,
+    beatMs: number,
+    payload: EachMessagePayload,
+  ): Promise<void> {
+    // A record that arrives after the subscription was closed is left for the next consumer.
+    if (running.closing) return giveBack(running, payload);
+    const delivery = this.#deliver(running, deliver, beatMs, payload);
+    running.active.add(delivery);
+    try {
+      await delivery;
+    } finally {
+      running.active.delete(delivery);
+    }
+  }
+
+  /** The delivery of one record: deliver, and again after a delay until `done`; then commit. */
+  async #deliver(
     running: Running,
     deliver: (message: TransportMessage) => Promise<Outcome>,
     beatMs: number,
