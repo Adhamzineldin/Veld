@@ -15,6 +15,7 @@ use probe_server::probe::probe::{Booking, Status, User};
 use probe_server::probe::probe_server::{
     ByIdRequest, ByNameRequest, PayFacts, PayRequest, ProbeFactLoaders, ProbeHandler, ProbeHooks, ProbeService, ShapesRequest,
 };
+use probe_server::runtime_config::{ConfigError, ProbeServerRuntime};
 use probe_server::veld::idempotency::MemoryIdempotencyStore;
 use probe_server::veld::server::{Body, Handler, Request, RequestContext};
 use probe_server::veld::Error;
@@ -205,6 +206,32 @@ async fn the_server(world: &Arc<World>) {
     send(world, &server, "pay: a move again", request("POST", &path, "", &[("authorization", "Bearer me"), ("idempotency-key", MARKER)], Some(pay("ok-1", "5.00")))).await;
 }
 
+fn config_texts(texts: &Texts, label: &str, result: Result<ProbeServerRuntime, ConfigError>) {
+    if let Err(e) = result {
+        texts.note(label, &e.to_string());
+        for p in e.problems() {
+            texts.note(label, &p.message);
+        }
+    }
+}
+
+/// The runtime config: a value that is the marker where a mode, an object or a number is wanted. Its
+/// messages take the path of the setting, never the value.
+fn the_runtime_config(texts: &Texts) {
+    config_texts(texts, "config: a mode", ProbeServerRuntime::from_value(&json!({ "rules": { "output": MARKER } })));
+    config_texts(texts, "config: a table", ProbeServerRuntime::from_value(&json!({ "rules": MARKER })));
+    config_texts(texts, "config: a root", ProbeServerRuntime::from_value(&json!(MARKER)));
+    config_texts(texts, "config: a number", ProbeServerRuntime::from_value(&json!({ "rules": { "output": 7 } })));
+    let mut map = std::collections::BTreeMap::new();
+    map.insert("rules.output".to_string(), MARKER.to_string());
+    config_texts(texts, "config: a flat map", ProbeServerRuntime::from_map(&map));
+    config_texts(
+        texts,
+        "config: the environment",
+        ProbeServerRuntime::from_env_with(&[("rules.output", "OUTPUT")], &|_| Some(MARKER.to_string())),
+    );
+}
+
 /// A transport that answers from a script.
 #[derive(Clone, Default)]
 struct Scripted(Arc<Mutex<VecDeque<Result<(u16, String), CError>>>>);
@@ -305,6 +332,7 @@ async fn the_client(texts: &Texts) {
 async fn main() {
     let world = Arc::new(World { texts: Texts::default(), total: Mutex::new("10.00".into()) });
     the_server(&world).await;
+    the_runtime_config(&world.texts);
     the_client(&world.texts).await;
     let texts = world.texts.0.lock().unwrap();
     assert!(texts.len() > 60, "texts were collected ({})", texts.len());
