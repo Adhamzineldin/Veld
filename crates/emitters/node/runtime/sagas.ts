@@ -222,12 +222,16 @@ export interface SagaCallPlan {
   service: string;
   endpoint: string;
   /**
-   * Makes the call through the client of the service with the arguments of the saga: `p` is the
-   * parameters of the saga, `f` the values of the steps that answered, both in the form the
-   * application reads them. `key` is the idempotency key of the call.
+   * Builds the arguments of the call: `p` is the parameters of the saga, `f` the values of the steps
+   * that answered, both in the form the application reads them. It throws when an argument cannot
+   * be built (an evaluation error, a value that cannot be encoded): the step then fails at once and
+   * no call is made (spec/platform.md 18.1 item 13). It returns what makes the call.
    */
-  invoke(clients: never, p: never, f: never, key: string, init: SagaCallInit): Promise<unknown>;
+  prepare(p: never, f: never): SagaSend;
 }
+
+/** Makes one call through the client of the service: `key` is the idempotency key of the call. */
+export type SagaSend = (clients: never, key: string, init: SagaCallInit) => Promise<unknown>;
 
 export interface SagaStepPlan {
   name: string;
@@ -301,7 +305,9 @@ interface Run {
 type Outcome =
   | { k: 'ok'; value: unknown }
   | { k: 'declared'; error: SagaStepError }
-  | { k: 'gave'; attempted: boolean };
+  | { k: 'gave'; attempted: boolean }
+  /** An argument of the call cannot be built: no call was made. */
+  | { k: 'unbuildable' };
 
 const active = new WeakMap<object, Set<string>>();
 
@@ -343,12 +349,10 @@ function declaredError(e: { title: string; sig: string; status: number; data: un
 }
 
 /** One attempt (a step's value is saved as the client returned it): an answer, a declared error below 500 (it failed for good), or no answer (a `5xx`, a failure of the connection, a call that ran out of time). */
-async function tryCall(run: Run, call: SagaCallPlan, key: string, left: number): Promise<Outcome | 'none' | 'late'> {
-  const p = parametersOf(run);
-  const f = valuesOf(run);
+async function tryCall(run: Run, send: SagaSend, key: string, left: number): Promise<Outcome | 'none' | 'late'> {
   try {
     const value = await run.time.limit(left, (signal) =>
-      call.invoke(run.hooks.clients as never, p as never, f as never, key, signal === undefined ? {} : { signal }),
+      send(run.hooks.clients as never, key, signal === undefined ? {} : { signal }),
     );
     return { k: 'ok', value: value === undefined ? null : value };
   } catch (e) {
@@ -368,11 +372,17 @@ async function tryCall(run: Run, call: SagaCallPlan, key: string, left: number):
  */
 async function attempt(run: Run, i: number, call: SagaCallPlan, undo: boolean, windowEnd: number): Promise<Outcome> {
   const key = stepKey(run.state.id, stepAt(run.plan, i).name, undo);
+  let send: SagaSend;
+  try {
+    send = call.prepare(parametersOf(run) as never, valuesOf(run) as never);
+  } catch {
+    return { k: 'unbuildable' };
+  }
   let delay = BACKOFF_START_MS;
   let attempted = false;
   while (run.time.clock() < windowEnd) {
     attempted = true;
-    const got = await tryCall(run, call, key, windowEnd - run.time.clock());
+    const got = await tryCall(run, send, key, windowEnd - run.time.clock());
     if (got === 'late') return { k: 'gave', attempted };
     if (got !== 'none') return got;
     await run.time.sleep(delay);
@@ -429,6 +439,9 @@ async function runStep(run: Run, i: number): Promise<boolean> {
     case 'gave':
       await failStep(run, i, got.attempted ? 'unknown' : 'failed');
       return false;
+    case 'unbuildable':
+      await failStep(run, i, 'failed');
+      return false;
   }
 }
 
@@ -465,7 +478,7 @@ async function learn(run: Run, i: number): Promise<boolean> {
   const step = stepAt(run.plan, i);
   const got = await attempt(run, i, step.call, false, run.time.clock() + run.plan.timeoutMs);
   const held = stateAt(run, i);
-  if (got.k === 'gave') {
+  if (got.k === 'gave' || got.k === 'unbuildable') {
     await stick(run);
     return false;
   }
