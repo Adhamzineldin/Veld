@@ -413,7 +413,7 @@ fn the_spring_adapter_serves_a_saga_endpoint() {
     let app = start_spring(
         "spring-sagas",
         &files,
-        &["sagas/SpringSagasApp.java"],
+        &["spring-sagas/App.java"],
         "/shop/book",
         &["--veld.services.shop.url=http://127.0.0.1:1"],
     );

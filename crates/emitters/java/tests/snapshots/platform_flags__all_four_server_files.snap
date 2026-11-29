@@ -1,0 +1,11 @@
+---
+source: crates/emitters/java/tests/platform_flags.rs
+expression: "names.join(\"\\n\")"
+---
+gen/b/all_four/server/RoomsDueLoaders.java
+gen/b/all_four/server/RoomsDueMoves.java
+gen/b/all_four/server/RoomsFactLoaders.java
+gen/b/all_four/server/RoomsHandler.java
+gen/b/all_four/server/RoomsHooks.java
+gen/b/all_four/server/RoomsService.java
+gen/b/all_four/server/RoomsTestHandler.java

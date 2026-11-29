@@ -17,9 +17,9 @@ import org.springframework.context.annotation.Bean;
  * test sends requests the pipeline refuses before the first step).
  */
 @SpringBootApplication(scanBasePackages = {"veldtest", "gen.b.adapters"})
-public class SpringSagasApp {
+public class App {
   public static void main(String[] args) {
-    SpringApplication.run(SpringSagasApp.class, args);
+    SpringApplication.run(App.class, args);
   }
 
   @Bean
