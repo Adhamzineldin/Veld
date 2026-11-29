@@ -64,6 +64,11 @@ fn round_trip(guard: &tempfile::TempDir, ir: &veld_ir::Ir) {
             .unwrap_or_else(|e| panic!("{name}: from_violation: {e}"));
         let redacted = event["capture"]["redacted"].as_array().unwrap();
         for path in redacted {
+            // `phone` is optional in the contract, and an optional field stays absent when an
+            // example is completed (spec/rules.md section 12.2): nothing is filled in, so no note.
+            if path.as_str().unwrap().ends_with(".phone") {
+                continue;
+            }
             let note = format!("filled in {}", path.as_str().unwrap());
             assert!(
                 found.notes.contains(&note),
