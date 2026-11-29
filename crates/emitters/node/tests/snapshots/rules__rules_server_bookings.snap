@@ -7,6 +7,8 @@ expression: "text(&server, \"server/bookings.ts\")"
 import { Booking, Report, Window } from '../models/bookings';
 import type { InternalData, ValidationErrorData } from '../prelude';
 import { Internal, ValidationError } from '../prelude';
+import type { ApiRuntime } from '../runtime';
+import { checkRuntime } from '../runtime';
 import * as veld from '../runtime/veld';
 
 export interface CreateRequest {
@@ -30,13 +32,12 @@ export interface BookingsService<Ctx = veld.RequestContext> {
 export interface BookingsHooks {
   onError?: (err: unknown, ctx: veld.RequestContext) => void;
   validateResponses?: boolean;
-  /** How rules on this server's own output are enforced (default `strict`). */
-  rules?: { output?: veld.RuleOutputMode };
   onRuleViolation?: (event: veld.RuleViolationEvent) => void;
 }
 
 /** Builds the HTTP handler for `Bookings`. Mount it with an adapter from `./adapters`. */
-export function createBookingsHandler(impl: BookingsService, hooks: BookingsHooks = {}): veld.VeldHandler {
+export function createBookingsHandler(impl: BookingsService, hooks: BookingsHooks = {}, runtime?: ApiRuntime): veld.VeldHandler {
+  const config = checkRuntime(runtime);
   const endpoints: veld.ServerEndpoint[] = [
     {
       name: 'create',
@@ -93,5 +94,5 @@ export function createBookingsHandler(impl: BookingsService, hooks: BookingsHook
       digest: 'eb9c1a30d58dfea6',
     },
   ];
-  return veld.createHandler(endpoints, { unauthorized: 'about:blank', validation: ValidationError.sig, internal: Internal.sig }, hooks);
+  return veld.createHandler(endpoints, { unauthorized: 'about:blank', validation: ValidationError.sig, internal: Internal.sig }, { ...hooks, rules: { output: config.rules?.output ?? 'strict' } });
 }
