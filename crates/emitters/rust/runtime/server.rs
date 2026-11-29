@@ -1661,6 +1661,31 @@ fn error_response(sig: &str, title: &str, status: u16, op: &str, data: Value) ->
     }
 }
 
+// @if sagas
+/// The response with `status` in place of the one it has, in the status line and in the `status` member
+/// of its problem document (`Problem::to_text` writes it right after the title, so the first one is
+/// the member; a body that does not say it is left as it is).
+fn with_status(mut resp: Response, status: u16) -> Response {
+    let old = resp.status;
+    if old == status {
+        return resp;
+    }
+    resp.status = status;
+    let member = format!("\"status\":{old},");
+    let patched = match &resp.body {
+        Body::Bytes(bytes) => {
+            let text = String::from_utf8_lossy(bytes);
+            text.contains(&member).then(|| text.replacen(&member, &format!("\"status\":{status},"), 1))
+        }
+        _ => None,
+    };
+    if let Some(text) = patched {
+        resp.body = Body::Bytes(text.into_bytes());
+    }
+    resp
+}
+
+// @end
 fn issues_json(issues: &[Issue]) -> Value {
     serde_json::json!({ "issues": serde_json::to_value(issues).unwrap_or(Value::Null) })
 }
@@ -2740,7 +2765,10 @@ impl<E: Endpoints> Handler<E> {
                         rulings: None,
                         // #endif
                     };
-                    self.failure(&Error::Problem(problem), ep, ctx)
+                    // The pipeline writes a declared error with the status of its declaration; the saga
+                    // answers a passed error with the status the step answered (`spec/platform.md` 18.1 item 9).
+                    let resp = self.failure(&Error::Problem(problem), ep, ctx);
+                    with_status(resp, answer.status)
                 }
                 None => self.failure(&Error::other(format!("{}: the saga answered `{name}`, which the endpoint does not declare", ep.name)), ep, ctx),
             },
