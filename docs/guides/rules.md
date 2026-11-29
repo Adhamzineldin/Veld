@@ -57,7 +57,7 @@ try {
 }
 ```
 
-A violation that comes back from the server has the same `violations` and `local = false`. Turn the local check off with `new BookingsClient({ rules: false })`.
+A violation that comes back from the server has the same `violations` and `local = false`. Turn the local check off with `new BookingsClient({ baseUrl, rules: false })`.
 
 You can also check a value yourself. Every model that has rules has `NewBooking.check(value)`, which returns the violations, and `NewBooking.partial(draft)`, which skips a rule that needs a field the draft does not have yet.
 
@@ -359,15 +359,20 @@ The example does not say who calls, so the principal is filled in too. The examp
 
 ## How strict the server is about its own answers
 
-The server also checks what **it** sends: the invariants of the returned value and the `ensure` lines. The default, `strict`, answers `500 Internal` with no detail when your code returns something that breaks a rule. You can choose another mode when you create the handler:
+The server also checks what **it** sends: the invariants of the returned value and the `ensure` lines. The default, `strict`, answers `500 Internal` with no detail when your code returns something that breaks a rule. You choose another mode in the **runtime config** of the server, the third argument of the entry (see [the typed runtime config](runtime-config.md)); the hook that hears the violations is still one of the hooks:
 
 ```ts
-createBookingsHandler(service, {
-  facts: loaders,
-  rules: { output: 'audit' },      // 'strict' (default), 'audit' or 'off'
-  onRuleViolation: (event) => log.warn(event.rule, event.outcome, event.position),
-});
+createBookingsHandler(
+  service,
+  {
+    facts: loaders,
+    onRuleViolation: (event) => log.warn(event.rule, event.outcome, event.position),
+  },
+  { rules: { output: 'audit' } },     // 'strict' (default), 'audit' or 'off'
+);
 ```
+
+Java sets it with `.rulesOutput(RuleWalk.OutputMode.AUDIT)` on the builder of `<Target>Runtime`, Rust in the `rules.output` member of `<Target>Runtime`. Earlier builds took `rules: { output }` in the hooks; that member is gone.
 
 | Mode | A broken rule in your own answer |
 |---|---|
@@ -408,9 +413,178 @@ What else changes while a rule is audited:
 - `veld test` does not fail an example for an audited rule. It lists, under each example, the audited rules that example would violate.
 - Generated clients do not check an audited rule, and the rules digest covers only the rules that reject. Adding or removing the annotation therefore changes the digest, and a client that was built before stops its local checks until you rebuild it.
 - `veld diff` judges adding the annotation to a rule like removing the rule, and removing it like adding the rule. A rule that is new and audited is compatible.
-- With `rules: { output: 'off' }` an audited rule of the server's own answer is not evaluated. In `strict` and `audit` it is, and it never turns into a `500`.
+- With `rules.output` set to `off` an audited rule of the server's own answer is not evaluated. In `strict` and `audit` it is, and it never turns into a `500`.
 
-**Generated servers do not support it yet.** The code generators have not learned `@rollout(audit)`. A contract with an audited rule stops `veld generate` with error `E0801` at the rule, so a server never enforces a rule you meant to watch. Today the annotation works in `veld check`, `veld test`, `veld diff`, `veld fmt` and the OpenAPI export.
+**Generated code.** The four built-in generators (Node, the TypeScript client, Java and Rust) evaluate an audited rule where the enforced one would be evaluated, report it to `onRuleViolation` with the outcome `audited`, and never reject. A generator that does not know `@rollout(audit)`, a plugin for example, stops `veld generate` with `E0801` at the rule, so a server never enforces a rule you meant to watch.
+
+## Stale writes and retries: `@version` and `@idempotent`
+
+Two annotations protect a write that arrives twice or too late. This is a separate small contract:
+
+```veld
+model Shelf {
+  id: uuid
+  name: string
+  revision: long @version
+}
+
+model Rename {
+  name: string
+}
+
+@auth(none)
+service Shelves at "/shelves" {
+  /// Renames a shelf. `If-Match` guards the write, and the key makes a retry safe.
+  @idempotent
+  put "/{id}" rename(id: uuid, body: Rename) -> 200 Shelf {
+    fact shelf: Shelf = id
+  }
+
+  /// The key is required and travels in a header of its own.
+  @idempotent(required: true, header: "X-Request-Id")
+  post "/" create(body: Rename) -> 201 Shelf
+}
+
+example "a tag that is not the current version is refused" {
+  given shelf = { revision: 4 }
+  ifMatch 3
+  rename(id: shelf.id, body: { name: "Blue" }) -> PreconditionFailed { expected: 3, actual: 4 }
+}
+
+example "a key that was used replays its answer and loads nothing" {
+  given shelf = absent
+  key "k-1" stored ok
+  rename(id: "00000000-0000-4000-8000-000000000001", body: { name: "Blue" }) -> ok
+}
+
+example "the same key with other parameters is a conflict" {
+  given shelf = { revision: 4 }
+  key "k-1" other
+  rename(id: shelf.id, body: { name: "Green" }) -> Conflict
+}
+```
+
+**`@version`** marks one required `int` or `long` field as the model's version. A success whose type is that model carries `ETag: "<version>"`. A request to an endpoint with a fact of such a model may send `If-Match`; the check runs after the policies and before the transition guard:
+
+- `*`, or no header: the request passes, and the handler is given no version to write against.
+- A tag that is the fact's current version: it passes, and the handler is given **the version that was checked**.
+- Any other tag: **`412 PreconditionFailed`** with `expected` (what the caller sent) and `actual`, before your handler runs.
+- A header that is not `*` or one strong tag with a number (`"3"`), a weak tag (`W/"3"`) or a list is `422 ValidationError` at `header.If-Match`.
+
+**This is a guard, not a lock**, like a state transition. Two requests can pass the check together, so the handler writes conditionally (`UPDATE ... WHERE id = $id AND revision = $version`) and answers `PreconditionFailed` itself when the row moved on. The handler receives the checked version as `version`, next to the facts and the `transition`:
+
+```ts
+async rename({ id, body, version }) {
+  // `version` is the tag that was checked ('4' for a long), or undefined: write only if the row still has it
+  return shelves.renameIf(id, body.name, version);
+},
+```
+
+**`@idempotent`** makes a retry safe. A request that carries the key (`Idempotency-Key` unless you name another header) is looked up in a **store** after validation. A stored answer for the same key and the same parameters is sent again, with `Veld-Idempotent-Replay: true`, and no fact is loaded and the handler is not called. A key that is still running, or used with other parameters, is `409 Conflict`. Success answers and declared errors are stored; a `5xx` is not, so a retry runs again. With `required: true` a request without the key is `422`. The key is scoped to the operation and, when the endpoint has auth, to the caller: one caller's key never replays another caller's answer.
+
+**What a caller sends.** A generated client takes two more arguments after the declared ones, and sends only what it is given: it never invents a key and does not check the syntax of either.
+
+| | TypeScript | Java | Rust |
+|---|---|---|---|
+| The tag | `ifMatch: shelf.revision` or `'*'` | `IfMatch.of(4)` or `IfMatch.any()` | `if_match: Some(IfMatch::Version(4))` or `IfMatch::Any` |
+| The key | `idempotencyKey: 'k-1'` | `String idempotencyKey` (`null` sends none) | `idempotency_key: Some("k-1".into())` |
+
+**What a handler gets.** `version` (`string` for a `long`, `number` for an `int` in TypeScript; `Long` or `Integer` in Java; `Option<i64>` or `Option<i32>` in Rust), after the facts and before the `transition`.
+
+**The store.** You implement `IdempotencyStore` over your database, with three operations: `begin(scope, key, fingerprint)` (atomic: of two concurrent calls for a new key exactly one gets `started`; the others get `replay`, `running` or `other`), `complete(scope, key, answer)` and `release(scope, key)`. The fingerprint is a hash of the request in a canonical form, so two spellings of one request are one request. `MemoryIdempotencyStore` is generated for tests and **keeps everything for as long as it lives**: it is not a production store. How long an entry is kept is your store's business.
+
+A server with an `@idempotent` endpoint does not start without a store, and without the **caller hook** (a function from the principal to a text) when the endpoint has auth:
+
+```ts
+createShelvesHandler(impl, {
+  idempotency: {
+    store: new veld.MemoryIdempotencyStore(),    // tests only: implement veld.IdempotencyStore over a table
+    caller: (principal) => (principal as User).id,
+  },
+});
+```
+
+In Java the store and the caller are constructor parameters of `<Service>Hooks`; in Rust they are two required members of the hooks trait (`idempotency_store`, `idempotency_caller`), so a server without them does not compile. If the store fails at `begin`, the answer is `500` and the handler is not called, because running without the store could run a request twice. If it fails after the handler, the answer is still sent and the failure goes to `onError`.
+
+**The `412` and the `409` are in the contract.** An endpoint declares `PreconditionFailed` and `Conflict` implicitly. `veld diff` calls adding `@version` or `@idempotent` compatible (unless `required: true`) and removing either one breaking.
+
+## Derived fields
+
+A field whose `=` is followed by an expression is **derived**: the server computes it from the other fields of the same value. A literal after `=` is still a default.
+
+```veld
+model Line {
+  price: decimal
+  qty: int
+  total: decimal = price * qty
+}
+
+model Order {
+  items: Line[] @length(max: 100)
+  discount: decimal = 0
+  subtotal: decimal = sum(items, i => i.total)
+  total: decimal = subtotal - discount
+
+  rule notNegative: total >= 0
+    message "The discount is larger than the order"
+}
+
+@auth(none)
+service Shop at "/shop" {
+  /// The caller sends items and a discount; the server computes the totals.
+  post "/orders" placeOrder(body: Order) -> 201 Order
+}
+
+example "the server computes the totals" {
+  placeOrder(body: { items: [{ price: 10.00, qty: 3 }], discount: 5.00 })
+    returns { items: [{ price: 10.00, qty: 3 }], discount: 5.00 }
+    -> ok { total: 25.00 }
+}
+
+example "a discount larger than the order is refused" {
+  placeOrder(body: { items: [{ price: 10.00, qty: 1 }], discount: 50.00 }) -> ValidationError
+}
+```
+
+- **Nobody supplies a derived value.** A request may carry one, and the server drops it and computes its own, after the defaults and before the invariants, so a rule can read `total`. A value your handler returns is overwritten too: in the type a handler returns, a derived field is optional (`total?` in TypeScript, `null` in Java, any stand-in value in Rust) and whatever you put there is replaced. The handler receives the computed value.
+- A derived field may read other derived fields; a cycle is `E0960`. A derived field must be required and may not be `@readonly` or have `@example` (`E0961`). Its type must fit the expression. In an example a derived field is never written, except in the pattern after `ok` or an error.
+- A **client** keeps what the server sent and never recomputes it, because the server's contract may be newer. But every generated type has a function that computes the derived fields of a draft with the code the server runs, so a form can show `total` while the user types: `Order.derive(draft)` (`Order.derive(value)` in Java, in Rust the rules check `Order::check()` computes before it checks).
+- If the expression fails (a division by zero, an overflow), the field is left out and one violation says `field total could not be computed`: `422` for a request, the output mode for a response. A rule that reads a field with no value is skipped, except an `allow`, which **fails closed**: a policy argument that cannot be evaluated is a denial.
+- The constraints of a derived field (`@min`, `@length`) are not checked, because nobody supplies the value. Write a rule to constrain it.
+- `veld diff` calls a changed expression possibly breaking, and a field that becomes derived possibly breaking where callers send the type, because what they send is now ignored without an error.
+
+## Personal data: `@pii` and `@secret`
+
+```veld
+model Guest {
+  id: uuid @readonly
+  name: string @pii
+  phone?: string @pii
+  password: string @secret
+}
+
+@auth(bearer)
+service Guests at "/guests" {
+  /// Returns a guest.
+  get "/{id}" getGuest(id: uuid) -> Guest
+}
+```
+
+`@pii` says a field holds personal data; `@secret` says its value must never be shown (a password, a token, a key). A field may have both. **They change nothing on the wire**: the type, the validation, the signature and the rules are what they would be without them, and a rule may read the field.
+
+What they do is about everything else the generated code emits:
+
+- **No message repeats a value.** The message of a validation issue, of a violation or of a generated log line is a fixed text with paths and names, never the value of a field. Each runtime has a test that feeds a marker value through every failing path and searches every message for it.
+- **A capture and an audit event leave the value out** and list the paths they left out in `redacted` ([testing with examples](testing.md), [the platform features](platform.md)).
+- **`veld check` lints.** For the contract above:
+
+```text
+warning[L0016]: `@secret` field `Guest.password` can be sent: an answer of `Guests.getGuest`; return a separate model without it
+```
+
+`L0015` (`pii-without-auth`) warns about a `@pii` field that an `@auth(none)` endpoint can return. `L0016` (`secret-in-output`) warns about a `@secret` field that any answer, error, stream item or event can contain; its usual fix is a separate model for what the server returns. `L0017` (`pii-without-retention`) asks a model with personal data to say how long it is kept ([platform features](platform.md)).
+
+**What they are not.** They stop generated code from repeating a value where nobody asked for it. They do not encrypt anything, they do not reach your own logs or your database, and they are not, by themselves, compliance with any regulation.
 
 ## Changing a rule
 
@@ -462,17 +636,20 @@ new BookingsClient({
 
 A browser can read this header from another origin only if the server sends `Access-Control-Expose-Headers: Veld-Rules`. Without it the client still works, but it never rejects a request locally.
 
-## What is not supported yet
+## What is not done
 
-- **Optimistic concurrency and idempotency** (`@version`, `@idempotent`) and **derived fields**: they are designed in [`spec/rules.md`](../../spec/rules.md) (sections 11.7, 11.8 and 17.2) and not implemented. Do not use them in a contract today.
-- **Rolling a rule out** (`@rollout(audit)`): the compiler and the tools know it, the generators do not (see above). A contract that uses it cannot be generated yet.
-- **Events** (messaging with Kafka and RabbitMQ): designed in [`spec/events.md`](../../spec/events.md), not implemented.
-- **Generators**: everything in this guide is enforced by the TypeScript client and the Node server, by Java (client, JDK server and Spring) and by Rust (client and axum server). The code in this guide is TypeScript; the Java and Rust shapes are in their target pages below. A generator that cannot enforce a rule, a plugin for example, stops with error `E0801`. It never generates code that ignores a rule.
+Nothing in this guide has been run yet: the generated code and its tests are written and compile, and the whole suite is run once at the end. Specifically:
+
+- **`@version`, `@idempotent` and derived fields** are generated by the Node, Java and Rust generators, and their vectors are still stored under a `.pending` name. The fingerprint of an idempotent request, where a value has several spellings, is held to 115 shared goldens that have never been compared across the three generators.
+- **Generators.** Everything in this guide is enforced by the TypeScript client and the Node server, by Java (client, JDK server and Spring) and by Rust (client and axum server). A generator that cannot enforce a rule, a plugin for example, stops with error `E0801`. It never generates code that ignores a rule. WebSocket endpoints with endpoint rules are refused by every server target (`E0801`).
+- **Events** are in [their own guide](events.md).
+- Mutation of the database stays yours: a handler writes conditionally for `@version` and for a transition, and nothing here is a transaction.
 
 ## Where to go next
 
 - [`examples/bookings`](../../examples/bookings): the project from this guide, with its README.
 - [Testing with examples](testing.md).
+- [Events](events.md), [the platform features](platform.md) and [the typed runtime config](runtime-config.md).
 - [`spec/rules.md`](../../spec/rules.md): the language of rules and the wire format.
 - [`spec/targets/typescript.md`](../../spec/targets/typescript.md): the generated check functions, the client and server steps.
 - [`spec/targets/java.md`](../../spec/targets/java.md) and [`spec/targets/rust.md`](../../spec/targets/rust.md): the same for Java and Rust.
