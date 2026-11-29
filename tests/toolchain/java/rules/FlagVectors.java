@@ -53,7 +53,7 @@ public final class FlagVectors {
       throw new IllegalArgumentException("unknown type " + c.get("type").asString());
     }
     Schema schema = (Schema) Class.forName(fqn).getField("SCHEMA").get(null);
-    boolean request = c.get("request") != null && c.get("request").asBoolean();
+    boolean request = c.get("request") instanceof Json.Bool b && b.value();
     Json value = c.get("value");
     var issues = Wire.validate(schema, value, "$", request);
     if (!issues.isEmpty()) {
@@ -66,7 +66,7 @@ public final class FlagVectors {
         on.add(n.asString());
       }
     }
-    boolean failed = c.get("provider") != null && c.get("provider").asString().equals("failed");
+    boolean failed = c.get("provider") instanceof Json.Str p && p.value().equals("failed");
     Class<?> cls = Class.forName(fqn);
     java.util.function.Supplier<List<Violation>> body = () -> {
       try {
