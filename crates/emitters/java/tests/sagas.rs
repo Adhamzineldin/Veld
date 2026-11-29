@@ -349,7 +349,9 @@ fn the_output_is_deterministic() {
 /// A computed argument carries the rule classes; a saga of plain paths does not.
 #[test]
 fn only_a_computed_argument_switches_the_rule_classes_on() {
-    let plain = server(&checkout_ir(), "Checkout", "gen.b", None, false);
+    // The checkout contract has the saga `split` with a computed argument (`1000 / body.amount`),
+    // so the plain one is the shop, whose arguments are all paths.
+    let plain = server(&shop_ir(), "Shop", "gen.b", None, false);
     assert!(plain.get("gen/b/runtime/Rules.java").is_none());
     let computed = server(&computed_ir(), "Shop", "gen.b", None, false);
     assert!(computed.get("gen/b/runtime/Rules.java").is_some());
