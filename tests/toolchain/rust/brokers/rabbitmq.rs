@@ -5,6 +5,8 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use common::*;
 use events_server::adapters::rabbitmq::{RabbitMqTransport, Redelivery};
@@ -17,6 +19,8 @@ use lapin::options::{BasicGetOptions, QueueDeclareOptions};
 use lapin::types::FieldTable;
 use lapin::{Connection, ConnectionProperties};
 use serde_json::Value;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 
 async fn connect(url: &str) -> Arc<Connection> {
     Arc::new(Connection::connect(url, ConnectionProperties::default()).await.unwrap())
@@ -167,20 +171,85 @@ async fn close_stops_everything(url: &str) {
     connection.close(200, "done".into()).await.unwrap();
 }
 
-/// `publish` waits for the confirm a bounded time (`spec/events.md` 10.7). With a timeout of 0 ms
-/// the wait ends at its first poll, before any answer of the broker can arrive, so the error is
-/// certain; the default is 30000 and a normal publish still succeeds.
+/// A TCP proxy between the adapter and the broker. It forwards both ways until `hold` is set; then
+/// it stops handing the broker's bytes to the client (they wait, in order, until `hold` is cleared).
+struct Proxy {
+    address: std::net::SocketAddr,
+    hold: Arc<AtomicBool>,
+}
+
+impl Proxy {
+    async fn start(upstream: String) -> Proxy {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let hold = Arc::new(AtomicBool::new(false));
+        let gate = hold.clone();
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let Ok(server) = TcpStream::connect(&upstream).await else { continue };
+                let (mut client_read, mut client_write) = client.into_split();
+                let (mut server_read, mut server_write) = server.into_split();
+                tokio::spawn(async move {
+                    let _ = tokio::io::copy(&mut client_read, &mut server_write).await;
+                });
+                let gate = gate.clone();
+                tokio::spawn(async move {
+                    let mut buffer = vec![0u8; 16 * 1024];
+                    while let Ok(n) = server_read.read(&mut buffer).await {
+                        if n == 0 {
+                            break;
+                        }
+                        while gate.load(Ordering::SeqCst) {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                        if client_write.write_all(&buffer[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        Proxy { address, hold }
+    }
+}
+
+/// The `amqp://user:pass@host:port/vhost` URL of the broker with its host and port replaced, and the
+/// `host:port` it had.
+fn through(url: &str, address: std::net::SocketAddr) -> (String, String) {
+    let (scheme, rest) = url.split_once("://").expect("an amqp url");
+    let (credentials, rest) = rest.rsplit_once('@').map_or(("", rest), |(c, r)| (c, r));
+    let (authority, path) = rest.find('/').map_or((rest, ""), |i| rest.split_at(i));
+    let upstream = if authority.contains(':') { authority.to_string() } else { format!("{authority}:5672") };
+    let login = if credentials.is_empty() { String::new() } else { format!("{credentials}@") };
+    (format!("{scheme}://{login}{address}{path}"), upstream)
+}
+
+/// `publish` waits for the confirm a bounded time (`spec/events.md` 10.7). A confirm that never
+/// arrives is made certain, not guessed: the adapter talks to the broker through a proxy that, once
+/// told to hold, keeps back every frame of the broker, so the confirm of the next publish cannot
+/// reach the adapter. The publish must then fail with the timeout, and promptly. A normal publish
+/// with the default timeout still succeeds.
 async fn publish_does_not_wait_for_ever(url: &str) {
-    let connection = connect(url).await;
+    let (_, upstream) = through(url, "127.0.0.1:0".parse().unwrap());
+    let proxy = Proxy::start(upstream).await;
+    let (proxied, _) = through(url, proxy.address);
+    let connection = connect(&proxied).await;
     let topic = fresh("veld-timeout");
-    let quick = transport(&connection).publish_timeout_ms(0);
-    let error = quick.publish(&topic, None, b"x", ChannelOptions::NONE).await.expect_err("a confirm cannot arrive in 0 ms");
-    assert!(error.to_string().contains("did not confirm within 0 ms"), "{error}");
-    let normal = transport(&connection);
-    normal.publish(&topic, None, b"x", ChannelOptions::NONE).await.unwrap();
+    let quick = transport(&connection).publish_timeout_ms(200);
+    quick.publish(&topic, None, b"confirmed", ChannelOptions::NONE).await.expect("a publish through the proxy is confirmed");
+    proxy.hold.store(true, Ordering::SeqCst);
+    let started = Instant::now();
+    let error = quick.publish(&topic, None, b"held", ChannelOptions::NONE).await.expect_err("the confirm is held back");
+    assert!(error.to_string().contains("did not confirm within 200 ms"), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(5), "the publish returned after {:?}", started.elapsed());
+    proxy.hold.store(false, Ordering::SeqCst);
     quick.close().await;
+    let _ = connection.close(200, "done".into()).await;
+    let direct = connect(url).await;
+    let normal = transport(&direct);
+    normal.publish(&topic, None, b"x", ChannelOptions::NONE).await.unwrap();
     normal.close().await;
-    connection.close(200, "done".into()).await.unwrap();
+    direct.close(200, "done".into()).await.unwrap();
 }
 
 #[tokio::main]
