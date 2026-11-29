@@ -95,3 +95,93 @@ fn a_name_one_character_away_generates_and_compiles() {
         javac_ok(work.path(), &sources, "17");
     }
 }
+
+/// Generates `files` (a package of several contract files) in both roles and compiles each tree.
+fn generates_and_compiles(files: &[(&str, &str)]) {
+    use std::collections::BTreeMap;
+    use veld_compiler::{CompileInput, PackageInput, SourceFile, compile};
+    use veld_ir::PackageKind;
+    let out = compile(&CompileInput {
+        packages: vec![PackageInput {
+            name: "rooms".into(),
+            kind: PackageKind::Service,
+            files: files
+                .iter()
+                .map(|(p, t)| SourceFile {
+                    path: (*p).into(),
+                    text: (*t).into(),
+                })
+                .collect(),
+            base_url: None,
+        }],
+        consumes: BTreeMap::new(),
+    });
+    let rendered = out.render();
+    let ir = out.ir.unwrap_or_else(|| panic!("{rendered}"));
+    for role in [Role::Server, Role::Client] {
+        let files = run(
+            &ir,
+            role,
+            ir.services.iter().map(|s| s.id).collect(),
+            vec![],
+            None,
+            options("gen.rooms", Some("17")),
+        );
+        let work = tempfile::tempdir().unwrap();
+        let sources = write_files(work.path(), &files);
+        javac_ok(work.path(), &sources, "17");
+    }
+}
+
+/// An unused model called like the request record of an endpoint is in another package than the
+/// record, and no generated file imports it: both names are never seen by one file, the output
+/// compiles, and refusing it is a false positive.
+#[test]
+fn an_unused_model_called_like_a_request_record_generates_and_compiles() {
+    if !require_javac("an_unused_model_called_like_a_request_record") {
+        return;
+    }
+    let text = format!("{}model HoldRequest {{ a: string }}\n", contract("Body"));
+    generates_and_compiles(&[("rooms.veld", &text)]);
+}
+
+/// The same across two contract files of a package: `b.veld` declares the name and nothing in
+/// `a.veld` reaches it.
+#[test]
+fn a_model_of_another_file_called_like_a_request_record_generates_and_compiles() {
+    if !require_javac("a_model_of_another_file_called_like_a_request_record") {
+        return;
+    }
+    let a = contract("Body");
+    let b = "model HoldRequest { a: string }\nmodel Other { h: HoldRequest }\n";
+    generates_and_compiles(&[("a.veld", &a), ("b.veld", b)]);
+}
+
+/// The client class of a service names a declaration called like it by its full name, and the
+/// handler imports no error: no file sees both names, so the output compiles.
+#[test]
+fn a_declaration_no_file_sees_with_the_generated_class_generates_and_compiles() {
+    if !require_javac("a_declaration_no_file_sees_with_the_generated_class") {
+        return;
+    }
+    let mut cases: Vec<(Role, &str, &str)> = veld_emit_conformance::KINDS
+        .iter()
+        .map(|k| (Role::Client, *k, "RoomsClient"))
+        .collect();
+    cases.push((Role::Server, "error", "RoomsHandler"));
+    for (role, kind, name) in cases {
+        let text = veld_emit_conformance::clash_source(kind, name);
+        let ir = compile_source(text, "rooms", "the contract");
+        let files = run(
+            &ir,
+            role,
+            ir.services.iter().map(|s| s.id).collect(),
+            vec![],
+            None,
+            options("gen.rooms", Some("17")),
+        );
+        let work = tempfile::tempdir().unwrap();
+        let sources = write_files(work.path(), &files);
+        javac_ok(work.path(), &sources, "17");
+    }
+}

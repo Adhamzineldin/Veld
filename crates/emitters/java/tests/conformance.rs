@@ -260,7 +260,7 @@ fn java_server_generates_the_outbox_and_the_client_ignores_it() {
 
 /// A declaration called like a class the generator emits itself (`spec/targets/java.md`, "Names
 /// that clash"): the request record of an endpoint, the service, hooks and handler of a service,
-/// the client. Each is `E0801` at the declaration, and a name one character away generates.
+/// the client. Each is `E0801` at the declaration where a generated file sees both names, and a name one character away generates.
 #[test]
 fn java_refuses_a_declaration_called_like_a_class_it_emits() {
     use veld_codegen::Role::{Client, Server};
@@ -271,10 +271,20 @@ fn java_refuses_a_declaration_called_like_a_class_it_emits() {
             check_name_clash(&Java, role, (kind, "HoldRequests"), Clash::Generated).unwrap();
         }
         for name in ["RoomsService", "RoomsHooks", "RoomsHandler"] {
-            check_name_clash(&Java, Server, (kind, name), Clash::Refused).unwrap();
+            // The handler names an error by its full name and imports no other error: no file
+            // sees both, and javac compiles the output (`name_clash.rs`).
+            let want = if (kind, name) == ("error", "RoomsHandler") {
+                Clash::Generated
+            } else {
+                Clash::Refused
+            };
+            check_name_clash(&Java, Server, (kind, name), want).unwrap();
             check_name_clash(&Java, Server, (kind, &format!("{name}s")), Clash::Generated).unwrap();
         }
-        check_name_clash(&Java, Client, (kind, "RoomsClient"), Clash::Refused).unwrap();
+        // The client class names a declaration called like it by its full name, so no file of the
+        // client sees both and the output compiles (`a_declaration_called_like_the_client_class...`
+        // in `name_clash.rs` compiles it with javac for every kind).
+        check_name_clash(&Java, Client, (kind, "RoomsClient"), Clash::Generated).unwrap();
         check_name_clash(&Java, Client, (kind, "RoomsClients"), Clash::Generated).unwrap();
     }
 }
