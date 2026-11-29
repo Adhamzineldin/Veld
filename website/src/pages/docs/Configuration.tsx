@@ -77,13 +77,14 @@ framework = "react"
           [c('[workspace.defaults.<role>.<emitter>]'), <><code>framework</code> and option keys a target of that role and emitter starts from. What the member writes replaces the default key by key.</>],
           [c('[service] name'), 'The service name, which use and consumes refer to. Default: the directory name. Required in the root file.'],
           [c('[service] contracts'), 'Directory of the service package, relative to the file (default "contracts").'],
-          [c('[service] base-url'), 'Default base URL of the service for generated clients.'],
+          [c('[service] base-url'), <>Only the <code>servers</code> entry of the OpenAPI export. Generated clients do not read it: their address is the <code>services.&lt;service&gt;.url</code> setting of the <a href="#runtime-config">runtime config</a>.</>],
+          [c('[service] messages'), <>The directory of the message catalogs, relative to the member (default <code>messages</code>, which need not exist). A directory that was named and is not there is <code>E0700</code>. See <a href="#platform-messages">Messages and retention</a>.</>],
           [c('[service] consumes'), <>Services this one calls. Must exist (<code>E0702</code>). Cycles are allowed. Each gets a generated client in server targets.</>],
-          [c('[service] prefix, owners'), <>A route prefix such as <code>/v1</code>, added after the workspace prefix. <code>owners</code> are free-form names shown by <code>veld diff</code> and <code>veld check --graph=json</code>.</>],
+          [c('[service] prefix, owners'), <>A route prefix such as <code>/v1</code>, added after the workspace prefix. <code>owners</code> are free-form names (an empty one is <code>E0700</code>), never part of the IR or of generated code; see <a href="#config-select">Selecting members</a>.</>],
           [c('[service] package, version, description'), <>Registry metadata for <code>veld publish</code>: <code>package = "@org/name"</code>, a semver <code>version</code>, an optional <code>description</code>. Also valid on <code>[library]</code>.</>],
           [c('[app] name, uses, owners'), <>An app has clients and no server. <code>uses</code> names the services its clients cover (default: all). Must exist (<code>E0702</code>).</>],
           [c('[library] name, contracts, owners'), 'A shared package. A library has no endpoints and no target (a target there is E0711).'],
-          [c('[server] or [client] name'), <>Optional name, used by <code>veld generate &lt;name&gt;</code>, <code>veld setup &lt;name&gt;</code> and as the package name <code>@veld/&lt;name&gt;</code>. Default: the member&apos;s name, or <code>&lt;member&gt;-server</code> and <code>&lt;member&gt;-client</code> when it has both.</>],
+          [c('[server] or [client] name'), <>Optional name, used by <code>veld generate &lt;name&gt;</code>, <code>veld setup &lt;name&gt;</code> and as the package name <code>@veld/&lt;name&gt;</code>. Default: the member&apos;s name, or <code>&lt;member&gt;-server</code> and <code>&lt;member&gt;-client</code> when it has one of each. A member with two targets of one role must name each (<code>E0710</code>), and target names are unique in the workspace.</>],
           [c('[server] or [client] emitter'), <>Required. <code>"node"</code>, <code>"typescript"</code>, <code>"java"</code>, <code>"rust"</code> or <code>"plugin:&lt;name&gt;"</code>. The table name is the role; write <code>[[server]]</code> for more than one target of a role.</>],
           [c('[server] or [client] out'), <>Output directory, relative to the member. Default: <code>src/generated</code> (node, typescript), <code>src/main/java</code> (java), <code>generated</code> (rust). Two targets must not share one (<code>E0703</code>), and it must not be the workspace root or a contracts directory (<code>E0704</code>).</>],
           [c('[server] or [client] framework'), <>Optional framework, validated by the emitter for the role. Unknown is <code>E0803</code>, and the message lists the valid values.</>],
@@ -109,10 +110,12 @@ framework = "react"
       <Table
         head={['Emitter', 'Role', 'framework values (versions)', 'Options']}
         rows={[
-          [c('node'), 'server', <>{c('express')}, {c('fastify')}, {c('hono')}, {c('node-http')} (unversioned), {c('nest')} ({c('"10"')})</>, <><code>typescript</code>, <code>framework-version</code>, <code>package-name</code>, <code>testing</code></>],
+          [c('node'), 'server', <>{c('express')}, {c('fastify')}, {c('hono')}, {c('node-http')} (unversioned), {c('nest')} ({c('"10"')})</>, <><code>typescript</code>, <code>framework-version</code>, <code>package-name</code>, <code>validate</code>, <code>testing</code>, <code>messaging</code>, <code>capture-violations</code>, <code>sagas</code></>],
           [c('typescript'), 'client', <>none (plain client), {c('react')} ({c('"18"')}), {c('vue')} ({c('"3"')})</>, <><code>typescript</code>, <code>framework-version</code>, <code>package-name</code></>],
-          [c('java'), 'server', <>{c('jdk')} (unversioned), {c('spring')} ({c('"3"')})</>, <><code>package</code>, <code>java</code>, <code>framework-version</code>, <code>testing</code></>],
+          [c('java'), 'server', <>{c('jdk')} (unversioned), {c('spring')} ({c('"3"')})</>, <><code>package</code>, <code>java</code>, <code>framework-version</code>, <code>validate</code>, <code>testing</code>, <code>runtime-prefix</code>, <code>messaging</code>, <code>capture-violations</code>, <code>sagas</code></>],
           [c('java'), 'client', 'none', <><code>package</code>, <code>java</code></>],
+          [c('rust'), 'server', <>{c('axum')} ({c('"0.8"')}, the default)</>, <><code>crate-name</code>, <code>transport</code>, <code>validate</code>, <code>testing</code>, <code>messaging</code>, <code>capture-violations</code>, <code>sagas</code></>],
+          [c('rust'), 'client', <>{c('reqwest')} ({c('"0.13"')}, the default), {c('ureq')} ({c('"2"')}, blocking)</>, <><code>crate-name</code>, <code>validate</code></>],
         ]}
       />
       <Table
@@ -122,6 +125,12 @@ framework = "react"
           [c('typescript'), 'typescript, node', <><code>"es2020"</code>, <code>"es2022"</code></>, <code>"es2020"</code>],
           [c('framework-version'), 'any emitter whose framework has versions', 'the framework\'s versions', 'the first version'],
           [c('package'), 'java', 'a valid Java package name', <code>dev.veld.generated.&lt;package&gt;</code>],
+          [c('crate-name'), 'rust', 'the name of the generated crate', <code>&lt;package&gt;-&lt;role&gt;</code>],
+          [c('transport'), 'rust (server)', <>the HTTP transport of the clients inside a server (<code>consumes</code>): <code>reqwest</code>, <code>ureq</code> or <code>none</code> (bring your own <code>veld::client::Transport</code>)</>, <code>reqwest</code>],
+          [c('messaging'), 'node, java, rust (servers)', <><code>"kafka"</code>, <code>"rabbitmq"</code> or a list of both: generates the broker adapters. An unknown value, or the option on a target none of whose services publishes or subscribes, is <code>E0802</code>. See <a href="#events-transport">Transports</a></>, 'the memory transport only'],
+          [c('sagas'), 'node, java, rust (servers)', <><code>"experimental"</code> lets a server have a <code>saga</code> endpoint. Any other value is <code>E0802</code>. See <a href="#sagas">Sagas</a></>, 'none: a saga is E0801'],
+          [c('capture-violations'), 'node, java, rust (servers)', <><code>true</code> adds a capture of the request (parameters, facts, principal and clock in wire form, without <code>@pii</code> and <code>@secret</code> values) to the event of the violation hook. A capture contains whatever the caller sent: keep it off unless the hook sends events somewhere such data may go</>, <code>false</code>],
+          [c('runtime-prefix'), 'java (spring)', <>the prefix of the Spring properties of the <a href="#runtime-config">runtime config</a></>, <code>veld</code>],
           [c('package-name'), 'node, typescript', <>the npm package name</>, <code>@veld/&lt;target name&gt;</code>],
           [c('validate'), 'node, typescript, java', <><code>true</code>, <code>false</code> (skip run-time request validation, keep the types)</>, <code>true</code>],
           [c('testing'), 'node, java, rust (servers)', <><code>true</code> also writes a test handler for each service with endpoint rules, for <code>veld test --live</code>. It must never be mounted in production (see <a href="#rules-testing">Examples and veld test</a>)</>, <code>false</code>],
@@ -146,7 +155,34 @@ package = "com.acme.orders"`}</CodeBlock>
       <List>
         <li>A single file with one <code>[service]</code> is a complete project: the project itself is that one service.</li>
         <li>Generated output never contains absolute paths, user names, host names or timestamps.</li>
-        <li>The base URL of a client is resolved from the constructor, then <code>VELD_&lt;SERVICE&gt;_URL</code>, then <code>base-url</code>.</li>
+        <li>The address of a service a target calls is a setting of the <a href="#runtime-config">runtime config</a>, which you fill from the variables you name. Generated code reads no environment variable on its own, and no address is compiled into a client.</li>
+      </List>
+
+      <Sub id="config-select">Selecting members</Sub>
+      <P>
+        Compiling always reads every member, because contracts import across members. The selection decides what is
+        written or run. <code>veld generate</code>, <code>clean</code>, <code>setup</code> and <code>test</code> take one;{' '}
+        <code>veld check</code>, <code>diff</code>, <code>fmt</code> and the exports cover the whole workspace.
+      </P>
+      <Table
+        head={['Where and how', 'Selected']}
+        rows={[
+          ['in the root directory, or anywhere that is not inside a member', 'every member'],
+          ["inside a member's directory", 'that member'],
+          [c('-p <name>, --package <name>'), <>the named members (repeatable, whatever their kind; an unknown name is <code>E0803</code> and lists the members)</>],
+          [c('--workspace'), 'every member'],
+          [c('--affected --since <ref>'), 'the members a change can have affected (below)'],
+        ]}
+      />
+      <List>
+        <li><code>-p</code>, <code>--workspace</code> and <code>--affected</code> exclude each other. <code>veld generate &lt;target&gt;</code> keeps working: with a selection the target must belong to a selected member.</li>
+        <li>
+          <code>--affected --since origin/master</code> reads the changed paths from <code>git</code>: committed, staged and unstaged changes and untracked files that are not ignored. A member is <strong>changed</strong> when the path is its
+          {' '}<code>veld.toml</code>, inside its contracts or inside the <code>out</code> of one of its targets (every member is, when the root <code>veld.toml</code> or <code>veld.lock</code> changed). It is{' '}
+          <strong>affected</strong> when it is changed or depends on an affected member through <code>consumes</code>, <code>uses</code> or an import. Without git or with an unknown ref it fails with <code>E0712</code> and writes nothing.
+        </li>
+        <li>The run prints each affected member with one reason (<code>payments   contracts changed</code>, <code>bookings   consumes payments</code>), or <code>nothing is affected since &lt;ref&gt;</code> and exits 0.</li>
+        <li><code>owners</code> never reach generated code. <code>veld diff</code> prints, under a package with a breaking change, <code>owners: ...</code> for the member that declares it and <code>affects &lt;member&gt; (&lt;owners&gt;)</code> for each member that depends on it.</li>
       </List>
 
       <Sub>Generated files next to the root veld.toml</Sub>
