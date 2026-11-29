@@ -70,6 +70,13 @@ pub fn service_uses_of(ir: &Ir, svc: &Service) -> Uses {
         out.limits |= ep.limit.is_some();
     }
     out.tenancy |= svc.facts.iter().any(|f| ir.type_reaches_tenant(&f.ty));
+    // The flag context has the caller's tenant whenever the principal has a `@tenant` field
+    // (`spec/platform.md` section 9.2), so the service then registers the principal's model.
+    out.tenancy |= crate::flags::ir_uses_flags(ir)
+        && svc
+            .principal
+            .as_ref()
+            .is_some_and(|p| ir.decl(p.decl).tenant_field().is_some());
     out
 }
 
