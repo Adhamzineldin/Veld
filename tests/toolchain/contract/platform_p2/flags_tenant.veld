@@ -1,0 +1,22 @@
+// The tenant of the flag context (spec/platform.md section 11): a flagged `require` on a service whose
+// principal has a `@tenant` member, so the provider is asked with the caller's tenant text.
+
+model User {
+  id: uuid
+  tenantId?: uuid @tenant
+}
+
+principal User
+
+model Room {
+  id: uuid
+  open: bool
+}
+
+@auth(bearer)
+service Rooms at "/rooms" {
+  post "/{id}/book" bookRoom(id: uuid) -> Room {
+    fact room: Room = id
+    require room.open when flag("openOnly")
+  }
+}
