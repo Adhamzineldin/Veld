@@ -63,6 +63,7 @@ Both generators take the same language option in `[server.options]` or `[client.
 | `query-options` | `false` | `typescript` client only: `true` also writes `<package>/queries.ts` (§4a.1). |
 | `testing` | `false` | `node` server only: `true` also writes `server/<service>-test-handler.ts` for each service with endpoint rules (§5c) an `@idempotent` endpoint (§5g) or a subscription (§5f, `POST /__veld/test/event`). It must never be mounted in production. |
 | `messaging` | none | `node` server only: `"kafka"`, `"rabbitmq"` or a list of both writes `server/kafka.ts` and `server/rabbitmq.ts` and names the library as a peer dependency (§5f). An unknown value, and the option on a target none of whose services publishes or subscribes, are `E0802`. |
+| `sagas` | none | `node` server only: `"experimental"` lets the server have a `saga` endpoint (§5m). Without it a saga is `E0801`; any other value is `E0802`. |
 | `capture-violations` | `false` | `node` server only: `true` adds a `capture` of the request to the event of `onRuleViolation`, with the values of `@pii` and `@secret` fields left out (§5l). The hooks member `captureViolations: false` turns it off for one handler. A capture contains whatever the caller sent. |
 | `framework-version` | the first version | `nest` `"10"`, `react` `"18"`, `vue` `"3"`. The plain `node` adapters are unversioned, so any value for them is `E0803`. |
 
@@ -856,6 +857,57 @@ Tests: `messages_no_values.ts` (a marker string through every validation issue c
 2. Part 1: `cause` of a transport error and map keys inside paths are not messages.
 3. Catalogs: the `message` of a rule issue in `data.issues` follows its violation; the `data.message` of a `Forbidden` is translated; the key table is by rule id and the fixed keys are constants of the IR crate; the barrel's names for a second package; a target without rules gets the catalogs as data only.
 4. Retention: the model in an entry is the qualified name, `afterMs` is a `number`, and the report is an array in plan order.
+
+## 5m. Platform phase P3: sagas, experimental (`spec/platform.md` sections 17 to 21)
+
+The Node server is the reference target for sagas: Java and Rust mirror these choices. The TypeScript client needs nothing new: it declares `sagas` and sees a saga endpoint as an ordinary `post` with a required idempotency key.
+
+### The option and the capability
+
+- The target option `sagas = "experimental"` (`[server.options]`; any other value is `E0802`) lets a server have a saga. Without it a contract with a `saga post` endpoint among the server's own services is `E0801` at the endpoint, with the message ``a `saga` endpoint needs the target option `sagas = "experimental"` ``. A server that only *consumes* a service with a saga needs nothing.
+- **The `node` generator declares `sagas` for the server role always**, not only with the option: the CLI checks capabilities before it calls `generate`, and a capability cannot see options. The refusal without the option is made by `generate`, first, before the capability gate. The conformance helper `check_sagas_are_generated_with(generator, options)` takes the option.
+
+### Files, names, hooks
+
+| File | When | Holds |
+|---|---|---|
+| `runtime/sagas.ts` | the server serves a saga | the state (`SagaState`, `SagaStepState`, `SagaAnswer`), `SagaStore`, `MemorySagaStore`, `SagaOptions`, `SagaPlan`, the orchestrator, `sagaEndpoint`, `resumeSagas`, `sagaId`, `stepKey`, `unusedIdempotencyStore` |
+| `server/<service>-sagas.ts` | the service has a saga | `<Service>SagaClients`, `<Service>SagaHooks`, one `<endpoint>Plan` and `<Endpoint>RequestSteps` per saga, `<service>SagaPlans`, `resume<Service>Sagas(hooks, options?)` |
+
+- `runtime/veld.ts` gets the `sagas` regions (they switch `idempotency` on): `ServerEndpoint.saga`, `HandlerHooks.sagas`, the hand-over in `runCore` after step 5 (before `beginIdempotency`, so a saga endpoint never reaches the `IdempotencyStore`), the check in `assertHooks` and `sagaSupport`, the few private functions of the router core that `runtime/sagas.ts` uses (the fingerprint, the digest, the answers). A build without sagas keeps its bytes; the barrel exports `veldSagas`.
+- The hooks of the service have `sagas: <Service>SagaHooks` = `{ store: SagaStore; clients: <Service>SagaClients; onSagaStuck?: (state) => void | Promise<void>; options?: SagaOptions }`. `<Service>SagaClients` is `Pick<Clients, ...>` of the clients `createClients` builds, so the credentials are whatever the application put in those clients: **the orchestrator's own, never the caller's**.
+- **Which services a step may call.** Every service a saga calls, the saga's own service and the services of its own package included, gets a client tree under `clients/<service>/` and a `services.<service>.url` setting like a consumed one: the generator adds them to `consumes`. An application that lists them already sees no change. This is how a step of the saga's own service is called: through a client of itself, one path for every call.
+- The service interface has **no method** for a saga endpoint. The endpoint description has `call` (rejects, never reached) and `saga: sagaEndpoint(plan)`.
+- **The `idempotency` hook.** A service whose only keyed endpoints are sagas is not asked for an `IdempotencyStore`: its hooks have no `idempotency` member, or `idempotency: { caller }` when the saga's keys are scoped to the caller (the endpoint has auth). The generated handler gives the router core `unusedIdempotencyStore`, which throws if a saga endpoint ever used it.
+
+### What a saga endpoint does
+
+- Steps 1 to 5 of the pipeline run as for any endpoint, then `ep.saga.run`: the key (syntax and presence are the idempotency checks of step 5), the scope (`ep.sig`, and the caller text from `hooks.idempotency.caller` when the endpoint has `caller: true`), the id (`sagaId`: the key, or 16 hex characters of the SHA-256 of the caller text, a dot, the key), the fingerprint (the idempotency runtime's), then `store.create(state)`. `exists` loads the state: another fingerprint is `409 Conflict` with the "other parameters" message; not ended is `409` with the "still running" message; an ended one answers the saved answer again with `Veld-Idempotent-Replay: true`, `SagaFailed` included. A new key runs the saga **inside the request**: the response is written when the saga ends. A store that throws is `500 Internal`, reported to `onError`.
+- The answer is written from `state.answer` by the router core's own `success` and `failure`, so a first answer and a replay are the same bytes.
+- **Other features.** Auth, middleware, request validation, the invariants of the parameters (`checkInputRules`), `@limit`, `@audited`, `@slo` and `@timeout` work, because they wrap or precede the hand-over. `@timeout` bounds the *request*: the client gets `504 DeadlineExceeded` while the saga goes on, and the same key then answers `409 still running` or the saved answer. The saga's own `timeout` is its deadline. Visibility is applied to the answer (the same `success` and `failure`). **`E0801`:** a saga endpoint in a tree that enforces tenancy (the answer is not checked for the caller's tenant). Endpoint rules cannot stand on a saga (`E1203`).
+- **The test handler** (`testing = true`) does not serve saga endpoints: they are filtered out of its endpoint list and its hooks omit `sagas`. `veld test --live` skips saga examples; the examples run through the script driver below.
+
+### The orchestrator (`runtime/sagas.ts`)
+
+- It ports `veld_rules::saga`: forward steps with a save after every answer, retries after 200 ms doubling to 5 s, a window per call (the deadline for a step, `timeout` from the first attempt for a learning call and for an undo), learning what an unanswered step did, `stuck` with `onSagaStuck`, the answer of 18.1 (item 9). The wait between attempts is not cut at the end of the window; a call in flight is.
+- **Time is injected** through `SagaOptions`: `clock()` (ms since the epoch), `sleep(ms)` and `limit(ms, call)`, which runs one call and throws `SagaTimeout` when it has not answered within `ms` (the default races a timer and aborts an `AbortController`). A test gives a fake clock, a `sleep` that moves it, and a `limit` that tells the fake clients how long they have.
+- **Errors.** A thrown `VeldError` below 500 is a declared answer: the step failed for good (`error` is the declaration name, `type` its signature, `data` in wire form). A `VeldError` of 500 or more, a `VeldTransportError`, an abort, a timeout and any other throw are no answer. A `VeldHttpError` below 500 (an undeclared answer) fails the step for good with `error: 'Unexpected'` and answers `SagaFailed`.
+- **The value of a step is saved as the client returned it** (source names), not in wire form: it is the wire form unless a model uses `@wire` renames. The answer of the saga is written in wire form (`toWire` of the success schema). Parameters are saved in wire form and decoded on every call.
+- **Arguments** are written as TypeScript in the plan: a plain path is read as `p.body.roomId` or `f.hold.id` (`p` the parameters, `f` the values of the steps, typed from the clients), anything else goes through the rule helpers and `to_source`, and a computed argument switches the rule machinery on for the tree. A request carries the key as `idempotencyKey`.
+
+### Stores, claims and resuming
+
+- `SagaStore` is `create`, `save`, `load`, `unfinished(limit)` and `claim(id, owner, untilMs)`. `MemorySagaStore({ clock? })` keeps copies and honours claims against its clock.
+- **A live request does not claim.** It marks the id as running for this process and store object, so an interval `resume` in the same process leaves it alone; a resumer in another process may take a saga whose request is still running there (the keys make a repeated call harmless). `resume<Service>Sagas(hooks, options?)` asks the store for unfinished sagas, skips the ones this process runs and the ones it cannot claim (`leaseMs`, default 60 s, from the clock), and goes on from the saved state: it does **not** save when it picks a saga up; a `running` saga past its deadline fails at its first pending step, which is `unknown` and is learned; before the deadline the pending step is called again with the same key. It answers `{ resumed: [ids], skipped }`.
+- `phase` (`step`, `learn`, `undo`) of a call is not observable in the runtime: a test infers `learn` from the saved status `unknown` of the step.
+
+### Tests
+
+`crates/emitters/node/tests/sagas.rs` with contracts `tests/toolchain/contract/sagas/checkout.veld` (the vector contract, with the models `HoldBody` and `ChargeBody`: the TypeScript request types would clash with the models called `HoldRequest` and `ChargeRequest`) and `shop.veld` (a saga with auth over two real services). `sagas_world.ts` is the world of the script cases: a fake clock, proxy clients that answer by the script, a store that dies after the n-th save or call (a process that never continues) and a restart through `resume`. `sagas_vectors.ts` runs the 27 cases of `tests/rules/sagas/orchestrator.json` through the generated handler; `sagas_examples.ts` runs the 14 examples of `tests/rules/endpoints/sagas.veld.pending` as script cases made by `veld_rules::saga_example_case`; `sagas_http.ts` (with `sagas_steps.ts`) runs a saga over real requests between generated services; `sagas_resume.ts` is the gate of section 21. The snapshots are of the server module and the plans.
+
+### Choices where the text was silent
+
+1. The capability is declared always; the option is checked in `generate` (above). 2. Callee services are added to `consumes`, so the saga's own service is called through a client of itself. 3. The hooks carry `sagas: { store, clients, onSagaStuck?, options? }`; a saga-only service takes no `IdempotencyStore`. 4. Time is injected as `clock`, `sleep` and `limit`. 5. Step values are saved in source form. 6. A live request does not claim; a resumer claims with a lease. 7. The saga runs inside its request. 8. Tenancy and the test handler: `E0801` and skipped, as above. 9. An undeclared answer below 500 fails a step for good and answers `SagaFailed`.
 
 ## 6. Tests every change must keep green
 - `tests/toolchain/ts`: generate the conformance workspaces, then compile them with `tsc --strict --noEmit` once per edition (`typescript = "es2020"` with `--target es2020`, and `"es2022"` with `--target es2022`; the matrix is `TARGETS` in `crates/emitters/node/tests/common/mod.rs`). The run must produce zero errors.
