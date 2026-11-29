@@ -48,10 +48,12 @@ gen/c/runtime/JsonWriter.java
 gen/c/runtime/Page.java
 gen/c/runtime/RequestContext.java
 gen/c/runtime/Router.java
+gen/c/runtime/RuntimeCheck.java
 gen/c/runtime/Schema.java
 gen/c/runtime/ServerEndpoint.java
 gen/c/runtime/UntypedError.java
 gen/c/runtime/Veld.java
+gen/c/runtime/VeldConfigException.java
 gen/c/runtime/VeldError.java
 gen/c/runtime/VeldHandler.java
 gen/c/runtime/VeldHttpError.java
@@ -59,3 +61,5 @@ gen/c/runtime/VeldRequest.java
 gen/c/runtime/VeldResponse.java
 gen/c/runtime/VeldTransportError.java
 gen/c/runtime/Wire.java
+gen/c/runtimeconfig/GenCClients.java
+gen/c/runtimeconfig/GenCRuntime.java

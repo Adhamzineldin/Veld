@@ -34,7 +34,7 @@ public final class RoomsHooks {
    * @param flags the provider of the flags the endpoints can reach (`Flags.Memory` for tests)
    */
   public RoomsHooks(BearerAuth bearer, Flags.Provider flags) {
-    builder.bearer(bearer::authenticate);
+    builder.bearer(bearer == null ? null : bearer::authenticate);
     builder.flags(flags, Map.ofEntries(Map.entry("veld:flags/Rooms.bookRoom@f3115a37d26de124", List.of("betaDesk", "lockSuspended", "openOnly")), Map.entry("veld:flags/Rooms.publishRoom@8807f70b0ea14882", List.of("betaDesk", "lockSuspended")), Map.entry("veld:flags/Rooms.archiveRoom@1bef105dc3bc6ae3", List.of("archiving", "betaDesk", "lockSuspended")), Map.entry("veld:flags/Rooms.resizeRoom@363afaa89d0fe3cd", List.of("capacityGuard"))));
   }
 

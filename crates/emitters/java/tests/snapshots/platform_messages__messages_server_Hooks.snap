@@ -32,7 +32,7 @@ public final class BookingsHooks {
    * @param bearer the bearer-token hook
    */
   public BookingsHooks(BearerAuth bearer) {
-    builder.bearer(bearer::authenticate);
+    builder.bearer(bearer == null ? null : bearer::authenticate);
     builder.messages(Catalogs.support(Messages.catalogs(), Messages.keys()));
   }
 

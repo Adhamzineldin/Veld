@@ -44,7 +44,7 @@ public final class RoomsHooks {
    * @param address the address of the client of a request, as text, for the limits `by: ip` (only the application knows which proxy header to trust)
    */
   public RoomsHooks(BearerAuth bearer, IdempotencyStore store, IdempotencyCaller caller, HandlerHooks.AuditHook audit, HandlerHooks.AddressHook address) {
-    builder.bearer(bearer::authenticate);
+    builder.bearer(bearer == null ? null : bearer::authenticate);
     builder.idempotencyStore(store);
     builder.idempotencyCaller((principal, ctx) -> caller.caller((User) principal, ctx));
     builder.limitCaller(caller == null ? null : (principal, ctx) -> caller.caller((User) principal, ctx));
