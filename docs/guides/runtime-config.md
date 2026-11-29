@@ -26,7 +26,7 @@ A setting is plain data a deployment chooses. Functions are not settings: the fe
 | `services.<service>.url` | an absolute `http` or `https` URL | yes | a client target, one per service it covers; a server target, one per service in `consumes` |
 | `rules.output` | `strict`, `audit` or `off` | no, `strict` | a server target whose contract has rules |
 
-`<service>` is the service's name as the workspace spells it (`card-service`). A trailing `/` of a URL is dropped. A broker is not a setting: the application gives a broker adapter a client it configured itself (see [events](events.md#brokers)), so addresses and credentials never pass through generated code. Generated code reads no environment variable of its own.
+`<service>` is the service's name as the workspace spells it (`card-service`). A trailing `/` of a URL is dropped. A broker is not a setting: the application gives a broker adapter a client it configured itself (see [events](events.md#9-brokers)), so addresses and credentials never pass through generated code. Generated code reads no environment variable of its own.
 
 ## One type per target
 
@@ -160,7 +160,7 @@ Moving an existing project is mechanical: add the runtime config to the server e
 
 ## The test handler takes no runtime config
 
-The test handler (`testing = true`, see [testing with examples](testing.md)) calls no other service and must start without an address for one, so `veld test --live` needs nothing but the handler. Its output mode is a member of its own hooks, the one place outside the runtime config where a mode is set.
+The test handler (`testing = true`, see [testing with examples](testing.md)) calls no other service and must start without an address for one, so `veld test --live` needs nothing but the handler. Its output mode is set on its own entry (a member of its hooks in TypeScript, an argument of `create` in Java), the one place outside the runtime config where a mode is set.
 
 ## Where to go next
 

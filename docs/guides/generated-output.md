@@ -42,6 +42,7 @@ server/src/generated/
   models/hello.ts           one file per contract module: types plus validators
   server/hello.ts           HelloService (interface you implement), request types, createHelloHandler
   server/adapters.ts        toExpress, toFastify, toHono, toNodeHttp
+  runtime.ts                the runtime config: <Target>Runtime, checkRuntime, fromEnv, createClients (only when the target has settings)
   .veld-manifest.json
 ```
 
@@ -104,6 +105,7 @@ web/src/generated/
   prelude.ts
   hello/models/hello.ts
   hello/client.ts           HelloClient
+  runtime.ts                the runtime config: <Target>Runtime, checkRuntime, fromEnv, createClients (a client target always has one)
   hello/react.ts            VeldProvider and the hooks (hello/vue.ts for vue)
 ```
 
@@ -194,6 +196,7 @@ Java has no npm. Files go under `out` in the packages below the base package you
 <base>.<package>.server            <Service>Service, <Service>Hooks, <Service>Handler  (server)
 <base>.adapters                    JdkHttpServerAdapter or SpringAdapter              (server)
 <base>.clients.<service>.*         a client tree for each consumed service            (server)
+<base>.runtimeconfig               <Target>Runtime, <Target>Clients (only when the target has settings)
 ```
 
 `veld setup` makes the folder a source root of your Maven (`build-helper-maven-plugin`) or Gradle
@@ -254,6 +257,7 @@ src/<package>/<service>_server.rs  <Service>Service, <Service>Hooks, <Service>Ha
 src/<package>/<service>_client.rs  <Service>Client<T> and its request structs           (client)
 src/adapters/axum.rs               router(handler)                                      (server, framework = "axum")
 src/clients/<service>/...          a client tree for each consumed service              (server)
+src/runtime_config.rs              <Target>Runtime, check, from_env, clients (only when the target has settings)
 ```
 
 The server implements the generated trait and mounts one route per endpoint with axum:
