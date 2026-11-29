@@ -1,5 +1,5 @@
 //! The reference orchestrator of sagas (`spec/platform.md` sections 17 and 18): the shared script
-//! vectors, the pending example contract, the stops and restarts, and the pieces a generated
+//! vectors, the example contract, the stops and restarts, and the pieces a generated
 //! orchestrator copies (the id of a saga, the key of a call, the members of the saved state).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -169,11 +169,11 @@ fn stopping_after_every_call_repeats_that_call_and_nothing_else() {
     }
 }
 
-// ---- the pending example contract -------------------------------------------------------------------
+// ---- the example contract -------------------------------------------------------------------
 
 #[test]
 fn the_pending_saga_contract_holds_its_fourteen_examples() {
-    let ir = compile_text(&rules_file("endpoints", "sagas.veld.pending"));
+    let ir = compile_text(&rules_file("endpoints", "sagas.veld"));
     assert_eq!(ir.examples.len(), 14);
     for example in &ir.examples {
         let report = run_example(&ir, example).unwrap();
@@ -183,7 +183,7 @@ fn the_pending_saga_contract_holds_its_fourteen_examples() {
 
 #[test]
 fn a_saga_example_that_expects_the_wrong_steps_fails() {
-    let text = rules_file("endpoints", "sagas.veld.pending").replace(
+    let text = rules_file("endpoints", "sagas.veld").replace(
         "expect compensated charge, hold",
         "expect compensated hold, charge",
     );
@@ -203,7 +203,7 @@ fn a_saga_example_that_expects_the_wrong_steps_fails() {
 #[test]
 fn a_saga_example_that_expects_stuck_but_ends_compensated_fails() {
     let text =
-        rules_file("endpoints", "sagas.veld.pending").replace("  given undo hold = NotFound\n", "");
+        rules_file("endpoints", "sagas.veld").replace("  given undo hold = NotFound\n", "");
     let ir = compile_text(&text);
     let report = ir
         .examples

@@ -1,4 +1,4 @@
-//! Derived fields in the reference evaluator (`spec/rules.md` section 17.2): the pending vector
+//! Derived fields in the reference evaluator (`spec/rules.md` section 17.2): the vector
 //! files, and where the derived values are computed and what a failing expression does, member by
 //! member, written down from the spec. A generator is held to the same answers by the vectors.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -43,12 +43,12 @@ fn vector_text(group: &str, file: &str) -> String {
     std::fs::read_to_string(path).unwrap()
 }
 
-// --- the pending vector files --------------------------------------------------------------------------
+// --- the vector files --------------------------------------------------------------------------
 
 #[test]
 fn the_pending_core_vectors_hold_their_twenty_two_cases() {
-    let ir = compile_text(&vector_text("core", "derived.veld.pending"));
-    let cases = load_cases(&vector_text("core", "derived.json.pending")).unwrap();
+    let ir = compile_text(&vector_text("core", "derived.veld"));
+    let cases = load_cases(&vector_text("core", "derived.json")).unwrap();
     assert_eq!(cases.len(), 22);
     let failures: Vec<String> = cases
         .iter()
@@ -61,7 +61,7 @@ fn the_pending_core_vectors_hold_their_twenty_two_cases() {
 
 #[test]
 fn the_pending_endpoint_contract_holds_its_nine_examples() {
-    let ir = compile_text(&vector_text("endpoints", "derived.veld.pending"));
+    let ir = compile_text(&vector_text("endpoints", "derived.veld"));
     assert_eq!(ir.examples.len(), 9);
     for example in &ir.examples {
         let report = run_example(&ir, example).unwrap();
@@ -71,8 +71,8 @@ fn the_pending_endpoint_contract_holds_its_nine_examples() {
 
 #[test]
 fn a_computed_entry_that_is_wrong_fails_the_case() {
-    let ir = compile_text(&vector_text("core", "derived.veld.pending"));
-    let text = vector_text("core", "derived.json.pending").replace("\"$.c\": 7", "\"$.c\": 8");
+    let ir = compile_text(&vector_text("core", "derived.veld"));
+    let text = vector_text("core", "derived.json").replace("\"$.c\": 7", "\"$.c\": 8");
     let cases = load_cases(&text).unwrap();
     let failed = cases.iter().filter(|c| run_case(&ir, c).is_err()).count();
     assert_eq!(failed, 1);
@@ -325,7 +325,7 @@ fn a_value_that_is_not_derived_still_has_to_be_there() {
 
 #[test]
 fn an_example_never_fills_in_a_derived_field_and_the_fact_is_computed() {
-    let ir = compile_text(&vector_text("endpoints", "derived.veld.pending"));
+    let ir = compile_text(&vector_text("endpoints", "derived.veld"));
     let ex = ir
         .examples
         .iter()

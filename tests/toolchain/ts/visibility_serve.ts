@@ -1,4 +1,4 @@
-// The generated test handlers of tests/rules/endpoints/visibility.veld.pending (spec/platform.md
+// The generated test handlers of tests/rules/endpoints/visibility.veld (spec/platform.md
 // section 2; spec/rules.md section 12.4), served over node:http with a stub application: the
 // handlers of `Bookings` and `Notices` side by side, because the contract has both. Prints
 // `PORT=<n>` and serves until stdin closes. The Rust test sends every example to it. Expects

@@ -1,5 +1,5 @@
 //! Platform phase P2 in the reference evaluator (`spec/platform.md` sections 10 to 13): the
-//! pending vector contracts and what the pipeline answers, written down from the spec.
+//! vector contracts and what the pipeline answers, written down from the spec.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
@@ -52,7 +52,7 @@ fn every_example_passes(file: &str, count: usize) {
 
 #[test]
 fn the_pending_timed_contract_holds_its_eight_examples() {
-    every_example_passes("timed.veld.pending", 8);
+    every_example_passes("timed.veld", 8);
 }
 
 fn pipeline<'a>(ir: &'a Ir, service: &str, endpoint: &str) -> Pipeline<'a> {
@@ -91,7 +91,7 @@ fn refusal_message(outcome: &Outcome) -> String {
 
 #[test]
 fn a_move_that_is_not_due_says_so_in_its_violation() {
-    let ir = vectors("timed.veld.pending");
+    let ir = vectors("timed.veld");
     let outcome = expire(&ir, "2026-06-10T12:00:00.001Z", "pending", CLOCK);
     assert_eq!(
         refusal_message(&outcome),
@@ -104,7 +104,7 @@ fn a_move_that_is_not_due_says_so_in_its_violation() {
 
 #[test]
 fn the_boundary_is_exact_to_the_millisecond() {
-    let ir = vectors("timed.veld.pending");
+    let ir = vectors("timed.veld");
     let due = expire(&ir, "2026-06-10T12:00:00Z", "pending", CLOCK);
     assert!(matches!(due, Outcome::Passes), "{due:?}");
     let early = expire(&ir, "2026-06-10T12:00:00Z", "pending", CLOCK - 1);
@@ -113,7 +113,7 @@ fn the_boundary_is_exact_to_the_millisecond() {
 
 #[test]
 fn timed_endpoints_lists_what_a_due_runner_asks_its_loader() {
-    let ir = vectors("timed.veld.pending");
+    let ir = vectors("timed.veld");
     let listed = timed_endpoints(&ir);
     let names: Vec<(&str, &str, i64)> = listed
         .iter()
@@ -133,7 +133,7 @@ fn timed_endpoints_lists_what_a_due_runner_asks_its_loader() {
 
 #[test]
 fn timed_moves_lists_the_timed_edges_of_a_machine_in_edge_order() {
-    let ir = vectors("timed.veld.pending");
+    let ir = vectors("timed.veld");
     let machine = ir
         .decls
         .iter()
@@ -168,8 +168,8 @@ fn a_contract_without_timed_edges_lists_nothing() {
 fn core_vectors(name: &str) -> (Ir, String) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/rules/core");
     let ir =
-        compile_text(&std::fs::read_to_string(dir.join(format!("{name}.veld.pending"))).unwrap());
-    let cases = std::fs::read_to_string(dir.join(format!("{name}.json.pending"))).unwrap();
+        compile_text(&std::fs::read_to_string(dir.join(format!("{name}.veld"))).unwrap());
+    let cases = std::fs::read_to_string(dir.join(format!("{name}.json"))).unwrap();
     (ir, cases)
 }
 
@@ -187,12 +187,12 @@ fn the_pending_core_flag_vectors_hold_their_eleven_cases() {
 
 #[test]
 fn the_pending_endpoint_flag_contract_holds_its_fourteen_examples() {
-    every_example_passes("flags.veld.pending", 14);
+    every_example_passes("flags.veld", 14);
 }
 
 #[test]
 fn the_flags_of_a_contract_are_listed_with_what_they_gate() {
-    let ir = vectors("flags.veld.pending");
+    let ir = vectors("flags.veld");
     assert_eq!(
         flag_names(&ir),
         ["archiving", "betaDesk", "lockSuspended", "openOnly"]
@@ -207,7 +207,7 @@ fn the_flags_of_a_contract_are_listed_with_what_they_gate() {
 
 #[test]
 fn a_contract_without_flags_has_none() {
-    let ir = vectors("timed.veld.pending");
+    let ir = vectors("timed.veld");
     assert!(flag_names(&ir).is_empty());
     assert!(ir.flag_usage().is_empty());
 }
@@ -234,7 +234,7 @@ fn denied(outcome: &Outcome) -> bool {
 
 #[test]
 fn a_failing_provider_restricts_and_does_not_grant() {
-    let ir = vectors("flags.veld.pending");
+    let ir = vectors("flags.veld");
     let failed = FlagState::ProviderFailed.resolve(&ir);
     // The flagged forbid counts as on: a staff member who is suspended is refused.
     assert!(denied(&book(&failed, &["staff", "suspended"], true)));
@@ -259,7 +259,7 @@ fn a_failing_provider_restricts_and_does_not_grant() {
 
 #[test]
 fn with_every_flag_off_the_flagged_statements_are_gone() {
-    let ir = vectors("flags.veld.pending");
+    let ir = vectors("flags.veld");
     let off = FlagState::default().resolve(&ir);
     assert!(off.flag_usage().is_empty());
     assert_eq!(book(&off, &["staff", "suspended"], false), Outcome::Passes);
@@ -269,7 +269,7 @@ fn with_every_flag_off_the_flagged_statements_are_gone() {
 
 #[test]
 fn resolving_twice_changes_nothing() {
-    let ir = vectors("flags.veld.pending");
+    let ir = vectors("flags.veld");
     let once = FlagState::on(["openOnly", "archiving"]).resolve(&ir);
     let twice = FlagState::default().resolve(&once);
     assert_eq!(once, twice);

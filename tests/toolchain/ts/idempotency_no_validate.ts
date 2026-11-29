@@ -1,7 +1,7 @@
 // `validate = false` switches off neither the version guard nor the syntax of `If-Match` and of the
 // idempotency key (spec/rules.md section 11.10): they are part of what an endpoint does, not
 // validation of its parameters. Expects `./server` generated from
-// tests/rules/endpoints/idempotency.veld.pending with the target option `validate = false`.
+// tests/rules/endpoints/idempotency.veld with the target option `validate = false`.
 import assert from 'node:assert/strict';
 import * as srv from './server/index';
 

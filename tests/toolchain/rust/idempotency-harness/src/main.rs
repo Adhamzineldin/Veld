@@ -1,5 +1,5 @@
 //! `@idempotent` over HTTP (`spec/rules.md` sections 11.8 to 11.12): the production handler
-//! generated from `tests/rules/endpoints/idempotency.veld.pending`, with an application-written
+//! generated from `tests/rules/endpoints/idempotency.veld`, with an application-written
 //! store; the key, the replay, the conflicts, what is stored, the scope of a key, a store that
 //! fails, the fingerprint goldens of the reference and what the generated client sends.
 

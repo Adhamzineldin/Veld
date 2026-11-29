@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * The production handler of {@code tests/rules/endpoints/derived.veld.pending} over HTTP on the JDK
+ * The production handler of {@code tests/rules/endpoints/derived.veld} over HTTP on the JDK
  * server (spec/rules.md section 17.2): a value the caller sent for a derived field is replaced, a
  * malformed one is dropped and is not a 422, a derived value is read by a {@code require} and by an
  * invariant, a fact is given its derived field, a derived field of a fact that fails is 500, an

@@ -1,5 +1,5 @@
 //! Platform phase P2 through the real binary (`spec/platform.md` sections 10 to 13): `veld test`
-//! runs the pending vector contracts offline, `veld check` accepts them and lists the flags,
+//! runs the vector contracts offline, `veld check` accepts them and lists the flags,
 //! `veld fmt` leaves them alone once formatted, `veld generate` generates them, and `veld export slo` writes OpenSLO.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
@@ -35,7 +35,7 @@ service Bookings at \"/bookings\" {
 
 #[test]
 fn veld_test_runs_the_timed_vectors_offline() {
-    let tmp = project_with(&vectors("timed.veld.pending"));
+    let tmp = project_with(&vectors("timed.veld"));
     veld(tmp.path())
         .arg("test")
         .assert()
@@ -49,7 +49,7 @@ fn veld_test_runs_the_timed_vectors_offline() {
 
 #[test]
 fn veld_test_runs_the_flag_vectors_offline() {
-    let tmp = project_with(&vectors("flags.veld.pending"));
+    let tmp = project_with(&vectors("flags.veld"));
     veld(tmp.path())
         .arg("test")
         .assert()
@@ -60,7 +60,7 @@ fn veld_test_runs_the_flag_vectors_offline() {
 
 #[test]
 fn check_lists_the_flags_and_graph_json_has_them() {
-    let tmp = project_with(&vectors("flags.veld.pending"));
+    let tmp = project_with(&vectors("flags.veld"));
     veld(tmp.path())
         .arg("check")
         .assert()
@@ -79,7 +79,7 @@ fn check_lists_the_flags_and_graph_json_has_them() {
     assert_eq!(graph["flags"]["openOnly"]["requires"], 1);
     assert_eq!(graph["flags"]["archiving"]["flows"], 1);
     // A workspace without flags has no such key.
-    let plain = project_with(&vectors("timed.veld.pending"));
+    let plain = project_with(&vectors("timed.veld"));
     let out = veld(plain.path())
         .args(["check", "--graph=json"])
         .assert()
@@ -93,7 +93,7 @@ fn check_lists_the_flags_and_graph_json_has_them() {
 
 #[test]
 fn check_names_the_timed_endpoints_and_graph_json_lists_them() {
-    let tmp = project_with(&vectors("timed.veld.pending"));
+    let tmp = project_with(&vectors("timed.veld"));
     veld(tmp.path())
         .arg("check")
         .assert()
@@ -117,7 +117,7 @@ fn check_names_the_timed_endpoints_and_graph_json_lists_them() {
         ])
     );
     // A workspace with no timed edge has neither the key nor the line.
-    let plain = project_with(&vectors("flags.veld.pending"));
+    let plain = project_with(&vectors("flags.veld"));
     veld(plain.path())
         .arg("check")
         .assert()
@@ -136,7 +136,7 @@ fn check_names_the_timed_endpoints_and_graph_json_lists_them() {
 
 #[test]
 fn check_accepts_the_contracts_and_fmt_is_stable() {
-    for name in ["timed.veld.pending", "flags.veld.pending"] {
+    for name in ["timed.veld", "flags.veld"] {
         let tmp = project_with(&vectors(name));
         veld(tmp.path()).arg("check").assert().success();
         veld(tmp.path()).arg("fmt").assert().success();
@@ -165,8 +165,8 @@ fn generated_text(dir: &std::path::Path) -> String {
 #[test]
 fn the_default_generators_implement_the_features() {
     for (contract, token) in [
-        (vectors("timed.veld.pending"), "DueMoves"),
-        (vectors("flags.veld.pending"), "Flags"),
+        (vectors("timed.veld"), "DueMoves"),
+        (vectors("flags.veld"), "Flags"),
         (
             SLO.replace("@slo(p99: ms(300), errors: 0.1)\n  ", ""),
             "DeadlineExceeded",

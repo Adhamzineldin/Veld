@@ -9,7 +9,7 @@ import gen.b.shop.server.ShopTestHandler;
 import gen.b.shop.shop.Receipt;
 
 /**
- * The generated test handler of {@code tests/rules/endpoints/derived.veld.pending} over a stub
+ * The generated test handler of {@code tests/rules/endpoints/derived.veld} over a stub
  * application that is never reached (every example is a dry run or brings its result). Used by the
  * JDK server ({@link DerivedServe}) and by Spring.
  */

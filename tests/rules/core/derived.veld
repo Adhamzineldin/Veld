@@ -1,7 +1,6 @@
 // Derived fields (spec/rules.md section 17.2): an expression after `=` makes a field derived. The
 // server computes it, in dependency order, after the defaults and before the invariants; a value
-// the caller sent is ignored. The file waits under a `.pending` suffix until a generator declares
-// `rules_derived`; the reference evaluator runs it already.
+// the caller sent is ignored.
 
 // A derived field of a line, read by an invariant of the line.
 model Line {

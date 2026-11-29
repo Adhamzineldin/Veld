@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Runs the shared rule vectors of flags (tests/rules/core/flags.json.pending) against generated code:
+ * Runs the shared rule vectors of flags (tests/rules/core/flags.json) against generated code:
  * like {@code RuleVectors}, with the flags that are on ({@code "flags"}) or a failed provider
  * ({@code "provider": "failed"}) in force around the check, as a client's {@code can<Endpoint>} puts
  * the answers of its function in force. Prints one JSON line per case with the violations produced.

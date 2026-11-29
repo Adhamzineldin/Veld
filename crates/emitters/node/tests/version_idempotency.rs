@@ -16,8 +16,8 @@ use serde_json::json;
 use veld_codegen::{DynGenerator, GenRequest, Role};
 use veld_ir::Ir;
 
-const VERSION: &str = "tests/rules/endpoints/version.veld.pending";
-const IDEMPOTENCY: &str = "tests/rules/endpoints/idempotency.veld.pending";
+const VERSION: &str = "tests/rules/endpoints/version.veld";
+const IDEMPOTENCY: &str = "tests/rules/endpoints/idempotency.veld";
 const SHELVES: &str = "tests/toolchain/contract/version_idempotency/shelves.veld";
 
 /// The contract of the reference evaluator's fingerprint goldens

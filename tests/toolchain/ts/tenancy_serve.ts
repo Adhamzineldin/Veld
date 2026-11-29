@@ -1,4 +1,4 @@
-// The generated test handler of tests/rules/endpoints/tenancy.veld.pending (spec/platform.md
+// The generated test handler of tests/rules/endpoints/tenancy.veld (spec/platform.md
 // section 3; spec/rules.md section 12.4), served over node:http with a stub application. Prints
 // `PORT=<n>` and serves until stdin closes. The Rust test sends every example to it. Expects
 // `./server` generated with `testing = true`.

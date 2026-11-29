@@ -1,5 +1,5 @@
 // Flags on a require, a permit, a forbid and a flow (spec/platform.md section 11), for the production
-// handler and the client. The service and the models are those of tests/rules/endpoints/flags.veld.pending.
+// handler and the client. The service and the models are those of tests/rules/endpoints/flags.veld.
 
 model User {
   id: uuid

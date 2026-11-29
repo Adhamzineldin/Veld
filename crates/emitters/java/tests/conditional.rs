@@ -4,8 +4,6 @@
 //! combination of the target options, that every example of the vectors passes through the generated
 //! test handler on the JDK server and on Spring, and what the production handler and the client do
 //! over HTTP.
-//!
-//! The vector files keep their `.pending` suffix until every generator implements the features.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
@@ -15,8 +13,8 @@ use veld_codegen::{DynGenerator, FileSet, GenRequest, Role};
 use veld_emit_java::Java;
 use veld_ir::Ir;
 
-pub const VERSION: &str = "tests/rules/endpoints/version.veld.pending";
-pub const IDEMPOTENCY: &str = "tests/rules/endpoints/idempotency.veld.pending";
+pub const VERSION: &str = "tests/rules/endpoints/version.veld";
+pub const IDEMPOTENCY: &str = "tests/rules/endpoints/idempotency.veld";
 
 /// The fingerprints of the reference (`crates/veld-rules`): defaults, optionals, an empty request.
 const FINGERPRINTED: &str = r#"

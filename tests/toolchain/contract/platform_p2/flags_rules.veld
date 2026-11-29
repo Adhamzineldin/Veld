@@ -1,5 +1,5 @@
 // Flagged invariants over the production handler (spec/platform.md section 11): a request, a result
-// and the client's local check. The models are those of tests/rules/core/flags.veld.pending.
+// and the client's local check. The models are those of tests/rules/core/flags.veld.
 
 model Stay {
   start: datetime

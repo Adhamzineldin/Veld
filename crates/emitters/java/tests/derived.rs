@@ -1,11 +1,9 @@
 //! Derived fields (`spec/rules.md` section 17.2, `spec/targets/java.md` section 15): the 22 shared
-//! vectors of `tests/rules/core/derived.json.pending` through the generated schemas, the 9 examples
-//! of `tests/rules/endpoints/derived.veld.pending` through the generated test handler on the JDK
+//! vectors of `tests/rules/core/derived.json` through the generated schemas, the 9 examples
+//! of `tests/rules/endpoints/derived.veld` through the generated test handler on the JDK
 //! server and on Spring, what the production handler does over HTTP, the generated client, events,
 //! snapshots of a small contract with a chain of derived fields, the files of a contract without
 //! derived fields, and `javac -Xlint:all -Werror` for every role and release.
-//!
-//! The vector files keep their `.pending` suffix until every generator implements the feature.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
@@ -24,9 +22,9 @@ use veld_rules::vectors::{Produced, compare_produced, load_cases, run_case, valu
 /// The contract the Node driver `derived_http.ts` runs (a `@readonly` member read by a derived
 /// field, `level` and a derived `share` on the principal); compiled as the package `dshop`.
 const SHARED_SHOP: &str = "tests/toolchain/contract/derived/shop.veld";
-const CORE_CONTRACT: &str = "tests/rules/core/derived.veld.pending";
-const CORE_CASES: &str = "tests/rules/core/derived.json.pending";
-const ENDPOINTS: &str = "tests/rules/endpoints/derived.veld.pending";
+const CORE_CONTRACT: &str = "tests/rules/core/derived.veld";
+const CORE_CASES: &str = "tests/rules/core/derived.json";
+const ENDPOINTS: &str = "tests/rules/endpoints/derived.veld";
 
 /// A principal with a derived field, a result and a stream item with one, and an invariant that
 /// reads the derived field of the result.
@@ -303,7 +301,7 @@ fn core_ir() -> Ir {
     out.ir.unwrap()
 }
 
-/// The 22 cases of `derived.json.pending` (the partial one is TypeScript only): the violations,
+/// The 22 cases of `derived.json` (the partial one is TypeScript only): the violations,
 /// the values at the paths of `computed` and the same values through the generated public function,
 /// for the client role and for both releases.
 #[test]

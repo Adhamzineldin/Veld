@@ -1,13 +1,12 @@
 //! The outbox of events phase E3 in the generated Java server (`spec/events.md` section 11,
 //! `spec/targets/java.md` section 12.6): the `entries` of `tests/wire/events/outbox.json` through
 //! the generated `emit`, its `relay` and `written` cases through the generated relay and check, the
-//! moves of `tests/events/outbox.veld.pending` over the production handler, its examples through
+//! moves of `tests/events/outbox.veld` over the production handler, its examples through
 //! the generated test handlers and the shared live runner, snapshots of the generated files, the
 //! gate (a contract without an emitting move has no word of the outbox), `E0801` for a parameter
 //! called `emit`, and `javac -Xlint:all -Werror` next to the other features.
 //!
-//! The toolchain tests need a JDK; `VELD_REQUIRE_TOOLCHAINS=1` makes a missing one a failure. The
-//! contract file keeps its `.pending` suffix until every generator implements the feature.
+//! The toolchain tests need a JDK; `VELD_REQUIRE_TOOLCHAINS=1` makes a missing one a failure.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
@@ -25,7 +24,7 @@ use veld_emit_java::util::{member_ident, type_name};
 use veld_ir::{Ir, PackageKind};
 
 const BASE: &str = "gen.b";
-const OUTBOX: &str = "tests/events/outbox.veld.pending";
+const OUTBOX: &str = "tests/events/outbox.veld";
 const OUTBOX_GOLDEN: &str = "tests/wire/events/outbox.json";
 
 fn read(path: &str) -> String {

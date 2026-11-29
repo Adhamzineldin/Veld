@@ -1,4 +1,4 @@
-//! Tenancy in the reference evaluator (`spec/platform.md` section 3): the pending vector
+//! Tenancy in the reference evaluator (`spec/platform.md` section 3): the vector
 //! contract, the tenant id of a model, the check of a response, a declared error and a stream
 //! item, a fact of another tenant, a caller without a tenant, the envelope attribute
 //! `veldtenant` and the goldens of `tests/wire/events/tenant.json`.
@@ -47,7 +47,7 @@ fn read(path: &str) -> String {
 }
 
 fn vectors() -> Ir {
-    compile_as("t", &read("tests/rules/endpoints/tenancy.veld.pending"))
+    compile_as("t", &read("tests/rules/endpoints/tenancy.veld"))
 }
 
 const A: &str = "00000000-0000-4000-8000-0000000000aa";

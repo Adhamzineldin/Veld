@@ -76,6 +76,14 @@ fn each_contract_of_the_folder_holds_its_examples() {
         ("policies.veld", 10),
         ("rollout.veld", 11),
         ("rollout_error.veld", 3),
+        ("derived.veld", 9),
+        ("flags.veld", 14),
+        ("idempotency.veld", 21),
+        ("sagas.veld", 14),
+        ("tenancy.veld", 17),
+        ("timed.veld", 8),
+        ("version.veld", 19),
+        ("visibility.veld", 14),
     ];
     for (file, count) in expected {
         assert_eq!(compile_vectors(file).examples.len(), count, "{file}");

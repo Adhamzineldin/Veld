@@ -1,5 +1,5 @@
 //! Field visibility in the reference evaluator (`spec/platform.md` section 2): the byte goldens of
-//! `tests/wire/visibility`, the pending vector contract, and the places the goldens cannot state.
+//! `tests/wire/visibility`, the vector contract, and the places the goldens cannot state.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
@@ -207,11 +207,11 @@ fn a_list_at_the_root_names_its_items_with_an_index() {
     assert_eq!(unrooted("$"), "");
 }
 
-// --- the pending vector contract and the pipeline --------------------------------------------
+// --- the vector contract and the pipeline --------------------------------------------
 
 fn vectors() -> Ir {
     let text =
-        std::fs::read_to_string(root().join("tests/rules/endpoints/visibility.veld.pending"))
+        std::fs::read_to_string(root().join("tests/rules/endpoints/visibility.veld"))
             .unwrap();
     compile_text("t", &text)
 }

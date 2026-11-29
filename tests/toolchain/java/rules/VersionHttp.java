@@ -46,7 +46,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * The production handlers of {@code tests/rules/endpoints/version.veld.pending} over HTTP on the JDK
+ * The production handlers of {@code tests/rules/endpoints/version.veld} over HTTP on the JDK
  * server: a tag that matches, a stale tag (412 and its body), {@code *}, no header, every malformed
  * form (422), the {@code version} the handler receives, the {@code ETag} of a success, the order of
  * the checks (policy, then version, then transition, then {@code require}) and an endpoint without

@@ -14,7 +14,7 @@ use veld_testing::{GenerateError, Live, generate, run_offline};
 
 fn pending() -> Ir {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/rules/endpoints/sagas.veld.pending");
+        .join("../../tests/rules/endpoints/sagas.veld");
     let text = std::fs::read_to_string(path).unwrap();
     let out = compile(&CompileInput {
         packages: vec![PackageInput {

@@ -24,7 +24,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * The production handler of {@code tests/rules/endpoints/derived.veld.pending} generated with
+ * The production handler of {@code tests/rules/endpoints/derived.veld} generated with
  * {@code validate = false} (spec/rules.md section 5.3 and 17.2): the rules of the request are off,
  * but the derived fields are still computed, because the handler's type holds them; a request whose
  * derived field cannot be computed is a {@code 422 ValidationError} with that field's violation, and

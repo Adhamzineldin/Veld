@@ -5,7 +5,7 @@ import gen.b.adapters.JdkHttpServerAdapter;
 import java.net.InetSocketAddress;
 
 /**
- * The generated test handlers of {@code tests/rules/endpoints/version.veld.pending} on the JDK
+ * The generated test handlers of {@code tests/rules/endpoints/version.veld} on the JDK
  * server ({@link VersionStubs}). Prints {@code PORT=<n>} and serves until it is killed.
  */
 public final class VersionServe {

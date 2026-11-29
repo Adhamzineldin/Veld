@@ -1,5 +1,5 @@
 //! `@version` and `@idempotent` in the reference evaluator (`spec/rules.md` sections 11.7 to
-//! 11.9): the pending vector contracts, and what the pipeline answers and reports, member by
+//! 11.9): the vector contracts, and what the pipeline answers and reports, member by
 //! member, written down from the spec. A live run holds every generated server to these answers.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -40,7 +40,7 @@ fn vectors(file: &str) -> Ir {
     compile_text(&std::fs::read_to_string(path).unwrap())
 }
 
-// --- the pending vector contracts ----------------------------------------------------------------
+// --- the vector contracts ----------------------------------------------------------------
 
 fn every_example_passes(file: &str, count: usize) {
     let ir = vectors(file);
@@ -53,12 +53,12 @@ fn every_example_passes(file: &str, count: usize) {
 
 #[test]
 fn the_pending_version_contract_holds_its_nineteen_examples() {
-    every_example_passes("version.veld.pending", 19);
+    every_example_passes("version.veld", 19);
 }
 
 #[test]
 fn the_pending_idempotency_contract_holds_its_twenty_one_examples() {
-    every_example_passes("idempotency.veld.pending", 21);
+    every_example_passes("idempotency.veld", 21);
 }
 
 // --- a contract of our own ---------------------------------------------------------------------------

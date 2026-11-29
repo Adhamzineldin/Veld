@@ -2,8 +2,7 @@
 // target and the reference evaluator must give exactly the stated outcome. A field with
 // `@visible(when: e)` is dropped from what a caller is sent when `e` is false, when `e` cannot be
 // evaluated and when the request has no caller. It is dropped after the output rules, so an
-// `ensure` sees the whole value. The file waits under a `.pending` suffix until a generator
-// declares `visibility`; the reference evaluator runs it already.
+// `ensure` sees the whole value.
 
 model User {
   id: uuid

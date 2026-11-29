@@ -2,7 +2,7 @@
 //! what is generated for `tests/toolchain/contract/platform_p2/flags.veld`, the core vectors with
 //! `flags` and `provider: "failed"` through generated code, the production handler over HTTP
 //! (`tests/toolchain/rust/flags-harness`) and the 14 examples of
-//! `tests/rules/endpoints/flags.veld.pending` through the generated test handler.
+//! `tests/rules/endpoints/flags.veld` through the generated test handler.
 //!
 //! Without `cargo` the toolchain tests are skipped unless `VELD_REQUIRE_TOOLCHAINS=1`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -18,7 +18,7 @@ use veld_ir::{DeclKind, Ir};
 use veld_rules::vectors::{Case, Produced, compare_produced, load_cases};
 
 const FLAGS: &str = "tests/toolchain/contract/platform_p2/flags.veld";
-const EXAMPLES: &str = "tests/rules/endpoints/flags.veld.pending";
+const EXAMPLES: &str = "tests/rules/endpoints/flags.veld";
 const STREAMS: &str = "tests/toolchain/contract/platform_p2/flags_streams.veld";
 const TENANT: &str = "tests/toolchain/contract/rust_align/flags_tenant.veld";
 const RULES: &str = "tests/toolchain/contract/platform_p2/flags_rules.veld";
@@ -141,7 +141,7 @@ fn a_contract_without_flags_has_none_of_the_words() {
 /// The contract of the vectors with a stub service, as `rules.rs` does for the other contracts.
 fn vector_ir() -> Ir {
     let mut text =
-        std::fs::read_to_string(repo_root().join("tests/rules/core/flags.veld.pending")).unwrap();
+        std::fs::read_to_string(repo_root().join("tests/rules/core/flags.veld")).unwrap();
     let first = text
         .lines()
         .find_map(|l| l.strip_prefix("model "))
@@ -232,7 +232,7 @@ fn main() {{
     )
 }
 
-/// The cases of `tests/rules/core/flags.json.pending` (`flags` and `provider: "failed"`) through a
+/// The cases of `tests/rules/core/flags.json` (`flags` and `provider: "failed"`) through a
 /// generated client crate whose driver puts the readings of the case in force the way the server
 /// does: a flag the case names is on, every other flag the contract has is off, and a failed
 /// provider fails every reading.
@@ -284,7 +284,7 @@ fn the_flag_vectors_pass_through_generated_rust() {
         "cargo clippy",
     );
     let text =
-        std::fs::read_to_string(repo_root().join("tests/rules/core/flags.json.pending")).unwrap();
+        std::fs::read_to_string(repo_root().join("tests/rules/core/flags.json")).unwrap();
     let cases: Vec<Case> = load_cases(&text)
         .unwrap()
         .into_iter()

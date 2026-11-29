@@ -10,12 +10,12 @@ use common::toolchain::*;
 use common::*;
 use serde_json::json;
 
-const EXAMPLES: &str = "tests/rules/endpoints/visibility.veld.pending";
+const EXAMPLES: &str = "tests/rules/endpoints/visibility.veld";
 const CONTRACT: &str = "tests/toolchain/contract/platform_p1/visibility.veld";
 const GOLDEN_CONTRACT: &str = "tests/wire/visibility/contract.veld";
 const GOLDEN_CASES: &str = "tests/wire/visibility/cases.json";
 
-/// The 14 examples of the pending file through the generated test handler.
+/// The 14 examples of the file through the generated test handler.
 fn examples_run(edition: &str, prefix: &str) {
     let Some(tsc) = tsc_path() else { return };
     let ir = compile_path(EXAMPLES);
@@ -32,7 +32,7 @@ fn examples_run(edition: &str, prefix: &str) {
     );
     let server = Live::start(work, "visibility_serve.js");
     let passed = run_examples(&server.url, &ir);
-    assert_eq!(ir.examples.len(), 14, "the pending file has 14 examples");
+    assert_eq!(ir.examples.len(), 14, "the file has 14 examples");
     assert_eq!(passed, 14, "every example ran, none was skipped");
 }
 

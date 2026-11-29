@@ -1,6 +1,6 @@
 // @version over real HTTP (spec/rules.md sections 11.7, 11.9, 11.10 and 11.12): the production
 // handlers of a generated Node server, and the generated client. Expects `./server` and `./client`
-// generated from tests/rules/endpoints/version.veld.pending (both services).
+// generated from tests/rules/endpoints/version.veld (both services).
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';

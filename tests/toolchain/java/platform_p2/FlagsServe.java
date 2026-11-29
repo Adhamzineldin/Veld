@@ -18,7 +18,7 @@ import gen.b.runtime.Transition;
 import java.net.InetSocketAddress;
 
 /**
- * The generated test handler of {@code tests/rules/endpoints/flags.veld.pending} on the JDK server:
+ * The generated test handler of {@code tests/rules/endpoints/flags.veld} on the JDK server:
  * the flags come from the header {@code Veld-Test-Flags}, the provider and the authentication hook
  * of the hooks are never called (they are {@code null}), and the application is never reached.
  * Prints {@code PORT=<n>} and serves until it is killed.

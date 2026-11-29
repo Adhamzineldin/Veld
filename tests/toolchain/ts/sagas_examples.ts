@@ -1,4 +1,4 @@
-// The 14 saga examples of tests/rules/endpoints/sagas.veld.pending through the generated
+// The 14 saga examples of tests/rules/endpoints/sagas.veld through the generated
 // orchestrator. The Rust test turns each example into a script case with
 // `veld_rules::saga_example_case` (the script the example stands for, and what the reference
 // orchestrator did with it) and sets VELD_SAGA_CASES to the file. Each case is run like a vector:
@@ -14,7 +14,7 @@ async function main(): Promise<void> {
   const path = process.env['VELD_SAGA_CASES'];
   assert.ok(path !== undefined, 'VELD_SAGA_CASES names the file of the cases');
   const cases = JSON.parse(readFileSync(path, 'utf8')) as SagaCase[];
-  assert.equal(cases.length, 14, 'the pending contract holds 14 saga examples');
+  assert.equal(cases.length, 14, 'the contract holds 14 saga examples');
   const failures: string[] = [];
   for (const c of cases) {
     const problems = differences(c, await runCase(c));

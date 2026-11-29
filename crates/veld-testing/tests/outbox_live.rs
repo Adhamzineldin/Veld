@@ -37,7 +37,7 @@ fn compile_text(text: &str) -> Ir {
 }
 
 fn outbox() -> Ir {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/events/outbox.veld.pending");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/events/outbox.veld");
     compile_text(&std::fs::read_to_string(path).unwrap().replace("\r\n", "\n"))
 }
 

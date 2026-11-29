@@ -1,5 +1,5 @@
 // The outbox over the production handler (spec/events.md section 11, spec/targets/typescript.md
-// section 5f): the moves of tests/events/outbox.veld.pending (compiled as the file `t.veld` of the
+// section 5f): the moves of tests/events/outbox.veld (compiled as the file `t.veld` of the
 // package `bookings`) through `createBookingsHandler`, then the relay with the memory transport and
 // the subscriber of `Notifications`, all in one process. Prints `events outbox http ok`.
 //

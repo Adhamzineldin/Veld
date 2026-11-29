@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Runs the shared vectors of derived fields ({@code tests/rules/core/derived.json.pending}) against
+ * Runs the shared vectors of derived fields ({@code tests/rules/core/derived.json}) against
  * generated code. Reads a file with one JSON case per line ({@code id}, {@code type}, {@code value},
  * {@code request}) and a tab-separated file of type name and class name; prints one JSON line per
  * case with {@code violations} (the derived fields' and the invariants', through

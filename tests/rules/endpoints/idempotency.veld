@@ -1,8 +1,7 @@
 // @idempotent (spec/rules.md 11.8 and 11.9). The examples are the vectors: every server target and
 // the reference evaluator must give exactly the stated outcome.
 //
-// This file waits under a `.pending` suffix until a generator implements `idempotency`; the
-// reference evaluator runs it already (crates/veld-rules/tests/examples.rs). What an example cannot
+// The reference evaluator runs this file (crates/veld-rules/tests/examples.rs). What an example cannot
 // state: the fingerprint of a request, the scope of a key (an example states what the store holds
 // for the scope its request maps to, so one example cannot show that a key of another caller is not
 // replayed), what the store holds afterwards, and the header Veld-Idempotent-Replay.

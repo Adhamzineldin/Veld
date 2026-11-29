@@ -29,7 +29,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * The generated test handlers of {@code tests/rules/endpoints/visibility.veld.pending} on the JDK
+ * The generated test handlers of {@code tests/rules/endpoints/visibility.veld} on the JDK
  * server: the caller comes from {@code Veld-Test-Principal}, the clock from {@code Veld-Test-Now},
  * the result from {@code Veld-Test-Result}, and the application is never reached. The two services
  * share one port. Prints {@code PORT=<n>} and serves until it is killed.

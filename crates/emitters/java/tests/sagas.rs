@@ -22,7 +22,7 @@ use veld_ir::Ir;
 
 const CHECKOUT: &str = "tests/toolchain/contract/sagas/checkout.veld";
 const SHOP: &str = "tests/toolchain/contract/sagas/shop.veld";
-const PENDING: &str = "tests/rules/endpoints/sagas.veld.pending";
+const PENDING: &str = "tests/rules/endpoints/sagas.veld";
 const VECTORS: &str = "tests/rules/sagas/orchestrator.json";
 const DRIVERS: &str = "tests/toolchain/java/sagas";
 
@@ -494,7 +494,7 @@ fn the_script_vectors_hold_through_the_generated_orchestrator() {
     passes(&out, "SagaVectors");
 }
 
-/// The 14 saga examples of the pending contract, as scripts: `veld_rules::saga_example_case` builds
+/// The 14 saga examples of the contract, as scripts: `veld_rules::saga_example_case` builds
 /// the script an example stands for and what the reference orchestrator did with it, and the
 /// generated orchestrator must do the same (`veld test --live` skips saga examples).
 #[test]

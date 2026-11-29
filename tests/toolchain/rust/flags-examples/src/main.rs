@@ -1,4 +1,4 @@
-//! Serves the generated test handler of `tests/rules/endpoints/flags.veld.pending` on a free port
+//! Serves the generated test handler of `tests/rules/endpoints/flags.veld` on a free port
 //! with stub application handlers, and prints `PORT=<n>`. The examples are sent to it with the flags
 //! they turn on in `Veld-Test-Flags`.
 

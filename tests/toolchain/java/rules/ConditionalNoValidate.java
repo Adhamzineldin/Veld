@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * The production handler of {@code tests/rules/endpoints/idempotency.veld.pending} generated with
+ * The production handler of {@code tests/rules/endpoints/idempotency.veld} generated with
  * {@code validate = false} (spec/rules.md section 11.10): the rules of the request are off, so a body
  * that breaks {@code atLeastOne} and a {@code require} that would fail go through, but the
  * idempotency key (its syntax, a required one that is missing, the store) and the {@code @version}

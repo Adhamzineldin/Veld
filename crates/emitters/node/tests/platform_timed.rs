@@ -10,7 +10,7 @@ use common::toolchain::*;
 use common::*;
 use serde_json::json;
 
-const EXAMPLES: &str = "tests/rules/endpoints/timed.veld.pending";
+const EXAMPLES: &str = "tests/rules/endpoints/timed.veld";
 const CONTRACT: &str = "tests/toolchain/contract/platform_p2/timed.veld";
 
 fn examples_run(edition: &str, prefix: &str) {

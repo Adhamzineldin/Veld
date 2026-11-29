@@ -1,6 +1,6 @@
 //! `@idempotent` in generated Rust (`spec/rules.md` sections 11.8 to 11.12,
 //! `spec/targets/rust.md` section 14): what is generated for
-//! `tests/rules/endpoints/idempotency.veld.pending`, that the crates build and pass clippy, the
+//! `tests/rules/endpoints/idempotency.veld`, that the crates build and pass clippy, the
 //! production handler over HTTP (`tests/toolchain/rust/idempotency-harness`: the key, the replay,
 //! the conflicts, the scope, a store that fails, the fingerprint goldens, the client) and every
 //! example of the contract through the generated test handler.
@@ -15,7 +15,7 @@ use veld_codegen::{FileSet, Role};
 use veld_compiler::{CompileInput, PackageInput, SourceFile, compile};
 use veld_ir::{Ir, PackageKind};
 
-const IDEMPOTENCY: &str = "tests/rules/endpoints/idempotency.veld.pending";
+const IDEMPOTENCY: &str = "tests/rules/endpoints/idempotency.veld";
 
 fn contract() -> Ir {
     compile_path(IDEMPOTENCY, "bookings")

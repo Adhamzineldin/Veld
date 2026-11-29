@@ -12,7 +12,7 @@ use serde_json::json;
 
 use veld_ir::Ir;
 
-const ENDPOINTS: &str = "tests/rules/endpoints/derived.veld.pending";
+const ENDPOINTS: &str = "tests/rules/endpoints/derived.veld";
 const SHOP: &str = "tests/toolchain/contract/derived/shop.veld";
 
 fn shop_ir() -> Ir {
@@ -259,7 +259,7 @@ fn derived_fields_compile_next_to_transitions_versions_and_audited_rules() {
             "Bookings",
         ),
         (
-            "tests/rules/endpoints/version.veld.pending",
+            "tests/rules/endpoints/version.veld",
             "model Rename { name: string }",
             "model Rename {\n  name: string\n  shout: string = name\n}",
             "Rooms",

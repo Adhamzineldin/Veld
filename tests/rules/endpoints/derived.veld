@@ -2,8 +2,7 @@
 // a request whose derived value decides a `require`, a fact that is given its derived field once
 // it is loaded, a result whose derived field is computed before the `ensure` reads it, and an
 // error with a derived field. Amounts are whole numbers so that a pattern can name the computed
-// value in one way. The file waits under a `.pending` suffix until a generator declares
-// `rules_derived`; the reference evaluator runs it already.
+// value in one way.
 
 model Line {
   price: int

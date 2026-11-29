@@ -1,4 +1,4 @@
-//! The examples of `tests/rules/endpoints/derived.veld.pending` run through `derived-serve`
+//! The examples of `tests/rules/endpoints/derived.veld` run through `derived-serve`
 //! (see `crates/emitters/rust/tests/derived.rs`); this program only checks that the generated
 //! test handler of a contract with derived fields answers its probe. Prints `derived harness ok`.
 

@@ -1,5 +1,5 @@
 //! `@version` and `@idempotent` through the real binary (`spec/rules.md` sections 11.7 to 11.9):
-//! `veld test` runs the pending vector contracts offline, `veld check` accepts them, `veld fmt`
+//! `veld test` runs the vector contracts offline, `veld check` accepts them, `veld fmt`
 //! leaves them alone once formatted, and `veld generate` generates a contract that uses either.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
@@ -26,7 +26,7 @@ fn project_with(contract: &str) -> tempfile::TempDir {
 
 #[test]
 fn veld_test_runs_the_version_vectors_offline() {
-    let tmp = project_with(&vectors("version.veld.pending"));
+    let tmp = project_with(&vectors("version.veld"));
     veld(tmp.path())
         .arg("test")
         .assert()
@@ -40,7 +40,7 @@ fn veld_test_runs_the_version_vectors_offline() {
 
 #[test]
 fn veld_test_runs_the_idempotency_vectors_offline() {
-    let tmp = project_with(&vectors("idempotency.veld.pending"));
+    let tmp = project_with(&vectors("idempotency.veld"));
     veld(tmp.path())
         .arg("test")
         .assert()
@@ -53,7 +53,7 @@ fn veld_test_runs_the_idempotency_vectors_offline() {
 #[test]
 fn a_wrong_expectation_fails_with_both_outcomes() {
     let wrong =
-        vectors("version.veld.pending").replace("expected: 3, actual: 4", "expected: 3, actual: 5");
+        vectors("version.veld").replace("expected: 3, actual: 4", "expected: 3, actual: 5");
     let tmp = project_with(&wrong);
     veld(tmp.path())
         .arg("test")
@@ -67,7 +67,7 @@ fn a_wrong_expectation_fails_with_both_outcomes() {
 
 #[test]
 fn check_accepts_the_contracts_and_fmt_is_stable() {
-    for name in ["version.veld.pending", "idempotency.veld.pending"] {
+    for name in ["version.veld", "idempotency.veld"] {
         let tmp = project_with(&vectors(name));
         veld(tmp.path()).arg("check").assert().success();
         veld(tmp.path()).arg("fmt").assert().success();
@@ -86,8 +86,8 @@ fn check_accepts_the_contracts_and_fmt_is_stable() {
 #[test]
 fn the_default_generators_implement_version_and_idempotency() {
     for (name, header) in [
-        ("version.veld.pending", "If-Match"),
-        ("idempotency.veld.pending", "Idempotency-Key"),
+        ("version.veld", "If-Match"),
+        ("idempotency.veld", "Idempotency-Key"),
     ] {
         let tmp = project_with(&vectors(name));
         veld(tmp.path()).arg("generate").assert().success();
