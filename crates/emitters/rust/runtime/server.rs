@@ -535,6 +535,20 @@ pub trait Endpoints: Send + Sync + 'static {
     fn audit<'a>(&'a self, _event: &'a super::platform::AuditEvent) -> impl Future<Output = Result<(), Error>> + Send + 'a {
         async { Ok(()) }
     }
+    // @if capture
+
+    /// Whether the events of `on_rule_violation` carry a capture of the request (`spec/rules.md`
+    /// section 17.3): the hooks of the application can turn it off.
+    fn capture_on(&self) -> bool {
+        false
+    }
+
+    /// What the server tells about the capture of an endpoint: the name of the service block and
+    /// the names of its facts.
+    fn capture_spec(&self, _endpoint: usize) -> Option<super::platform::CaptureSpec> {
+        None
+    }
+    // @end
     // @end
     // @if tenant_types
 
@@ -851,8 +865,27 @@ impl<E: Endpoints> Inner<E> {
             outcome,
             violation: v.clone(),
             elapsed_micros: micros,
+            // @if capture
+            capture: self.capture_for(ep),
+            // @end
         });
     }
+    // @if capture
+
+    /// The capture of the request that is being served on this task, when the server captures: what
+    /// the request has reached so far, redacted (`spec/rules.md` section 17.3). `None` outside a
+    /// request (a WebSocket conversation), when the hooks turned the capture off and when a value
+    /// of the request cannot be walked.
+    fn capture_for(&self, ep: &EndpointSpec) -> Option<super::platform::Capture> {
+        if !self.endpoints.capture_on() {
+            return None;
+        }
+        let state = super::platform::current()?;
+        let index = self.endpoints.endpoints().iter().position(|x| std::ptr::eq(x, ep))?;
+        let spec = self.endpoints.capture_spec(index)?;
+        super::platform::capture_of(ep, &spec, &state)
+    }
+    // @end
 }
 
 impl<E: Endpoints> RuleSink for Inner<E> {
@@ -1851,7 +1884,33 @@ impl<E: Endpoints> Handler<E> {
     /// audited endpoint: it is recorded once the answer is known and before it is written
     /// (`spec/platform.md` section 4). It wraps the deadline and the idempotency settlement, so a
     /// `504` is recorded too.
+    // @if !capture
     async fn run_ctx(&self, index: usize, caps: Vec<(String, String)>, req: Request, ctx: RequestContext) -> Response {
+    // @end
+    // @if capture
+    ///
+    /// A server that captures puts the state of the request in force for the whole pipeline, so that
+    /// the event of every violation can hold the request (`spec/rules.md` section 17.3).
+    async fn run_ctx(&self, index: usize, caps: Vec<(String, String)>, req: Request, ctx: RequestContext) -> Response {
+        let e = &self.inner.endpoints;
+        let timer = Self::is_timer(&ctx);
+        let capturing = e.capture_on() && !timer;
+        ctx.platform.record(capturing || (e.audit_spec(index).is_some() && !timer));
+        if !capturing {
+            return self.run_audit(index, caps, req, ctx).await;
+        }
+        let state = Arc::clone(&ctx.platform);
+        let probe = ctx.clone();
+        let resp = super::platform::CAPTURE.scope(Arc::clone(&state), self.run_audit(index, caps, req, ctx)).await;
+        if let Some(why) = state.take_capture_failure() {
+            e.on_error(&Error::other(format!("veld capture: the capture of `{}` could not be built: {why}", e.endpoints()[index].name)), &probe);
+        }
+        resp
+    }
+
+    /// The pipeline from the guard on, and the audit event of an audited endpoint.
+    async fn run_audit(&self, index: usize, caps: Vec<(String, String)>, req: Request, ctx: RequestContext) -> Response {
+    // @end
         let e = &self.inner.endpoints;
         let Some(spec) = e.audit_spec(index).filter(|_| !Self::is_timer(&ctx)) else {
             return self.run_inner(index, caps, req, ctx).await;
@@ -2020,9 +2079,15 @@ impl<E: Endpoints> Handler<E> {
             ctx.tenant = e.caller_tenant(ctx);
             // @end
             // @if audit_log
+            // @if capture
+            if ctx.platform.recording() {
+            // @end
             if let Some((wire, schema)) = e.audit_principal(ctx) {
                 ctx.platform.note_principal(wire, schema);
             }
+            // @if capture
+            }
+            // @end
             // @end
         }
         // @if limits
@@ -2081,7 +2146,13 @@ impl<E: Endpoints> Handler<E> {
         // @end
         // @if audit_log
         // Step 4 has passed: the parameters are kept for the audit event, also when step 5 refuses.
+        // @if !capture
         if bound.issues.is_empty() && e.endpoints().iter().position(|x| std::ptr::eq(x, ep)).is_some_and(|i| e.audit_spec(i).is_some()) {
+        // @end
+        // @if capture
+        // The audit event and the capture of a violation hold them.
+        if bound.issues.is_empty() && ctx.platform.recording() {
+        // @end
             super::platform::note_parameters(ep, &bound.value, &ctx.platform);
         }
         // @end
@@ -2521,12 +2592,16 @@ impl<E: Endpoints> Handler<E> {
     }
 
     // @if sse
-    // @if !shapes
+    // @if !framed
     fn frame(&self, ep: &EndpointSpec, ev: &SseEvent<Value>) -> Result<Vec<u8>, Error> {
     // @end
-    // @if shapes
+    // @if framed
     fn frame(&self, ep: &EndpointSpec, ev: &SseEvent<Value>, ctx: &RequestContext) -> Result<Vec<u8>, Error> {
     // @end
+        // @if capture
+        // The violation of an item is reported outside the pipeline of the request that opened the stream.
+        let _entered = super::platform::Entered::new(&ctx.platform);
+        // @end
         let schema = ep.success.ok_or_else(|| Error::other(format!("{}: a stream needs an item type", ep.name)))?;
         // @if derived
         let item = self.inner.derive_output(ep, schema, &ev.data, "stream item").map_err(Error::other)?;
@@ -2571,18 +2646,18 @@ impl<E: Endpoints> Handler<E> {
             None => None,
             Some(Err(err)) => return self.failure(&err, ep, &ctx),
             // @if !flags
-            // @if !shapes
+            // @if !framed
             Some(Ok(ev)) => match self.frame(ep, &ev) {
             // @end
-            // @if shapes
+            // @if framed
             Some(Ok(ev)) => match self.frame(ep, &ev, &ctx) {
             // @end
             // @end
             // @if flags
-            // @if !shapes
+            // @if !framed
             Some(Ok(ev)) => match super::rules::with_view(Some(&ctx.flags), || self.frame(ep, &ev)) {
             // @end
-            // @if shapes
+            // @if framed
             Some(Ok(ev)) => match super::rules::with_view(Some(&ctx.flags), || self.frame(ep, &ev, &ctx)) {
             // @end
             // @end
@@ -2602,18 +2677,18 @@ impl<E: Endpoints> Handler<E> {
                 let ep = &st.handler.inner.endpoints.endpoints()[st.index];
                 let frame = match next(&mut st.stream).await? {
                     // @if !flags
-                    // @if !shapes
+                    // @if !framed
                     Ok(ev) => st.handler.frame(ep, &ev),
                     // @end
-                    // @if shapes
+                    // @if framed
                     Ok(ev) => st.handler.frame(ep, &ev, &st.ctx),
                     // @end
                     // @end
                     // @if flags
-                    // @if !shapes
+                    // @if !framed
                     Ok(ev) => super::rules::with_view(Some(&st.ctx.flags), || st.handler.frame(ep, &ev)),
                     // @end
-                    // @if shapes
+                    // @if framed
                     Ok(ev) => super::rules::with_view(Some(&st.ctx.flags), || st.handler.frame(ep, &ev, &st.ctx)),
                     // @end
                     // @end

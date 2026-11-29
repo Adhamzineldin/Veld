@@ -110,6 +110,10 @@ pub struct Features {
     /// A declaration of the crate has a `@pii` or `@secret` field and a served endpoint is audited:
     /// the schemas carry the marks the redaction reads.
     pub pii: bool,
+    /// The target option `capture-violations` is on and a served service has rules (`spec/rules.md`
+    /// section 17.3): the event of `on_rule_violation` can carry the request. Implies `audit_log`
+    /// (the capture keeps what the audit log keeps) and `pii`.
+    pub capture: bool,
 }
 
 impl Features {
@@ -136,6 +140,7 @@ impl Features {
             "limits" => self.limits,
             "limits_client" => self.limits_client,
             "pii" => self.pii,
+            "capture" => self.capture,
             "rollout" => self.rollout,
             "!rollout" => !self.rollout,
             "derived" => self.derived,
@@ -173,6 +178,8 @@ impl Features {
             "limits" => self.limits,
             "limits_client" => self.limits_client,
             "pii" => self.pii,
+            "capture" => self.capture,
+            "framed" => self.server && (self.visibility || self.tenancy || self.capture),
             "tenant_types" => self.server && (self.tenancy || self.limits),
             "tenant_events" => self.events && self.tenant_events,
             "shapes" => self.server && (self.visibility || self.tenancy),
@@ -385,7 +392,7 @@ mod tests {
     fn p1_combinations() -> Vec<Features> {
         let mut all = Vec::new();
         for others in [false, true] {
-            for bits in 0u32..256 {
+            for bits in 0u32..512 {
                 let on = |bit: u32| bits & (1 << bit) != 0;
                 all.push(Features {
                     visibility: on(0),
@@ -396,6 +403,7 @@ mod tests {
                     limits_client: on(5),
                     pii: on(6),
                     tenant_events: on(7),
+                    capture: on(8),
                     server: others,
                     client: others,
                     sse: others,
@@ -480,6 +488,10 @@ mod tests {
                 "request_clock",
                 "show_record",
                 "sleeper",
+                "CaptureSpec",
+                "capture_on",
+                "Entered",
+                "capture_for",
             ] {
                 assert!(!out.contains(word), "{name}: `{word}`");
             }
