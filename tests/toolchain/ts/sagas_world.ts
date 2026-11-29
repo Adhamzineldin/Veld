@@ -307,7 +307,7 @@ export function answerOf(res: srv.veld.VeldResponse): srv.veldSagas.SagaAnswer {
   return { status: res.status, error: null, body: res.body === null ? null : (JSON.parse(res.body) as unknown) };
 }
 
-const RUNTIME = { services: { bookings: { url: 'http://bookings.test' }, payments: { url: 'http://payments.test' }, rooms: { url: 'http://rooms.test' } } };
+const RUNTIME = { services: { bookings: { url: 'http://bookings.test' } } };
 
 /** The fingerprint the runtime computes for the parameters of an endpoint. */
 export function fingerprintOf(endpoint: string, params: Record<string, unknown>): string {
