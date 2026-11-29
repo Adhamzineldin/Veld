@@ -2,7 +2,7 @@
 
 A rule is a statement about your data that must always be true. In Veld the contract states it, and the generated code enforces it on the server and checks it early in the client. You write it once.
 
-This guide uses the [`examples/bookings`](../../examples/bookings) project. It is a small hotel-booking service, and everything shown here runs. The full language is in [`spec/rules.md`](../../spec/rules.md).
+This guide uses the [`examples/bookings`](../../examples/bookings) project. It is a small hotel-booking service, and the first sections show its contract and code, which run. The sections on `@version`, `@idempotent`, derived fields and `@pii` use small contracts of their own, and are newer (see [what is not done](#what-is-not-done)). The full language is in [`spec/rules.md`](../../spec/rules.md).
 
 ## Why a rule lives in the contract
 
@@ -78,6 +78,7 @@ An incomplete draft is not invalid: until the user picks a departure, `endAfterS
 
 Some rules need more than the request. Booking a room depends on the room. An endpoint block can load that data and state its rules:
 
+<!-- excerpt: examples/bookings/contracts/bookings.veld -->
 ```veld
 post "/" createBooking(body: NewBooking) -> 201 Booking | RoomFull | RoomClosed {
   fact room: Room = body.roomId
@@ -154,6 +155,7 @@ This handler does not test the dates, the party size or whether the room is clos
 
 A cancelled booking must not become paid. Say which moves exist on the enum, and which move an endpoint makes:
 
+<!-- excerpt: examples/bookings/contracts/bookings.veld -->
 ```veld
 enum Status {
   pending,
@@ -192,6 +194,7 @@ post "/{id}/cancel" cancelBooking(id: uuid) -> 200 Booking {
 
 The examples state this. These two are in `examples/bookings/contracts/bookings.veld`:
 
+<!-- excerpt: examples/bookings/contracts/bookings.veld -->
 ```veld
 example "a paid booking cannot be paid again" {
   given booking = { guestId: "00000000-0000-4000-8000-0000000000aa", status: .paid, total: 179.00 }
@@ -240,6 +243,7 @@ Status.isFinal('refunded');     // true
 
 A policy says who may do something. It is written once and used by every endpoint that needs it:
 
+<!-- excerpt: examples/bookings/contracts/bookings.veld -->
 ```veld
 model User {
   id: uuid
@@ -278,6 +282,7 @@ service Bookings at "/bookings" {
 
 The examples show the three kinds of answer, and the order:
 
+<!-- excerpt: examples/bookings/contracts/bookings.veld -->
 ```veld
 example "another guest does not see it" {
   given booking = { guestId: "00000000-0000-4000-8000-0000000000aa" }
@@ -342,6 +347,7 @@ Say who may call every endpoint. `veld check` warns about an endpoint with no `@
 
 An `example` states what one call does:
 
+<!-- excerpt: examples/bookings/contracts/bookings.veld -->
 ```veld
 example "a room that sleeps two refuses three guests" {
   given room = { capacity: 2, closed: false }
@@ -387,7 +393,13 @@ The hook `onRuleViolation` also runs for rejected requests (`position: 'input'`)
 A new rule can reject requests that were fine yesterday. Write `@rollout(audit)` before it and it is only watched: the server evaluates it exactly where it would, reports every violation to `onRuleViolation` with the outcome `audited`, and lets the request go on as if the rule held. Nobody is rejected, and an audited violation never appears in a response.
 
 ```veld
+model Room {
+  id: uuid
+  capacity: int
+}
+
 model Booking {
+  roomId: uuid
   guests: int
 
   @rollout(audit)
@@ -395,7 +407,13 @@ model Booking {
     message "Parties of more than six need a call"
 }
 
+error RoomFull 409 {
+  capacity: int
+}
+
+@auth(none)
 service Bookings at "/bookings" {
+  /// Books a room.
   post "/" createBooking(body: Booking) -> 201 Booking | RoomFull {
     fact room: Room = body.roomId
     @rollout(audit)
@@ -499,7 +517,7 @@ A server with an `@idempotent` endpoint does not start without a store, and with
 createShelvesHandler(impl, {
   idempotency: {
     store: new veld.MemoryIdempotencyStore(),    // tests only: implement veld.IdempotencyStore over a table
-    caller: (principal) => (principal as User).id,
+    caller: (principal) => userId(principal),    // only when the endpoint has auth: who the key belongs to
   },
 });
 ```
@@ -548,7 +566,7 @@ example "a discount larger than the order is refused" {
 
 - **Nobody supplies a derived value.** A request may carry one, and the server drops it and computes its own, after the defaults and before the invariants, so a rule can read `total`. A value your handler returns is overwritten too: in the type a handler returns, a derived field is optional (`total?` in TypeScript, `null` in Java, any stand-in value in Rust) and whatever you put there is replaced. The handler receives the computed value.
 - A derived field may read other derived fields; a cycle is `E0960`. A derived field must be required and may not be `@readonly` or have `@example` (`E0961`). Its type must fit the expression. In an example a derived field is never written, except in the pattern after `ok` or an error.
-- A **client** keeps what the server sent and never recomputes it, because the server's contract may be newer. But every generated type has a function that computes the derived fields of a draft with the code the server runs, so a form can show `total` while the user types: `Order.derive(draft)` (`Order.derive(value)` in Java, in Rust the rules check `Order::check()` computes before it checks).
+- A **client** keeps what the server sent and never recomputes it, because the server's contract may be newer. But every generated type has a function that computes the derived fields of a draft with the code the server runs, so a form can show `total` while the user types: `Order.derive(draft)` in TypeScript and `Order.derive(value)` in Java, and `order.derive()` in Rust, which fills the fields of a value you own in place and returns the violations of the fields that failed.
 - If the expression fails (a division by zero, an overflow), the field is left out and one violation says `field total could not be computed`: `422` for a request, the output mode for a response. A rule that reads a field with no value is skipped, except an `allow`, which **fails closed**: a policy argument that cannot be evaluated is a denial.
 - The constraints of a derived field (`@min`, `@length`) are not checked, because nobody supplies the value. Write a rule to constrain it.
 - `veld diff` calls a changed expression possibly breaking, and a field that becomes derived possibly breaking where callers send the type, because what they send is now ignored without an error.
@@ -638,10 +656,10 @@ A browser can read this header from another origin only if the server sends `Acc
 
 ## What is not done
 
-Nothing in this guide has been run yet: the generated code and its tests are written and compile, and the whole suite is run once at the end. Specifically:
+The sections on `@version`, `@idempotent`, derived fields and `@pii` describe generated code and tests that are written and compile; they have **not been run yet**, and the whole suite is run once at the end. Specifically:
 
 - **`@version`, `@idempotent` and derived fields** are generated by the Node, Java and Rust generators, and their vectors are still stored under a `.pending` name. The fingerprint of an idempotent request, where a value has several spellings, is held to 115 shared goldens that have never been compared across the three generators.
-- **Generators.** Everything in this guide is enforced by the TypeScript client and the Node server, by Java (client, JDK server and Spring) and by Rust (client and axum server). A generator that cannot enforce a rule, a plugin for example, stops with error `E0801`. It never generates code that ignores a rule. WebSocket endpoints with endpoint rules are refused by every server target (`E0801`).
+- **Generators.** Everything in this guide is enforced by the TypeScript client and the Node server, by Java (client, JDK server and Spring) and by Rust (client and axum server). A generator that cannot enforce a rule, a plugin for example, stops with error `E0801`. It never generates code that ignores a rule.
 - **Events** are in [their own guide](events.md).
 - Mutation of the database stays yours: a handler writes conditionally for `@version` and for a transition, and nothing here is a transaction.
 

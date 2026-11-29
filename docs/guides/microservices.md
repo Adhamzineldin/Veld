@@ -167,6 +167,7 @@ Types and errors used by several services belong in a **library**:
 [library]
 ```
 
+<!-- excerpt: examples/library-package/contracts/orders/orders.veld -->
 ```veld
 // contracts/orders/orders.veld
 use common:errors.{PlanLimitReached, Unavailable}
