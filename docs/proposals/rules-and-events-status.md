@@ -22,6 +22,12 @@ Branch `feat/rules-and-events`. The plan is `rules-and-events.md`; the normative
 
 ## Existing snapshots that changed (owner: please look)
 
+- **The test run (29 Nov, from tag `run1-start`):** 41 snapshots from before the branch changed, all in the three generators' `snapshots.rs` and `streaming.rs` suites (13 Java, 14 Node, 13 Rust) plus `tests/conformance/e0601_unknown_annotation`. The main session read every difference. The causes:
+  - The runtime config (`spec/runtime-config.md`): file lists gain `runtime.ts` (Node, replacing `clients.ts`), `runtimeconfig/*` (Java), `src/runtime_config.rs` and `src/veld/config.rs` (Rust). Client constructors require their options and lose the `VELD_<SERVICE>_URL` fallback. Server entries take the runtime config, and the output mode leaves the hooks.
+  - Platform P4 part 1 (`spec/platform.md`): runtime messages no longer repeat a value (`unknown Status`, `invalid <kind>`).
+  - The help of `E0601` on a field lists `@version`.
+  - Two Java snapshots lost only their `assertion_line` header.
+
 - Commit `be05daf` (`ir_version` 1.0 to 1.1): 20 conformance snapshots, 5 OpenAPI snapshots (`x-veld-ir-version`) and the 4 example `veld.lock.ir.json` files each changed by exactly their version line. No generated source file changed. The new prelude error `InvalidTransition` changed no stored file, because a declaration appears in the IR only when a contract reaches it.
 - Policies (commits `f6acf79` to `9924791`): the conformance case `e0003_endpoint_later_phases` and its snapshot were removed, because it asserted that `allow` is "not supported yet" and `allow` now is. No other snapshot from before the branch changed or was renamed. `e0952_example_value_mismatch` keeps a help line that mentions "principals arrive with policies", now out of date, so that its snapshot stays byte-identical; correcting the wording changes that one snapshot.
 
