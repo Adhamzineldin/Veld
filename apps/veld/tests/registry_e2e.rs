@@ -2,8 +2,14 @@
 //! from `registry/`, and the real `veld` binary doing login, publish, add, check, generate,
 //! and the tamper checks.
 //!
-//! Needs `go` and the PostgreSQL server binaries (`VELD_PG_BIN`, else the default install path).
-//! Without them the test is skipped with a message, unless `VELD_REQUIRE_TOOLCHAINS=1`.
+//! Needs `go` and a PostgreSQL server, in one of two ways:
+//!
+//! * `VELD_PG_URL`: the admin DSN of a running server (for example a container, see
+//!   `docs/guides/testing.md`). Each test creates a database of its own with a random name through
+//!   `psql`, hands its DSN to the registry and drops it when the stack is dropped. No `initdb`.
+//! * else the server binaries (`VELD_PG_BIN`, else the default install path): a throwaway cluster.
+//!
+//! With neither, the test is skipped with a message, unless `VELD_REQUIRE_TOOLCHAINS=1`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
@@ -53,8 +59,79 @@ fn free_port() -> u16 {
         .port()
 }
 
+/// The admin DSN of a running server (`VELD_PG_URL`), when one is given.
+fn pg_url() -> Option<String> {
+    std::env::var("VELD_PG_URL").ok().filter(|v| !v.is_empty())
+}
+
+/// `url` with its database name replaced (`postgres://u:p@h:5432/db?x=y` -> `.../name?x=y`).
+fn with_database(url: &str, name: &str) -> String {
+    let (base, query) = url.split_once('?').map_or((url, ""), |(b, q)| (b, q));
+    let authority_start = base.find("://").map_or(0, |i| i + 3);
+    let end = base[authority_start..]
+        .find('/')
+        .map_or(base.len(), |i| authority_start + i);
+    let query = if query.is_empty() {
+        String::new()
+    } else {
+        format!("?{query}")
+    };
+    format!("{}/{name}{query}", &base[..end])
+}
+
+/// Runs one SQL statement against `dsn` with `psql`.
+fn psql(dsn: &str, sql: &str) -> std::io::Result<std::process::Output> {
+    Command::new("psql")
+        .args(["-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", dsn, "-c", sql])
+        .stdin(Stdio::null())
+        .output()
+}
+
+/// A database of this test's own on a running server, dropped with the guard.
+struct OwnDatabase {
+    admin: String,
+    name: String,
+}
+
+impl OwnDatabase {
+    fn create(admin: &str) -> OwnDatabase {
+        let name = format!(
+            "veld_e2e_{}_{:x}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        );
+        let out = psql(admin, &format!("CREATE DATABASE {name}"))
+            .unwrap_or_else(|e| panic!("VELD_PG_URL is set but psql could not run: {e}"));
+        assert!(
+            out.status.success(),
+            "CREATE DATABASE failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        OwnDatabase {
+            admin: admin.to_string(),
+            name,
+        }
+    }
+
+    fn dsn(&self) -> String {
+        with_database(&self.admin, &self.name)
+    }
+}
+
+impl Drop for OwnDatabase {
+    fn drop(&mut self) {
+        let _ = psql(
+            &self.admin,
+            &format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name),
+        );
+    }
+}
+
 /// Everything that must be torn down, whatever happens in the test.
 struct Env {
+    own_db: Option<OwnDatabase>,
     pg_bin: PathBuf,
     pg_data: PathBuf,
     pg_started: bool,
@@ -211,12 +288,13 @@ struct Stack {
 
 /// Starts the stack; `None` when `go` or PostgreSQL is missing (unless they are required).
 fn start_stack() -> Option<Stack> {
-    let pg = pg_bin();
-    if !have_go() || pg.is_none() {
+    let url = pg_url();
+    let pg = if url.is_some() { None } else { pg_bin() };
+    if !have_go() || (url.is_none() && pg.is_none()) {
         let why = format!(
-            "go on PATH: {}, PostgreSQL binaries (VELD_PG_BIN): {}",
+            "go on PATH: {}, PostgreSQL (VELD_PG_URL or the binaries, VELD_PG_BIN): {}",
             have_go(),
-            pg.is_some()
+            url.is_some() || pg.is_some()
         );
         assert!(!require(), "VELD_REQUIRE_TOOLCHAINS=1 but {why}");
         eprintln!("SKIPPED registry e2e ({why})");
@@ -225,7 +303,8 @@ fn start_stack() -> Option<Stack> {
     let work = tempdir().unwrap();
     let work_path = work.path().to_path_buf();
     let mut env = Env {
-        pg_bin: pg.unwrap(),
+        own_db: None,
+        pg_bin: pg.unwrap_or_default(),
         pg_data: work_path.join("pgdata"),
         pg_started: false,
         registry: None,
@@ -243,13 +322,20 @@ fn start_stack() -> Option<Stack> {
     );
 
     // 2. A throwaway PostgreSQL cluster on a free port, trust auth on localhost only.
-    let pg_port = free_port();
-    start_postgres(&mut env, &work_path, pg_port);
+    let dsn = if let Some(admin) = &url {
+        let db = OwnDatabase::create(admin);
+        let dsn = db.dsn();
+        env.own_db = Some(db);
+        dsn
+    } else {
+        let pg_port = free_port();
+        start_postgres(&mut env, &work_path, pg_port);
+        format!("postgres://veld@127.0.0.1:{pg_port}/veldtest?sslmode=disable")
+    };
 
     // 3. The registry on a free port.
     let port = free_port();
     let base = format!("http://127.0.0.1:{port}");
-    let dsn = format!("postgres://veld@127.0.0.1:{pg_port}/veldtest?sslmode=disable");
     let mut cmd = Command::new(&registry_bin);
     cmd.args(["--addr", &format!("127.0.0.1:{port}"), "--dsn", &dsn])
         .args(["--secret", "e2e-test-secret-0123456789abcdef", "--storage"])

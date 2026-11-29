@@ -63,3 +63,22 @@ docker run -p 8080:8080 -v veld-data:/data \
 ```bash
 go vet ./... && go test ./...
 ```
+
+The end-to-end test (`apps/veld/tests/registry_e2e.rs`, the tests named `*_against_the_real_registry`)
+builds this server and drives the real `veld` binary against it. It needs `go` and PostgreSQL, in
+one of two ways:
+
+```bash
+# 1. A running server, for example a container. The test needs `psql` on the PATH. It creates a
+#    database of its own with a random name for each test and drops it afterwards.
+docker run -d --name veld-postgres -p 55432:5432 \
+  -e POSTGRES_USER=veld -e POSTGRES_PASSWORD=veld -e POSTGRES_DB=veld postgres:17-alpine
+VELD_PG_URL='postgres://veld:veld@127.0.0.1:55432/veld?sslmode=disable' \
+  cargo test -p veld --test registry_e2e
+
+# 2. The server binaries (initdb, pg_ctl): the test starts a throwaway cluster itself.
+VELD_PG_BIN=/usr/lib/postgresql/17/bin cargo test -p veld --test registry_e2e
+```
+
+With neither, the tests skip with a message; with `VELD_REQUIRE_TOOLCHAINS=1` they fail instead.
+The admin role needs `CREATEDB`.
