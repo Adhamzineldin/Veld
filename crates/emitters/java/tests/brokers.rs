@@ -203,11 +203,90 @@ fn build(work: &Path, class_path: &str) {
 
 fn java(work: &Path, class_path: &str, class: &str) -> Output {
     let sep = if cfg!(windows) { ";" } else { ":" };
-    Command::new("java")
-        .args(["-cp", &format!("classes{sep}{class_path}"), class])
-        .current_dir(work)
-        .output()
-        .unwrap()
+    output_within(
+        Command::new("java")
+            .args(["-cp", &format!("classes{sep}{class_path}"), class])
+            .current_dir(work),
+        class,
+        PROGRAM_LIMIT,
+    )
+}
+
+/// The longest a broker program runs. A program that waits on a broker for ever is a failure
+/// that shows what it printed, not a test that never ends.
+const PROGRAM_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Runs `cmd` like `output()`, but kills it after `limit` and fails with what it had written.
+fn output_within(cmd: &mut Command, what: &str, limit: std::time::Duration) -> Output {
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut readers = Vec::new();
+    for pipe in [
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    ] {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            let _ = tx.send(bytes);
+        });
+        readers.push(rx);
+    }
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if start.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    // After a kill a grandchild may still hold a pipe: wait a few seconds for it, not for ever.
+    let wait = if status.is_some() {
+        Duration::from_secs(60)
+    } else {
+        Duration::from_secs(5)
+    };
+    let stderr = readers
+        .pop()
+        .and_then(|r| r.recv_timeout(wait).ok())
+        .unwrap_or_default();
+    let stdout = readers
+        .pop()
+        .and_then(|r| r.recv_timeout(wait).ok())
+        .unwrap_or_default();
+    let Some(status) = status else {
+        panic!(
+            "{what} did not end within {} s and was killed\nstdout:\n{}\nstderr:\n{}",
+            limit.as_secs(),
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr)
+        );
+    };
+    Output {
+        status,
+        stdout,
+        stderr,
+    }
 }
 
 /// The broker named by `variable`, or `None` when it is not set (a failure with
