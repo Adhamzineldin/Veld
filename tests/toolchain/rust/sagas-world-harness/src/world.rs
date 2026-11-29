@@ -63,6 +63,9 @@ pub struct World {
     steps: Vec<String>,
     now: Arc<AtomicI64>,
     data: MemorySagaStore,
+    /// The claims of the process that is alive: a process that dies takes its claims with it (its
+    /// leases lapse), so a restart forgets them without moving the clock.
+    claims: Mutex<BTreeMap<String, (String, i64)>>,
     inner: Mutex<Inner>,
     crashed: Notify,
 }
@@ -112,6 +115,7 @@ impl World {
             steps,
             now,
             data: MemorySagaStore::with_clock(move || clock.load(Ordering::SeqCst)),
+            claims: Mutex::new(BTreeMap::new()),
             inner: Mutex::new(inner),
             crashed: Notify::new(),
         })
@@ -132,8 +136,22 @@ impl World {
         std::future::pending::<Infallible>().await
     }
 
-    /// The process is started again: the clock moves on.
+    /// `claim` of the store: one orchestrator holds a saga until its lease ends, and the same
+    /// orchestrator renews it.
+    fn claim(&self, id: &str, owner: &str, until_ms: i64) -> bool {
+        let mut claims = self.claims.lock().unwrap();
+        if let Some((holder, until)) = claims.get(id) {
+            if holder != owner && *until > self.now() {
+                return false;
+            }
+        }
+        claims.insert(id.to_string(), (owner.to_string(), until_ms));
+        true
+    }
+
+    /// The process is started again: the clock moves on, and the claims of the process that died lapse.
     fn restart(&self) {
+        self.claims.lock().unwrap().clear();
         let down = {
             let mut inner = self.inner.lock().unwrap();
             inner.restarts += 1;
@@ -395,7 +413,7 @@ impl SagaStore for View {
         owner: &'a str,
         until_ms: i64,
     ) -> impl Future<Output = Result<bool, Error>> + Send + 'a {
-        std::future::ready(self.world.data.claim_now(id, owner, until_ms))
+        std::future::ready(Ok(self.world.claim(id, owner, until_ms)))
     }
 }
 

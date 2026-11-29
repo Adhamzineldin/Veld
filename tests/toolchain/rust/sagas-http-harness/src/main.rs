@@ -193,8 +193,8 @@ async fn dropped_request() {
     }
     let id = saga_id(Some("alice"), "k-1");
     assert_eq!(r.store.load_now(&id).unwrap().unwrap().status, SagaStatus::Running);
-    // An interval `resume` in the same process, over the same store object, leaves it alone: the
-    // task that runs it is marked, however its request ended. Nothing is called again.
+    // An interval `resume` in the same process leaves it alone: the task that runs it holds the
+    // claim, however its request ended. Nothing is called again.
     let report = resume_shop_sagas(&r.same_process(), &ResumeOptions::default()).await.unwrap();
     assert!(report.resumed.is_empty() && report.skipped == 1, "{report:?}");
     assert_eq!(r.ledger.seen.lock().unwrap().len(), 1, "no second hold");

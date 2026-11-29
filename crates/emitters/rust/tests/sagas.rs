@@ -149,6 +149,12 @@ fn the_generated_names_are_the_ones_of_the_spec() {
         "veld::sagas::SagaStepPlan { name: \"confirm\", undo: false },",
         "pub struct CheckoutSagas<'h, H>(pub &'h H);",
         "pub async fn resume_checkout_sagas<H: CheckoutHooks>(hooks: &H, options: &veld::sagas::ResumeOptions)",
+        // The arguments of a call are built by a function of their own, before anything is sent
+        // (`spec/platform.md` 18.1 item 13), and the host builds them for the orchestrator to check.
+        "fn saga3_step1_call_build(saga_state: &veld::sagas::SagaState, saga_key: &str) -> Result<crate::clients::payments::checkout::payments_client::ChargeRequest, veld::Error>",
+        "let saga_request = saga3_step1_call_build(saga_state, saga_key)?;",
+        "fn build(&self, plan: usize, step: usize, undo: bool, state: &veld::sagas::SagaState, key: &str) -> Result<(), veld::Error>",
+        "(3, 1, true) => saga3_step1_undo_build(state, key).map(|_request| ()),",
         "\"idempotency_key\"",
     ] {
         assert!(plans.contains(word), "{word}");

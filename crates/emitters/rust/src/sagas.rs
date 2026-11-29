@@ -585,19 +585,19 @@ fn write_one(
     } else {
         format!("veld::sagas::outcome_unit({invoke})")
     };
+    let name = call_name(one.saga_index, one.step, undo);
     w.line(format!(
-        "/// The {} of step `{}` of `{}`: `{}.{}`.",
+        "/// The request of the {} of step `{}` of `{}`: its arguments are built before anything is sent, and a",
         if undo { "compensation" } else { "call" },
         step.name,
         one.ep.name,
-        target.svc.name,
-        target.ep.name
     ));
+    w.line(
+        "/// call whose arguments cannot be built is never made (`spec/platform.md` 18.1 item 13).",
+    );
     w.line(ALLOW);
     w.open(format!(
-        "async fn {}<T: veld::client::Transport>(saga_clients: &{}<T>, saga_state: &veld::sagas::SagaState, saga_key: &str) -> Result<serde_json::Value, veld::Error>",
-        call_name(one.saga_index, one.step, undo),
-        clients_type(ctx.tree)
+        "fn {name}_build(saga_state: &veld::sagas::SagaState, saga_key: &str) -> Result<{request}, veld::Error>"
     ));
     if uses_rules {
         w.line("use veld::rules as vr;");
@@ -616,8 +616,23 @@ fn write_one(
         "saga_args.insert({}.to_string(), serde_json::Value::String(saga_key.to_string()));",
         lit(KEY_PARAM)
     ));
+    w.line("veld::sagas::request(saga_args)");
+    w.close().blank();
     w.line(format!(
-        "let saga_request: {request} = veld::sagas::request(saga_args)?;"
+        "/// The {} of step `{}` of `{}`: `{}.{}`.",
+        if undo { "compensation" } else { "call" },
+        step.name,
+        one.ep.name,
+        target.svc.name,
+        target.ep.name
+    ));
+    w.line(ALLOW);
+    w.open(format!(
+        "async fn {name}<T: veld::client::Transport>(saga_clients: &{}<T>, saga_state: &veld::sagas::SagaState, saga_key: &str) -> Result<serde_json::Value, veld::Error>",
+        clients_type(ctx.tree)
+    ));
+    w.line(format!(
+        "let saga_request = {name}_build(saga_state, saga_key)?;"
     ));
     w.line(result);
     w.close().blank();
@@ -681,6 +696,26 @@ fn write_host(
     w.close().blank();
     w.open("fn time(&self) -> &dyn veld::sagas::SagaTime");
     w.line("self.0.saga_time()");
+    w.close().blank();
+    w.open("fn build(&self, plan: usize, step: usize, undo: bool, state: &veld::sagas::SagaState, key: &str) -> Result<(), veld::Error>");
+    w.open("match (plan, step, undo)");
+    for (si, ep) in sagas {
+        let Some(saga) = &ep.saga else { continue };
+        for (i, step) in saga.steps.iter().enumerate() {
+            w.line(format!(
+                "({si}, {i}, false) => {}_build(state, key).map(|_request| ()),",
+                call_name(*si, i, false)
+            ));
+            if step.compensate.is_some() {
+                w.line(format!(
+                    "({si}, {i}, true) => {}_build(state, key).map(|_request| ()),",
+                    call_name(*si, i, true)
+                ));
+            }
+        }
+    }
+    w.line("_ => Err(veld::Error::other(\"not a step of a saga\")),");
+    w.close();
     w.close().blank();
     w.open("fn call<'a>(&'a self, plan: usize, step: usize, undo: bool, state: &'a veld::sagas::SagaState, key: &'a str) -> impl std::future::Future<Output = Result<serde_json::Value, veld::Error>> + Send + 'a");
     w.line("let clients = self.0.saga_clients();");

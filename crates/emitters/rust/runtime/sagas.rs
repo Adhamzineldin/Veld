@@ -434,6 +434,16 @@ pub trait SagaHost: Send + Sync {
 
     fn time(&self) -> &dyn SagaTime;
 
+    /// Builds the request of the call of step `step` of plan `plan` (its compensation when `undo`)
+    /// from the saved parameters and the values of the steps that answered, and drops it. `Err` when
+    /// an argument cannot be built (an evaluation error such as a division by zero, a value that does
+    /// not fit its type): the step then fails at once and no call is made. Building is pure, so
+    /// [`SagaHost::call`] builds the same request again for each attempt.
+    ///
+    /// # Errors
+    /// When the request cannot be built.
+    fn build(&self, plan: usize, step: usize, undo: bool, state: &SagaState, key: &str) -> Result<(), Error>;
+
     /// Makes the call of step `step` of plan `plan` (its compensation when `undo`) with the key
     /// `key`, through the clients the application gave. `Ok` is the wire value of the success body
     /// (`null` for none).
@@ -567,6 +577,23 @@ enum Outcome {
     Declared(SagaStepError),
     /// No answer arrived in time. `attempted` is false when no call was made at all.
     Gave { attempted: bool },
+    /// An argument of the call cannot be built: no call was made, and none will be.
+    Unbuilt,
+}
+
+/// Why an orchestrator stops before the saga is over.
+enum Halt {
+    /// The claim on the saga was refused: another orchestrator runs it, so this one saves nothing
+    /// more and makes no further call.
+    Lost,
+    /// The store failed, or a state could not be saved.
+    Failed(Error),
+}
+
+impl From<Error> for Halt {
+    fn from(err: Error) -> Halt {
+        Halt::Failed(err)
+    }
 }
 
 /// What one attempt came to.
@@ -591,38 +618,44 @@ fn classify(err: Error) -> Tried {
     }
 }
 
-/// The ids this process is running, by the address of the store object: an interval `resume` in
-/// the same process leaves them alone.
-static LIVE: Mutex<BTreeSet<(usize, String)>> = Mutex::new(BTreeSet::new());
+/// The sagas a resumer of this process is running, by the name it claims under and the saga id: a
+/// second `resume` of the same name (an interval that fires while the first still runs) leaves them
+/// alone, which the claim cannot do, because it is granted again to the owner that holds it. The
+/// mark does not depend on the store object: one name is one orchestrator, whatever it runs on.
+static LIVE: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
 
-/// Marks an id as running in this process until it is dropped. A run whose future is dropped, or
-/// that ends any other way, is no longer marked.
+/// Marks a saga as run by `owner` in this process until it is dropped. A run whose future is
+/// dropped, or that ends any other way, is no longer marked.
 struct Live {
-    store: usize,
+    owner: String,
     id: String,
 }
 
 impl Live {
-    fn mark<S: SagaStore>(store: &S, id: &str) -> Live {
-        let store = std::ptr::addr_of!(*store) as usize;
-        if let Ok(mut set) = LIVE.lock() {
-            set.insert((store, id.to_string()));
-        }
-        Live { store, id: id.to_string() }
-    }
-
-    fn is_marked<S: SagaStore>(store: &S, id: &str) -> bool {
-        let store = std::ptr::addr_of!(*store) as usize;
-        LIVE.lock().is_ok_and(|set| set.contains(&(store, id.to_string())))
+    /// `None` when `owner` already runs the saga here.
+    fn enter(owner: &str, id: &str) -> Option<Live> {
+        let mut set = LIVE.lock().ok()?;
+        set.insert((owner.to_string(), id.to_string())).then(|| Live { owner: owner.to_string(), id: id.to_string() })
     }
 }
 
 impl Drop for Live {
     fn drop(&mut self) {
         if let Ok(mut set) = LIVE.lock() {
-            set.remove(&(self.store, std::mem::take(&mut self.id)));
+            set.remove(&(std::mem::take(&mut self.owner), std::mem::take(&mut self.id)));
         }
     }
+}
+
+/// How long a claim lasts when the orchestrator that starts a saga holds it, in milliseconds. A
+/// resumer takes the lease of its [`ResumeOptions`].
+const DEFAULT_LEASE_MS: i64 = 60_000;
+
+static OWNERS: AtomicU64 = AtomicU64::new(0);
+
+/// A name no other orchestrator of this process has.
+fn new_owner() -> String {
+    format!("saga-{}-{}", std::process::id(), OWNERS.fetch_add(1, Ordering::Relaxed))
 }
 
 struct Run<'a, H: SagaHost> {
@@ -633,6 +666,10 @@ struct Run<'a, H: SagaHost> {
     state: SagaState,
     /// True from a restart until the forward steps are looked at again.
     restarted: bool,
+    /// The name this orchestrator holds the claim of the saga under.
+    owner: String,
+    /// How long a claim lasts, in milliseconds.
+    lease_ms: i64,
 }
 
 impl<H: SagaHost> Run<'_, H> {
@@ -642,6 +679,17 @@ impl<H: SagaHost> Run<'_, H> {
 
     async fn save(&self) -> Result<(), Error> {
         self.host.store().save(&self.state).await
+    }
+
+    /// Takes or renews the claim of the saga for one lease: `Halt::Lost` when another orchestrator
+    /// holds it, after which this one makes no call and saves nothing.
+    async fn claim(&self) -> Result<(), Halt> {
+        let until = self.now().saturating_add(self.lease_ms);
+        if self.host.store().claim(&self.state.id, &self.owner, until).await? {
+            Ok(())
+        } else {
+            Err(Halt::Lost)
+        }
     }
 
     fn key(&self, step: usize, undo: bool) -> String {
@@ -660,23 +708,28 @@ impl<H: SagaHost> Run<'_, H> {
 
     /// Calls until it answers or the clock reaches `window_end`. After a call that got no answer
     /// the orchestrator waits 200 ms, then twice as long, up to 5 s; the wait is not cut at the end
-    /// of the window, a call in flight is.
-    async fn attempt(&self, step: usize, undo: bool, window_end: i64) -> Outcome {
+    /// of the window, a call in flight is. The arguments are built before the first attempt (a call
+    /// that cannot be built is never made), and the claim is renewed before every call.
+    async fn attempt(&self, step: usize, undo: bool, window_end: i64) -> Result<Outcome, Halt> {
         let key = self.key(step, undo);
+        if self.host.build(self.plan_ix, step, undo, &self.state, &key).is_err() {
+            return Ok(Outcome::Unbuilt);
+        }
         let mut delay = BACKOFF_START_MS;
         let mut attempted = false;
         while self.now() < window_end {
+            self.claim().await?;
             attempted = true;
             match self.try_call(step, undo, &key, window_end - self.now()).await {
-                Tried::Late => return Outcome::Gave { attempted },
-                Tried::Answer(outcome) => return outcome,
+                Tried::Late => return Ok(Outcome::Gave { attempted }),
+                Tried::Answer(outcome) => return Ok(outcome),
                 Tried::None => {
                     self.host.time().sleep(u64::try_from(delay).unwrap_or(0)).await;
                     delay = (delay * 2).min(BACKOFF_MAX_MS);
                 }
             }
         }
-        Outcome::Gave { attempted }
+        Ok(Outcome::Gave { attempted })
     }
 
     fn failure_answer(&self, compensated: bool) -> SagaAnswer {
@@ -716,8 +769,8 @@ impl<H: SagaHost> Run<'_, H> {
 
     /// Runs the call of step `i`. `false` when the step failed and the saga now compensates, or the
     /// saga is over.
-    async fn run_step(&mut self, step: usize) -> Result<bool, Error> {
-        let got = self.attempt(step, false, self.state.deadline).await;
+    async fn run_step(&mut self, step: usize) -> Result<bool, Halt> {
+        let got = self.attempt(step, false, self.state.deadline).await?;
         match got {
             Outcome::Ok(value) => {
                 let held = &mut self.state.steps[step];
@@ -739,24 +792,31 @@ impl<H: SagaHost> Run<'_, H> {
                 self.fail_step(step, status, None).await?;
                 Ok(false)
             }
+            Outcome::Unbuilt => {
+                // Nothing was sent, so there is nothing to learn and nothing to undo: the step failed.
+                self.fail_step(step, SagaStepStatus::Failed, None).await?;
+                Ok(false)
+            }
         }
     }
 
-    async fn forward(&mut self) -> Result<(), Error> {
+    async fn forward(&mut self) -> Result<(), Halt> {
         if std::mem::take(&mut self.restarted) && self.now() >= self.state.deadline {
             // A saga that was down past its deadline fails at the step that was running: it may have been called.
             let at = self.state.steps.iter().position(|s| s.status == SagaStepStatus::Pending);
-            return match at {
-                None => self.complete().await,
-                Some(i) => self.fail_step(i, SagaStepStatus::Unknown, None).await,
-            };
+            match at {
+                None => self.complete().await?,
+                Some(i) => self.fail_step(i, SagaStepStatus::Unknown, None).await?,
+            }
+            return Ok(());
         }
         for i in 0..self.plan.steps.len() {
             if self.state.steps[i].status == SagaStepStatus::Pending && !self.run_step(i).await? {
                 return Ok(());
             }
         }
-        self.complete().await
+        self.complete().await?;
+        Ok(())
     }
 
     /// The saga needs a person: it is `stuck`, and the hook is called.
@@ -770,12 +830,13 @@ impl<H: SagaHost> Run<'_, H> {
 
     /// Repeats the call of a step that got no answer, with the same key, to learn what it did.
     /// `false` when the saga is stuck.
-    async fn learn(&mut self, step: usize) -> Result<bool, Error> {
+    async fn learn(&mut self, step: usize) -> Result<bool, Halt> {
         let window = self.now().saturating_add(self.plan.timeout_ms);
-        let got = self.attempt(step, false, window).await;
+        let got = self.attempt(step, false, window).await?;
         let held = &mut self.state.steps[step];
         match got {
-            Outcome::Gave { .. } => {
+            // No answer, or a call that cannot be built: what the step did stays unknown.
+            Outcome::Gave { .. } | Outcome::Unbuilt => {
                 self.stick().await?;
                 return Ok(false);
             }
@@ -793,12 +854,12 @@ impl<H: SagaHost> Run<'_, H> {
     }
 
     /// Runs the compensation of step `i`, if it has one. `false` when the saga is stuck.
-    async fn undo(&mut self, step: usize) -> Result<bool, Error> {
+    async fn undo(&mut self, step: usize) -> Result<bool, Halt> {
         if !self.plan.steps[step].undo {
             return Ok(true);
         }
         let window = self.now().saturating_add(self.plan.timeout_ms);
-        if let Outcome::Ok(_) = self.attempt(step, true, window).await {
+        if let Outcome::Ok(_) = self.attempt(step, true, window).await? {
             self.state.steps[step].status = SagaStepStatus::Undone;
             self.save().await?;
             Ok(true)
@@ -808,7 +869,7 @@ impl<H: SagaHost> Run<'_, H> {
         }
     }
 
-    async fn compensate(&mut self) -> Result<(), Error> {
+    async fn compensate(&mut self) -> Result<(), Halt> {
         for i in (0..self.plan.steps.len()).rev() {
             if self.state.steps[i].status == SagaStepStatus::Unknown && !self.learn(i).await? {
                 return Ok(());
@@ -819,10 +880,11 @@ impl<H: SagaHost> Run<'_, H> {
         }
         self.state.answer = Some(self.failure_answer(true));
         self.state.status = SagaStatus::Compensated;
-        self.save().await
+        self.save().await?;
+        Ok(())
     }
 
-    async fn drive(&mut self) -> Result<(), Error> {
+    async fn drive(&mut self) -> Result<(), Halt> {
         loop {
             match self.state.status {
                 SagaStatus::Running => self.forward().await?,
@@ -906,9 +968,19 @@ pub async fn start<H: SagaHost>(host: &H, set: &'static SagaSet, endpoint: usize
             Some(_) | None => Reply::Conflict(Conflict::Running),
         });
     }
-    let _live = Live::mark(host.store(), &state.id);
-    let mut run = Run { host, set, plan_ix, plan, state, restarted: false };
-    run.drive().await?;
+    // The orchestrator that starts a saga claims it right after `create`, under a name of its own: a
+    // resumer that listed the saga meanwhile and won the claim runs it, and this request is told the
+    // saga is still running.
+    let mut run = Run { host, set, plan_ix, plan, state, restarted: false, owner: new_owner(), lease_ms: DEFAULT_LEASE_MS };
+    let driven = match run.claim().await {
+        Ok(()) => run.drive().await,
+        Err(halt) => Err(halt),
+    };
+    match driven {
+        Ok(()) => {}
+        Err(Halt::Lost) => return Ok(Reply::Conflict(Conflict::Running)),
+        Err(Halt::Failed(err)) => return Err(err),
+    }
     match run.state.answer.take() {
         Some(answer) => Ok(Reply::Answer { answer, replayed: false }),
         None => Err(Error::other("the saga ended without an answer")),
@@ -922,9 +994,13 @@ pub async fn start<H: SagaHost>(host: &H, set: &'static SagaSet, endpoint: usize
 /// What `resume` is told.
 #[derive(Debug, Clone)]
 pub struct ResumeOptions {
-    /// The name a resumer claims sagas under. Default: one of its own.
+    /// The name a resumer claims sagas under. Default: one of its own. A name stands for one
+    /// orchestrator: two resumers that run at the same time must not share one in a process (the
+    /// second leaves the sagas of the first alone) or across processes (the store grants the claim
+    /// again to the owner that holds it).
     pub owner: Option<String>,
-    /// How long a resumer keeps a saga it claimed, in milliseconds. Default 60000.
+    /// How long a claim lasts, in milliseconds; the orchestrator renews it before every call.
+    /// Default 60000.
     pub lease_ms: i64,
     /// How many unfinished sagas one `resume` asks the store for. Default 100.
     pub batch: usize,
@@ -941,12 +1017,10 @@ impl Default for ResumeOptions {
 pub struct ResumeReport {
     /// The ids of the sagas this call went on with, in the order of the store.
     pub resumed: Vec<String>,
-    /// How many unfinished sagas it left alone: another process claimed them, this one runs them,
-    /// no plan knows them, or they ended while it waited.
+    /// How many unfinished sagas it left alone: another orchestrator holds them (or took them over
+    /// while this one ran them), no plan knows them, or they ended while it waited.
     pub skipped: usize,
 }
-
-static OWNERS: AtomicU64 = AtomicU64::new(0);
 
 /// Asks the store for the sagas that are `running` or `compensating`, claims each, and goes on
 /// where the saved state ends: a `running` saga before its deadline repeats the step that has no
@@ -956,10 +1030,7 @@ static OWNERS: AtomicU64 = AtomicU64::new(0);
 /// # Errors
 /// When the store fails, or a saga it went on with could not be saved.
 pub async fn resume<H: SagaHost>(host: &H, set: &'static SagaSet, options: &ResumeOptions) -> Result<ResumeReport, Error> {
-    let owner = options
-        .owner
-        .clone()
-        .unwrap_or_else(|| format!("saga-{}-{}", std::process::id(), OWNERS.fetch_add(1, Ordering::Relaxed)));
+    let owner = options.owner.clone().unwrap_or_else(new_owner);
     let mut report = ResumeReport::default();
     for listed in host.store().unfinished(options.batch).await? {
         let Some(plan_ix) = set.plan_of_operation(&listed.operation) else {
@@ -967,20 +1038,28 @@ pub async fn resume<H: SagaHost>(host: &H, set: &'static SagaSet, options: &Resu
             continue;
         };
         let plan = &set.plans[plan_ix];
+        // The mark is taken before the first await of this saga, and kept until it is dropped.
+        let Some(_live) = Live::enter(&owner, &listed.id).filter(|_| listed.steps.len() == plan.steps.len()) else {
+            report.skipped += 1;
+            continue;
+        };
         let until = host.time().now_ms().saturating_add(options.lease_ms);
-        let free = listed.steps.len() == plan.steps.len()
-            && !Live::is_marked(host.store(), &listed.id)
-            && host.store().claim(&listed.id, &owner, until).await?;
-        // What was listed may have moved on while the claim was waited for: go on from the store.
-        let held = if free { host.store().load(&listed.id).await? } else { None };
+        let claimed = host.store().claim(&listed.id, &owner, until).await?;
+        // What was listed may have moved on, and the listing may be old: the saga is read again after
+        // the claim, and one that has ended is left alone.
+        let held = if claimed { host.store().load(&listed.id).await? } else { None };
         let Some(state) = held.filter(|s| !s.status.is_final()) else {
             report.skipped += 1;
             continue;
         };
-        let _live = Live::mark(host.store(), &state.id);
-        report.resumed.push(state.id.clone());
-        let mut run = Run { host, set, plan_ix, plan, state, restarted: true };
-        run.drive().await?;
+        let id = state.id.clone();
+        let mut run = Run { host, set, plan_ix, plan, state, restarted: true, owner: owner.clone(), lease_ms: options.lease_ms };
+        match run.drive().await {
+            Ok(()) => report.resumed.push(id),
+            // Another orchestrator took the saga over while this one ran it.
+            Err(Halt::Lost) => report.skipped += 1,
+            Err(Halt::Failed(err)) => return Err(err),
+        }
     }
     Ok(report)
 }
