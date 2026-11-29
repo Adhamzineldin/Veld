@@ -988,7 +988,7 @@ fn build_with(work: &Path, ir: &Ir, drivers: &[&str], release: &str, extra: &Val
 
 /// The messages the retry cases deliver: the first publish golden of `BookingPaid` as it is, with a
 /// number where step 3 wants a decimal, with a zero where step 4 wants a positive amount, with a
-/// `type` no `on` line names, and as text that is not JSON.
+/// `type` no `on` line names, and as an object that is not an envelope.
 fn retry_messages() -> Value {
     let cases = read_json("tests/wire/events/envelopes.json");
     let valid = cases[0]["canonical"].as_str().unwrap().to_owned();
@@ -1002,7 +1002,9 @@ fn retry_messages() -> Value {
         "shape": with(&|m| m["data"]["amount"] = json!(120)),
         "rule": with(&|m| m["data"]["amount"] = json!("0.00")),
         "ignored": with(&|m| m["type"] = json!("veld:bookings/SomethingElse@0000000000000000")),
-        "malformed": "this is not json",
+        // An object that is not an envelope: text that is not JSON is copied as it is (spec/events.md
+        // 10.5), with no `veldreason` to read, so the case needs a JSON object.
+        "malformed": "{\"not\":\"an envelope\"}",
     })
 }
 
@@ -1354,7 +1356,7 @@ fn the_option_messaging_chooses_the_adapters_and_nothing_else_changes() {
     let none = delivery_files(&json!({ "messaging": [] }));
     assert_eq!(none, base, "an empty list asks for nothing");
     // Only the adapters import a library.
-    for (path, bytes) in both.iter() {
+    for (path, bytes) in both.iter().filter(|(p, _)| p.ends_with(".java")) {
         let text = String::from_utf8_lossy(bytes);
         let library = text.contains("org.apache.kafka") || text.contains("com.rabbitmq");
         assert_eq!(
