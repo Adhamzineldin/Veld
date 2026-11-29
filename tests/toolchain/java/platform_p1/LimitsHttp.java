@@ -261,10 +261,37 @@ public final class LimitsHttp {
       check(e.getMessage().contains("hooks.address is required"), "names the hook: " + e.getMessage());
     }
 
-    // A server without a limiter counts in memory.
-    VeldHandler memory = RoomsHandler.create(new Impl(), rooms(null, address, events, errors));
-    check(get(memory, byUser, tenantA).status() == 200 && get(memory, byUser, tenantA).status() == 200, "two calls");
-    check(get(memory, byUser, tenantA).status() == 429, "the memory limiter refuses the third");
+    // The notice of the memory limiter (spec/platform.md section 5): one warning of `veld.limits` when
+    // the server is created without a limiter, none when the application gives one.
+    java.util.logging.Logger notices = java.util.logging.Logger.getLogger("veld.limits");
+    List<java.util.logging.LogRecord> heard = new CopyOnWriteArrayList<>();
+    java.util.logging.Handler listener = new java.util.logging.Handler() {
+      @Override
+      public void publish(java.util.logging.LogRecord record) {
+        heard.add(record);
+      }
+
+      @Override
+      public void flush() {}
+
+      @Override
+      public void close() {}
+    };
+    notices.addHandler(listener);
+    try {
+      RoomsHandler.create(new Impl(), rooms(new MemoryLimiter(now::get), address, events, errors));
+      check(heard.isEmpty(), "no notice when the application gives a limiter: " + heard.size());
+      // A server without a limiter counts in memory.
+      VeldHandler memory = RoomsHandler.create(new Impl(), rooms(null, address, events, errors));
+      check(heard.size() == 1, "one notice at start-up: " + heard.size());
+      check(heard.get(0).getLevel() == java.util.logging.Level.WARNING, "a warning: " + heard.get(0).getLevel());
+      check(heard.get(0).getMessage().contains("memory limiter counts per process"), "says why: " + heard.get(0).getMessage());
+      check(get(memory, byUser, tenantA).status() == 200 && get(memory, byUser, tenantA).status() == 200, "two calls");
+      check(get(memory, byUser, tenantA).status() == 429, "the memory limiter refuses the third");
+      check(heard.size() == 1, "the notice is given once, not once per call: " + heard.size());
+    } finally {
+      notices.removeHandler(listener);
+    }
     System.out.println("OK");
   }
 }
