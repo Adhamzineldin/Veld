@@ -212,7 +212,8 @@ fn a_key_no_rule_has_is_w1301_and_suggests_the_nearest_key() {
 #[test]
 fn the_fixed_keys_are_valid_keys() {
     let all = "\"veld/transition\" = \"a\"\n\"veld/transition-not-due\" = \"b\"\n\
-               \"veld/version\" = \"c\"\n\"veld/not-permitted\" = \"d\"\n";
+               \"veld/version\" = \"c\"\n";
+    // `veld/not-permitted` is already in `AR`; a second one would be a duplicate key (E1301).
     let out = run(&[("ar.toml", &format!("{AR}{all}"))]);
     assert!(codes(&out).is_empty(), "{}", out.render());
 }
