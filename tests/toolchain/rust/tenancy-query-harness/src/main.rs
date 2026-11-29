@@ -34,7 +34,7 @@ impl FinderService for Impl {
     async fn list(&self, request: ListRequest, ctx: &RequestContext) -> Result<Vec<Room>, Error> {
         *self.0.ran.lock().unwrap() += 1;
         let given = request.query.tenant_id.clone();
-        let tenant = if given.is_empty() || given == NIL {
+        let tenant = if given == NIL {
             ctx.principal::<User>().and_then(|u| u.tenant_id.clone()).unwrap_or_default()
         } else {
             given
@@ -76,13 +76,13 @@ fn seen(world: &World) -> Filter {
 
 fn main() {
     let world = Arc::new(World::default());
-    let server: Server = FinderHandler::create(Impl(world.clone()), Hooks(world.clone()));
+    let server: Server = FinderHandler::create(Impl(world.clone()), Hooks(world.clone()), None).unwrap();
 
     // A query without the member: not a 422, and the handler sees a placeholder, not a tenant.
     let (status, doc) = get(&server, "title=a");
     assert_eq!(status, 200, "{doc}");
     let filter = seen(&world);
-    assert!(filter.tenant_id.is_empty() || filter.tenant_id == NIL, "a placeholder: {}", filter.tenant_id);
+    assert_eq!(filter.tenant_id, NIL, "the placeholder of a member the query lacks (rust.md 18.3)");
     assert_eq!(filter.title.as_deref(), Some("a"));
     assert_eq!(doc[0]["tenantId"], T1, "the application sets the tenant from the caller");
 
@@ -102,6 +102,9 @@ fn main() {
     assert_eq!(events.len(), 1, "one violation event");
     assert_eq!((events[0].position, events[0].outcome), (Position::Output, Outcome::Rejected));
     drop(events);
+
+    // The rule of `Filter` reads the tenant and is false for any value: it is skipped for a request
+    // (9.1), so the two queries above that carry the member were answered, not a 422.
 
     // Validated like any member: a value that is not a uuid is a 422 and the handler is not called.
     let before = *world.ran.lock().unwrap();

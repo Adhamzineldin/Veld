@@ -322,7 +322,12 @@ fn no_limiter() {
 /// limiter, none when it does).
 fn notice(mode: &str) {
     let world = World::new(false, mode == "none");
-    let _rooms = rooms(&world);
+    let rooms = rooms(&world);
+    // The notice is given when the server is created, not once per call.
+    let path = format!("/rooms/{ID}");
+    for _ in 0..3 {
+        call(&rooms, "GET", &path, Some("t1"));
+    }
     println!("limits notice ok");
 }
 
