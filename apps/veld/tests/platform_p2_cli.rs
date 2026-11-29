@@ -150,22 +150,34 @@ fn check_accepts_the_contracts_and_fmt_is_stable() {
     }
 }
 
+/// Every generated file of the project, as one text.
+fn generated_text(dir: &std::path::Path) -> String {
+    tree(&dir.join("generated"))
+        .values()
+        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .collect()
+}
+
 /// The default generators implement timed edges, flags, `@timeout` and `@slo` (spec/platform.md
-/// 10 to 13): generation succeeds for each contract. `@slo` is documentation only (no code).
+/// 10 to 13): generation succeeds and the code carries each feature (a token no plain project has):
+/// the due moves, the flag set, the `504` answer and the metrics hook (section 13: `@slo`
+/// generates the hook, not more).
 #[test]
 fn the_default_generators_implement_the_features() {
-    for contract in [
-        vectors("timed.veld.pending"),
-        vectors("flags.veld.pending"),
-        SLO.replace("@slo(p99: ms(300), errors: 0.1)\n  ", ""),
-        SLO.replace("@timeout(seconds(2))\n  ", ""),
+    for (contract, token) in [
+        (vectors("timed.veld.pending"), "DueMoves"),
+        (vectors("flags.veld.pending"), "Flags"),
+        (
+            SLO.replace("@slo(p99: ms(300), errors: 0.1)\n  ", ""),
+            "DeadlineExceeded",
+        ),
+        (SLO.replace("@timeout(seconds(2))\n  ", ""), "metrics?:"),
     ] {
         let tmp = project_with(&contract);
         veld(tmp.path()).arg("generate").assert().success();
         assert!(
-            tmp.path()
-                .join("generated/server/runtime/veld.ts")
-                .is_file()
+            generated_text(tmp.path()).contains(token),
+            "no {token} in the generated code"
         );
     }
 }
