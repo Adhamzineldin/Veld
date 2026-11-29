@@ -264,3 +264,19 @@ fn a_flagged_invariant_of_an_event_follows_the_provider_of_the_options() {
     }
     run_driver("flags_events", "FlagsEvents", Role::Server, "gen.b", false);
 }
+
+/// The flag context has the caller's tenant text (`spec/platform.md` section 11): the text of the
+/// tenant check, absent for a caller without one.
+#[test]
+fn the_flag_context_has_the_tenant_of_the_caller() {
+    if !require_javac("the_flag_context_has_the_tenant_of_the_caller") {
+        return;
+    }
+    run_driver(
+        "flags_tenant",
+        "FlagsTenant",
+        Role::Server,
+        "gen.b",
+        false,
+    );
+}

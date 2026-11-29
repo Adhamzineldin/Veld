@@ -789,7 +789,7 @@ public final class Router implements VeldHandler {
         names,
         hooks.flagSource(),
         ctx,
-        new Flags.Context(ctx.principal(), null, spec.sig()),
+        new Flags.Context(ctx.principal(), flagTenant(ctx), spec.sig()),
         error -> {
           try {
             if (hooks.onError() != null) {
@@ -801,6 +801,24 @@ public final class Router implements VeldHandler {
         });
     ctx.setFlags(view);
     Flags.install(view);
+  }
+  // #endif
+  // #if flags_tenant
+
+  /**
+   * The tenant of the flag context (spec/platform.md section 11): the caller's tenant text, the
+   * text the tenant check compares, or {@code null} for a caller without one.
+   */
+  private String flagTenant(RequestContext ctx) {
+    Json tenant = Platform.callerTenant(hooks, ctx);
+    return tenant == null ? null : Platform.tenantText(hooks.principal().tenantKind(), tenant);
+  }
+  // #endif
+  // #if flags_no_tenant
+
+  /** The flag context has no tenant: the service has no tenancy. */
+  private String flagTenant(RequestContext ctx) {
+    return null;
   }
   // #endif
   // veld:sse

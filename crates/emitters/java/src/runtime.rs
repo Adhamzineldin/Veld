@@ -495,6 +495,8 @@ pub fn emit_with(
         "preconditions_not_limits" => flags.preconditions && !flags.limits,
         "limits_runtimecfg" => flags.limits && flags.runtime_config,
         "tenant_support" => flags.tenancy || flags.limits_server,
+        "flags_tenant" => flags.flags && (flags.tenancy || flags.limits_server),
+        "flags_no_tenant" => flags.flags && !(flags.tenancy || flags.limits_server),
         "audit" => flags.audit,
         "declared_of" => flags.shapes() || flags.audit,
         "not_audit" => !flags.audit,
