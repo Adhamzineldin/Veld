@@ -1,4 +1,4 @@
-//! The moves of `tests/events/outbox.veld.pending` over the production handler
+//! The moves of `tests/events/outbox.veld` over the production handler
 //! (`spec/events.md` section 11, `spec/targets/rust.md` section 13, phase E3): a handler that
 //! writes its event (the entry is in the outbox, nothing was published), one that forgets, one that
 //! writes twice, one that writes the event of another edge, a declared error, an invalid event, a

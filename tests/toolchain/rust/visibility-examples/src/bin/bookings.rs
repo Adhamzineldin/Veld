@@ -1,5 +1,5 @@
 //! Serves the generated test handler of the service `Bookings` of
-//! `tests/rules/endpoints/visibility.veld.pending` on a free port with stub application handlers,
+//! `tests/rules/endpoints/visibility.veld` on a free port with stub application handlers,
 //! and prints `PORT=<n>`. The examples of that service are sent to it. (`Notices` is the other
 //! binary: a workspace has one test handler per service.)
 

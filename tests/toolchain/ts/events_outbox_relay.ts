@@ -1,7 +1,7 @@
 // The `relay` and `written` goldens of tests/wire/events/outbox.json (copied next to this file as
 // `outbox.json`) through the GENERATED relay `runBookingsOutboxRelay` and the generated check
 // `veld.checkWritten` (spec/events.md section 11, tests/wire/events/README.md). Expects `./server`
-// generated from tests/events/outbox.veld.pending (compiled as the file `t.veld` of the package
+// generated from tests/events/outbox.veld (compiled as the file `t.veld` of the package
 // `bookings`). Prints `events outbox relay ok`.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

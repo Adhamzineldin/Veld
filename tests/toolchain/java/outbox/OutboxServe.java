@@ -28,7 +28,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * The generated test handlers of {@code tests/events/outbox.veld.pending} (spec/events.md sections
+ * The generated test handlers of {@code tests/events/outbox.veld} (spec/events.md sections
  * 10.9 and 11.2), served over the JDK server at one address: {@code Bookings} (the moves, with
  * {@code Veld-Test-Emitted}) and {@code Notifications} (the event endpoint). Prints {@code PORT=<n>}
  * and serves until it is killed. The Rust test sends every example to it through the shared live

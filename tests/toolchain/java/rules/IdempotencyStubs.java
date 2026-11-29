@@ -18,7 +18,7 @@ import gen.b.runtime.RequestContext;
 import gen.b.runtime.VeldHandler;
 
 /**
- * The generated test handler of {@code tests/rules/endpoints/idempotency.veld.pending} over
+ * The generated test handler of {@code tests/rules/endpoints/idempotency.veld} over
  * a stub application that is never reached (every example is a dry run or brings its
  * result). The store and the caller hook of the hooks are never used: the test handler brings
  * its own. Used by the JDK server ({@link IdempotencyServe}) and by Spring.

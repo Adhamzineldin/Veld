@@ -1,4 +1,4 @@
-//! Serves the generated test handlers of `tests/events/outbox.veld.pending` behind one address:
+//! Serves the generated test handlers of `tests/events/outbox.veld` behind one address:
 //! the moves of `Bookings` (with stub application handlers: a call example has `returns`, so the
 //! test handler does not call them) and the event endpoint of `Notifications`. Prints `PORT=<n>`;
 //! the examples are sent to it with `veld_testing::Live`.

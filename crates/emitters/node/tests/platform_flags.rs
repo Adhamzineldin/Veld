@@ -11,7 +11,7 @@ use common::*;
 use serde_json::json;
 use veld_project::output::{WriteOptions, write};
 
-const EXAMPLES: &str = "tests/rules/endpoints/flags.veld.pending";
+const EXAMPLES: &str = "tests/rules/endpoints/flags.veld";
 const CONTRACT: &str = "tests/toolchain/contract/platform_p2/flags.veld";
 const RULES: &str = "tests/toolchain/contract/platform_p2/flags_rules.veld";
 const TENANT: &str = "tests/toolchain/contract/platform_p2/flags_tenant.veld";

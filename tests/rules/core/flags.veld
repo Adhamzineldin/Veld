@@ -3,8 +3,7 @@
 // says `"provider": "failed"` when the flag provider failed, which makes a statement that
 // restricts apply.
 //
-// This file and flags.json.pending wait under a `.pending` suffix until a generator implements
-// `rules_flags`; the reference evaluator runs them already (crates/veld-rules/tests/platform_p2.rs).
+// The reference evaluator runs this file and flags.json (crates/veld-rules/tests/platform_p2.rs).
 
 model Stay {
   start: datetime

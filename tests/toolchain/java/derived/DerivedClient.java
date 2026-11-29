@@ -18,7 +18,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * The generated client of {@code tests/rules/endpoints/derived.veld.pending} (spec/rules.md section
+ * The generated client of {@code tests/rules/endpoints/derived.veld} (spec/rules.md section
  * 17.2): its local check computes the derived fields of the request body before it checks the
  * invariants (a coupon above the subtotal is a local violation, nothing is sent), it never sends a
  * derived field (not one the caller filled in), it takes a derived value of a response as it is, and

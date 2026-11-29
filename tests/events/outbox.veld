@@ -3,9 +3,7 @@
 //
 // Offline the reference evaluator runs no handler, so every example with an `expect emitted` or
 // `expect not emitted` line passes its outcome and is reported as "live only"; `veld test --live`
-// compares the line with the `Veld-Test-Emitted` header of the test handler. The suffix `.pending`
-// keeps the file out of `cargo test -p veld-rules --test events` until the generators pass it;
-// `cargo test -p veld-rules --test outbox` runs it through the reference.
+// compares the line with the `Veld-Test-Emitted` header of the test handler.
 
 event BookingPaid {
   bookingId: uuid

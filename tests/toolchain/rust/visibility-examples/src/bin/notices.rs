@@ -1,5 +1,5 @@
 //! Serves the generated test handler of the service `Notices` (no authentication: no caller) of
-//! `tests/rules/endpoints/visibility.veld.pending` on a free port and prints `PORT=<n>`.
+//! `tests/rules/endpoints/visibility.veld` on a free port and prints `PORT=<n>`.
 
 use guests_server::guests::guests::Booking;
 use guests_server::guests::notices_server::{NoticesService, PublicBookingRequest};

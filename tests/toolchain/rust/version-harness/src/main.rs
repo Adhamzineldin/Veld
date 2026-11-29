@@ -1,5 +1,5 @@
 //! `@version` over HTTP (`spec/rules.md` sections 11.7 to 11.12): the production handlers
-//! generated from `tests/rules/endpoints/version.veld.pending`, with application-written fact
+//! generated from `tests/rules/endpoints/version.veld`, with application-written fact
 //! loaders; the `version` the handler receives, the `ETag`, `412` and the malformed `If-Match`,
 //! the order of the checks, and what the generated client sends for `if_match`.
 

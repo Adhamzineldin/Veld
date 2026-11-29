@@ -1,7 +1,7 @@
 //! The outbox of events phase E3 in the generated Rust server (`spec/events.md` section 11,
 //! `spec/targets/rust.md` section 13): the `entries` of `tests/wire/events/outbox.json` through the
 //! generated `emit`, its `relay` and `written` cases through the generated relay and the generated
-//! check, the moves of `tests/events/outbox.veld.pending` over the production handler, the examples
+//! check, the moves of `tests/events/outbox.veld` over the production handler, the examples
 //! with `expect emitted` through the generated test handler and `veld_testing::Live`, snapshots, the
 //! gate (a contract without `emits` has none of the words), `E0801` for an `emit` parameter, a server
 //! without an outbox that does not compile, the options of a channel at the relay, and the combination
@@ -23,7 +23,7 @@ use veld_codegen::{FileSet, Role};
 use veld_compiler::{CompileInput, PackageInput, SourceFile, compile};
 use veld_ir::{Ir, PackageKind};
 
-const OUTBOX: &str = "tests/events/outbox.veld.pending";
+const OUTBOX: &str = "tests/events/outbox.veld";
 const GOLDEN: &str = "tests/wire/events/outbox.json";
 const FOUR: &str = "tests/toolchain/contract/platform_p2/outbox_four.veld";
 

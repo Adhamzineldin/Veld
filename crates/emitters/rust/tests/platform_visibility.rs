@@ -1,7 +1,7 @@
 //! Field visibility in generated Rust (`spec/platform.md` section 2, `spec/targets/rust.md`
 //! section 18.2): what is generated for `tests/toolchain/contract/platform_p1/visibility.veld`, the
 //! goldens of `tests/wire/visibility` through `veld::platform::show_value`, the 14 examples of
-//! `tests/rules/endpoints/visibility.veld.pending` through the generated test handler, and the
+//! `tests/rules/endpoints/visibility.veld` through the generated test handler, and the
 //! production handler (`tests/toolchain/rust/visibility-harness`).
 //!
 //! Without `cargo` the toolchain tests are skipped unless `VELD_REQUIRE_TOOLCHAINS=1`.
@@ -14,7 +14,7 @@ use veld_codegen::{FileSet, Role};
 use veld_ir::Ir;
 
 const VISIBILITY: &str = "tests/toolchain/contract/platform_p1/visibility.veld";
-const EXAMPLES: &str = "tests/rules/endpoints/visibility.veld.pending";
+const EXAMPLES: &str = "tests/rules/endpoints/visibility.veld";
 const GOLDEN_CONTRACT: &str = "tests/wire/visibility/contract.veld";
 const GOLDEN_CASES: &str = "tests/wire/visibility/cases.json";
 

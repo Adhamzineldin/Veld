@@ -2,8 +2,7 @@
 // 11). The examples are the vectors: every server target and the reference evaluator must give
 // exactly the stated outcome. A flag an example does not name is off.
 //
-// This file waits under a `.pending` suffix until a generator implements `rules_flags`; the
-// reference evaluator runs it already (crates/veld-rules/tests/platform_p2.rs). What an example
+// The reference evaluator runs this file (crates/veld-rules/tests/platform_p2.rs). What an example
 // cannot state: a failing flag provider, and that a flag is read once per request.
 
 model User {

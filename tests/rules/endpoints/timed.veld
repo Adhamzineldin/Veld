@@ -2,8 +2,7 @@
 // are the vectors: every server target and the reference evaluator must give exactly the stated
 // outcome.
 //
-// This file waits under a `.pending` suffix until a generator implements `rules_timed`; the
-// reference evaluator runs it already (crates/veld-rules/tests/platform_p2.rs). What an example
+// The reference evaluator runs this file (crates/veld-rules/tests/platform_p2.rs). What an example
 // cannot state: the `violates rule transition: not due` message of a refusal, the due-moves
 // runner and its loaders, and `timedMoves()`.
 //

@@ -40,7 +40,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * The production handler of {@code tests/rules/endpoints/idempotency.veld.pending} over HTTP on the
+ * The production handler of {@code tests/rules/endpoints/idempotency.veld} over HTTP on the
  * JDK server: a new key runs and is stored, the same key and parameters replays (status, body, ETag,
  * the replay header, the handler not called and no fact loaded), other parameters and a request that
  * is still running are 409, a declared error is stored, a 500 is not, a required or malformed key is

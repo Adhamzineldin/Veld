@@ -1557,7 +1557,7 @@ fn a_service_with_endpoint_rules_and_subscriptions_has_one_test_handler_that_ans
 
 // ---- phase E3: the outbox (`spec/events.md` section 11) ----------------------------------------
 
-const OUTBOX: &str = "tests/events/outbox.veld.pending";
+const OUTBOX: &str = "tests/events/outbox.veld";
 const OUTBOX_GOLDEN: &str = "tests/wire/events/outbox.json";
 
 /// The first position of `needle` in `text` at or after `from`.

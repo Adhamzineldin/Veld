@@ -1,4 +1,4 @@
-// The generated test handlers of tests/rules/endpoints/version.veld.pending (spec/rules.md sections
+// The generated test handlers of tests/rules/endpoints/version.veld (spec/rules.md sections
 // 11.7, 11.9 and 12.4), served over node:http with a stub application: the handlers of `Rooms` and
 // `Orders` side by side, because the contract has both. Prints `PORT=<n>` and serves until stdin
 // closes. The Rust test sends every example to it. Expects `./server` generated with

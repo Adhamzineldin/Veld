@@ -1,5 +1,5 @@
 //! Timed moves (`spec/platform.md` section 10, `spec/targets/java.md` section 16): the 8 examples of
-//! `tests/rules/endpoints/timed.veld.pending` through the generated test handler, the due check and
+//! `tests/rules/endpoints/timed.veld` through the generated test handler, the due check and
 //! the due-moves runner over the real entry point, `timedMoves()` in both roles, the snapshots of
 //! what is generated, and that a contract without a timed edge has none of it.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -10,7 +10,7 @@ use common::*;
 use veld_codegen::{FileSet, Role};
 use veld_ir::Ir;
 
-const EXAMPLES: &str = "tests/rules/endpoints/timed.veld.pending";
+const EXAMPLES: &str = "tests/rules/endpoints/timed.veld";
 const CONTRACT: &str = "tests/toolchain/contract/platform_p2/timed.veld";
 
 fn examples_ir() -> Ir {

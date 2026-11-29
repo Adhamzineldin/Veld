@@ -70,24 +70,7 @@ fn load_groups() -> Vec<Group> {
             cases_path,
         });
     }
-    groups.push(pending_group("derived"));
-    groups.push(pending_group("flags"));
     groups
-}
-
-/// The group whose files still carry the suffix `.pending` (`derived.veld.pending` with
-/// `derived.json.pending`): a target that has built the feature reads them by those names.
-fn pending_group(stem: &str) -> Group {
-    let cases_path = core_dir().join(format!("{stem}.json.pending"));
-    let text = std::fs::read_to_string(&cases_path).unwrap();
-    let source = std::fs::read_to_string(core_dir().join(format!("{stem}.veld.pending"))).unwrap();
-    Group {
-        name: stem.to_owned(),
-        models: model_names(&source),
-        source,
-        cases: load_cases(&text).unwrap(),
-        cases_path,
-    }
 }
 
 /// What the generated server computed at the paths of `computed`, against what the case says.

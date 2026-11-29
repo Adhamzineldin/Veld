@@ -19,7 +19,7 @@ import java.util.List;
  * to the program as {@code outbox.json}) through the GENERATED relay {@code
  * BookingsOutboxRelay.run} and the check {@code Emission.checkWritten} (spec/events.md section 11,
  * tests/wire/events/README.md). Expects the server generated from {@code
- * tests/events/outbox.veld.pending} as the package {@code bookings}. Port of {@code
+ * tests/events/outbox.veld} as the package {@code bookings}. Port of {@code
  * events_outbox_relay.ts}. Prints {@code OK}.
  */
 public final class OutboxRelayGolden {

@@ -1,4 +1,4 @@
-//! Serves the generated test handler of `tests/rules/endpoints/derived.veld.pending` (the service
+//! Serves the generated test handler of `tests/rules/endpoints/derived.veld` (the service
 //! `Shop`) on one free port with a stub application handler, and prints `PORT=<n>`. The examples
 //! of the contract are sent to it: the derived fields of a request, a fact, a result and an error.
 

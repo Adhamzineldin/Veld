@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The outbox over the production handler (spec/events.md section 11, spec/targets/java.md 12.6): the
- * moves of {@code tests/events/outbox.veld.pending} (compiled as the package {@code bookings}) through
+ * moves of {@code tests/events/outbox.veld} (compiled as the package {@code bookings}) through
  * {@code BookingsHandler.create}, then the relay with the memory transport and the subscriber of
  * {@code Notifications}, all in one process. Port of {@code events_outbox_http.ts}. Prints {@code OK}.
  *

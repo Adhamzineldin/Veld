@@ -2,7 +2,7 @@
 //! `spec/targets/rust.md` section 14): what is generated for a small contract with both
 //! annotations, what a contract without them does not get, that the crates build and pass
 //! clippy, the production handlers over HTTP (`tests/toolchain/rust/version-harness`) and every
-//! example of `tests/rules/endpoints/version.veld.pending` through the generated test handler.
+//! example of `tests/rules/endpoints/version.veld` through the generated test handler.
 //!
 //! Without `cargo` the toolchain test is skipped unless `VELD_REQUIRE_TOOLCHAINS=1`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -14,7 +14,7 @@ use veld_codegen::{DynGenerator, FileSet, GenRequest, Role};
 use veld_emit_rust::Rust;
 use veld_ir::Ir;
 
-const VERSION: &str = "tests/rules/endpoints/version.veld.pending";
+const VERSION: &str = "tests/rules/endpoints/version.veld";
 
 /// A guard, an `ETag`, a key and nothing else.
 pub const SMALL: &str = r#"

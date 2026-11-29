@@ -6,7 +6,7 @@
 // a restart) is in the script vectors `tests/rules/sagas/orchestrator.json`.
 //
 // The generators are held to these examples when they implement sagas (`sagas` is an opt-in
-// feature): that is why this file is `.pending`.
+// feature).
 
 model Order {
   roomId: string

@@ -3,8 +3,7 @@
 // found (`404`, or absent for an optional fact); a value of another tenant in a response is
 // never sent (`500 Internal`); a caller with no tenant sees nothing. A `@tenant` field that an
 // example leaves out is the tenant of its principal: the one `as` writes, else
-// `00000000-0000-4000-8000-00000000fe01`. The file waits under a `.pending` suffix until a
-// generator declares `tenancy`; the reference evaluator runs it already.
+// `00000000-0000-4000-8000-00000000fe01`.
 
 model User {
   id: uuid

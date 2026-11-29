@@ -1,4 +1,4 @@
-//! Serves the generated test handlers of `tests/rules/endpoints/version.veld.pending` (the
+//! Serves the generated test handlers of `tests/rules/endpoints/version.veld` (the
 //! services `Rooms` and `Orders`) on one free port with stub application handlers, and prints
 //! `PORT=<n>`. The examples are sent to it.
 
