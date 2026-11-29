@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value as Json};
-use veld_ir::{DeclKind, Endpoint, Ir, Service, Type};
+use veld_ir::{Decl, DeclKind, Endpoint, Ir, Service, Type};
 use veld_rules::helpers::instant::parse_datetime;
 use veld_rules::{
     Completer, Outcome, OutputMode, Pipeline, Reported, Request, Value, describe_actual,
@@ -379,26 +379,55 @@ fn fits(ir: &Ir, ty: &Type, value: &Json, path: &str) -> Result<(), ViolationErr
         }
         Type::Decl(id) => {
             Value::from_json(ir, ty, value).map_err(wrong)?;
-            let Some(decl) = ir.decls.get(id.index()) else {
-                return Ok(());
-            };
-            if !matches!(
-                decl.kind,
-                DeclKind::Model(_) | DeclKind::Error(_) | DeclKind::Event(_)
-            ) {
-                return Ok(());
+            if let Some(decl) = ir.decls.get(id.index()) {
+                fits_decl(ir, decl, value, path)?;
             }
+        }
+        Type::Page(inner) => {
+            Value::from_json(ir, ty, value).map_err(wrong)?;
+            for (i, item) in value
+                .get("items")
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                fits(ir, inner, item, &format!("{path}.items[{i}]"))?;
+            }
+        }
+        Type::Scalar(_) => {
+            Value::from_json(ir, ty, value).map_err(wrong)?;
+        }
+    }
+    Ok(())
+}
+
+/// What `fits` checks below the shape of a declared type: the fields of a record, the arm of a
+/// union that its discriminator names (an unknown arm does not fit). An enum is checked against its
+/// values by `Value::from_json`; a const is not a type of a value.
+fn fits_decl(ir: &Ir, decl: &Decl, value: &Json, path: &str) -> Result<(), ViolationError> {
+    match &decl.kind {
+        DeclKind::Model(_) | DeclKind::Error(_) | DeclKind::Event(_) => {
             for f in decl.fields() {
                 if let Some(v) = value.get(&f.wire) {
                     fits(ir, &f.ty, v, &format!("{path}.{}", f.wire))?;
                 }
             }
+            Ok(())
         }
-        Type::Scalar(_) | Type::Page(_) => {
-            Value::from_json(ir, ty, value).map_err(wrong)?;
+        DeclKind::Union(u) => {
+            let label = value.get(&u.discriminator).and_then(Json::as_str);
+            let arm = label.and_then(|l| u.arms.iter().find(|a| a.label == l));
+            let Some(arm) = arm else {
+                return Err(ViolationError::DoesNotFit(format!(
+                    "`{path}` does not name an arm of the union in `{}`",
+                    u.discriminator
+                )));
+            };
+            fits(ir, &Type::Decl(arm.decl), value, path)
         }
+        DeclKind::Enum(_) | DeclKind::Const(_) => Ok(()),
     }
-    Ok(())
 }
 
 /// True when `path` is `redacted` or lies below it.
