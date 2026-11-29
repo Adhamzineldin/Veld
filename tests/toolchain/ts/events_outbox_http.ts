@@ -234,10 +234,23 @@ async function main(): Promise<void> {
     },
     subscribe: (topic, group, deliver) => transport.subscribe(topic, group, deliver),
   };
-  assert.equal(await srv.runBookingsOutboxRelay(outbox, refusing, { onError: (e, entry) => failures.push([String(e), entry.id]) }), 0);
+  assert.equal(await srv.runBookingsOutboxRelay(outbox, refusing, { onError: (e, entry) => failures.push([String(e), entry?.id ?? null]) }), 0);
   assert.equal(attempts, 1, 'the run stops at the first failure');
   assert.equal(outbox.size, 2);
   assert.equal(failures.length, 1);
+  // A `pending` that throws: the relay does not reject, it hands the error to `onError` with no entry and answers 0.
+  const brokenOutbox: srv.veldEvents.Outbox = {
+    save: (topic, key, bytes) => outbox.save(topic, key, bytes),
+    pending: () => Promise.reject(new Error('the database is down')),
+    done: (entry) => outbox.done(entry),
+  };
+  const pendingFailures: unknown[] = [];
+  assert.equal(
+    await srv.runBookingsOutboxRelay(brokenOutbox, transport, { onError: (e, entry) => pendingFailures.push([String(e), entry]) }),
+    0,
+  );
+  assert.deepEqual(pendingFailures, [['Error: the database is down', null]]);
+  assert.equal(outbox.size, 2, 'nothing was taken from the outbox');
   assert.equal(await srv.runBookingsOutboxRelay(outbox, transport, { limit: 1 }), 1, 'the limit bounds the run');
   assert.equal(outbox.size, 1);
   assert.equal(await srv.runBookingsOutboxRelay(outbox, transport), 1);
