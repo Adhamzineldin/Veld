@@ -159,3 +159,16 @@ fn runtime_pieces(svc: &ServiceModel, path: &str, runtime: Option<&RuntimeRef>) 
         inject: format!(", {snake}_RUNTIME"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// The template is embedded as it is in git; a checkout that turns its line endings into CRLF
+    /// (Windows without the `.gitattributes` rule for `*.tpl`) would change every Nest file.
+    #[test]
+    fn the_embedded_template_has_no_carriage_return() {
+        assert!(
+            !super::TEMPLATE.contains('\r'),
+            "service.ts.tpl was checked out with CRLF"
+        );
+    }
+}
