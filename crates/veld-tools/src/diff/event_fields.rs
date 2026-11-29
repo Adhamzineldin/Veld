@@ -34,6 +34,13 @@ fn required(f: &Field) -> bool {
     !f.optional && f.default.is_none() && f.derived.is_none()
 }
 
+/// Whether the field is required apart from being derived: a change of derivedness alone is not a
+/// change of what a message must carry as far as the consumers' reading goes, it is reported by
+/// `diff_derived` (`spec/rules.md` section 17.2).
+fn required_by_type(f: &Field) -> bool {
+    !f.optional && f.default.is_none()
+}
+
 pub(super) fn diff_event_fields(ctx: &Ctx<'_>, o: &Decl, n: &Decl, out: &mut Vec<Change>) {
     let q = &o.qualified;
     let (old, new) = (wire_map(o.fields()), wire_map(n.fields()));
@@ -51,7 +58,15 @@ pub(super) fn diff_event_fields(ctx: &Ctx<'_>, o: &Decl, n: &Decl, out: &mut Vec
 }
 
 fn removed(q: &str, w: &str, f: &Field) -> Change {
-    if required(f) {
+    if f.derived.is_some() {
+        Change::possibly_breaking(
+            ChangeKind::FieldRemoved,
+            q,
+            format!(
+                "derived field `{w}` was removed from the event: an old consumer that reads it sees it absent"
+            ),
+        )
+    } else if required(f) {
         Change::breaking(
             ChangeKind::FieldRemoved,
             q,
@@ -98,20 +113,21 @@ fn diff_field(ctx: &Ctx<'_>, q: &str, pair: (&Field, &Field), out: &mut Vec<Chan
             format!("type of field `{w}` changed: an old consumer rejects the new messages and a new one the old"),
         ));
     }
-    if !required(o) && required(n) {
+    if !required_by_type(o) && required_by_type(n) {
         out.push(Change::breaking(
             ChangeKind::FieldBecameRequired,
             q,
             format!("field `{w}` became required: a new consumer cannot read the old messages that leave it out"),
         ));
     }
-    if required(o) && !required(n) {
+    if required_by_type(o) && !required_by_type(n) {
         out.push(Change::breaking(
             ChangeKind::FieldBecameOptional,
             q,
             format!("field `{w}` is no longer required: an old consumer rejects the messages that leave it out"),
         ));
     }
+    diff_derivedness(q, (o, n), out);
     for (name, tightened) in constraint_changes(&o.constraints, &n.constraints) {
         out.push(constraint(q, w, name, tightened));
     }
@@ -122,6 +138,27 @@ fn diff_field(ctx: &Ctx<'_>, q: &str, pair: (&Field, &Field), out: &mut Vec<Chan
         (&o.deprecated, &n.deprecated),
         out,
     );
+}
+
+/// Only consumers read an event, and a subscriber computes a derived field again, so a field that
+/// becomes derived or stops being derived is a note (`spec/rules.md` section 17.2). A changed
+/// expression is in the rules digest of the event, which `events.rs` reports.
+fn diff_derivedness(q: &str, pair: (&Field, &Field), out: &mut Vec<Change>) {
+    let (o, n) = pair;
+    let w = &o.wire;
+    match (&o.derived, &n.derived) {
+        (None, Some(_)) => out.push(Change::non_breaking(
+            ChangeKind::FieldBecameDerived,
+            q,
+            format!("field `{w}` became derived: a subscriber computes it again from the message"),
+        )),
+        (Some(_), None) => out.push(Change::non_breaking(
+            ChangeKind::FieldNoLongerDerived,
+            q,
+            format!("field `{w}` is no longer derived: the publisher must supply it"),
+        )),
+        _ => {}
+    }
 }
 
 fn constraint(q: &str, w: &str, name: &str, tightened: bool) -> Change {
