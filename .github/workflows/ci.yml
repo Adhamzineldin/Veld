@@ -56,6 +56,16 @@ jobs:
       - name: Install Z3 for the `--prove` tests
         if: runner.os == 'Linux'
         run: sudo apt-get install -y z3
+      # The broker adapters are compiled against the real client jars even where no broker runs
+      # (`crates/emitters/java/tests/brokers.rs`, `cross_brokers.rs`): fetch them into ~/.m2 with
+      # the Maven Wrapper. `amqp-client` brings the Netty 4.2 jars it needs at run time.
+      - name: Fetch the Kafka and RabbitMQ client jars
+        shell: bash
+        working-directory: tests/toolchain/java/spring
+        run: |
+          for artifact in org.apache.kafka:kafka-clients:4.1.2 com.rabbitmq:amqp-client:5.27.1 org.slf4j:slf4j-api:2.0.17; do
+            ./mvnw -q -B dependency:get -Dartifact="$artifact"
+          done
       # The registry e2e needs Go and the PostgreSQL server binaries; the `registry` job runs it on
       # Linux with both installed, so the macOS and Windows runners leave it to that job.
       - name: Test (the toolchain tests must run, not skip)
