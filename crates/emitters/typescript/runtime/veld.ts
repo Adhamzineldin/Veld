@@ -5764,6 +5764,9 @@ interface TextDecoderLike {
 type WsEvent = { ok: unknown } | { err: unknown };
 
 // #if limits
+/** The default timeout of a client for a call that has none: two minutes, so the wait of a window of a minute fits. */
+const DEFAULT_CALL_TIMEOUT_MS = 120_000;
+
 /** The `retryAfter` (seconds) of the data of a `429` problem document, or `undefined` when it has none. */
 function retryAfterOf(text: string): number | undefined {
   try {
@@ -5785,6 +5788,20 @@ function readAgain(res: FetchResponse, text: string): FetchResponse {
   // #endif
   // #if limits
   return out;
+}
+
+// #endif
+// #if limits_timeouts
+/** The time a call has, in milliseconds, for a `429` to be waited out: the call's timeout, else the endpoint's deadline, else `DEFAULT_CALL_TIMEOUT_MS`. */
+function callBudgetMs(ep: EndpointSpec, init: CallInit): number {
+  return init.timeoutMs ?? ep.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
+}
+
+// #endif
+// #if limits_not_timeouts
+/** The time a call has, in milliseconds, for a `429` to be waited out: a call without a deadline has `DEFAULT_CALL_TIMEOUT_MS`. */
+function callBudgetMs(_ep: EndpointSpec, _init: CallInit): number {
+  return DEFAULT_CALL_TIMEOUT_MS;
 }
 
 // #endif
@@ -6211,9 +6228,11 @@ export class ClientCore {
   /**
    * `send`, and once more after `retryAfter` seconds when the server refused the call with `429`
    * and the endpoint is a `get` or `@idempotent` (spec/platform.md section 5). Anything else is
-   * answered as it came, so the typed error is raised at once.
+   * answered as it came, so the typed error is raised at once. A wait that does not fit in what is left
+   * of the call's timeout (`callBudgetMs`) is not waited either: the typed error is raised at once.
    */
   private async sendLimited(ep: EndpointSpec, req: Record<string, unknown>, init: CallInit): Promise<FetchResponse> {
+    const started = Date.now();
     const first = await this.send(ep, req, init, {});
     if (first.status !== 429 || ep.retryOnLimit !== true || this.opts.retryOnLimit === false) return first;
     let text: string;
@@ -6225,6 +6244,9 @@ export class ClientCore {
     const seconds = retryAfterOf(text);
     if (seconds === undefined) return readAgain(first, text);
     const ms = Math.max(0, seconds) * 1000;
+    // The wait is inside the timeout of the call (spec/platform.md 9.2); one that does not fit is not waited:
+    // the answer that was read is the typed `TooManyRequests`.
+    if (callBudgetMs(ep, init) - (Date.now() - started) <= ms) return readAgain(first, text);
     await (this.opts.sleep === undefined ? sleep(ms, init.signal) : this.opts.sleep(ms));
     return this.send(ep, req, init, {});
   }

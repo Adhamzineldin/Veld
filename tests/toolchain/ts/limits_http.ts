@@ -307,6 +307,44 @@ async function client(): Promise<void> {
   slept.length = 0;
   await assert.rejects(noHint.byUser({ id: ID }), (e: unknown) => e instanceof cli.TooManyRequests);
   assert.equal(slept.length, 0);
+
+  // The wait is bounded (spec/platform.md 9.2): a call without a timeout of its own has the default
+  // timeout of the client (120 s here: the contract has no `@timeout`). A wait that does not fit is
+  // not waited: the typed error is raised at once, with its `retryAfter`, and nothing is sent again.
+  for (const [seconds, waits] of [[119, true], [120, false], [3600, false]] as const) {
+    let calls = 0;
+    const refused = new cli.RoomsClient({
+      baseUrl: 'http://rooms.test',
+      fetch: async () => {
+        calls += 1;
+        return {
+          status: calls === 1 ? 429 : 200,
+          text: async () =>
+            calls === 1
+              ? JSON.stringify({ type: cli.TooManyRequests.sig, title: 'TooManyRequests', status: 429, operation: 'x', data: { retryAfter: seconds } })
+              : JSON.stringify({ id: ID }),
+        };
+      },
+      sleep: async (ms: number) => {
+        slept.push(ms);
+      },
+    });
+    slept.length = 0;
+    const call = refused.byUser({ id: ID });
+    if (waits) {
+      await call;
+      assert.deepEqual(slept, [seconds * 1000], 'a wait that fits is waited');
+      assert.equal(calls, 2);
+    } else {
+      await assert.rejects(call, (e: unknown) => {
+        assert.ok(e instanceof cli.TooManyRequests, String(e));
+        assert.equal(e.data.retryAfter, seconds);
+        return true;
+      });
+      assert.equal(slept.length, 0, 'it did not wait');
+      assert.equal(calls, 1, 'it did not send again');
+    }
+  }
 }
 
 async function main(): Promise<void> {
