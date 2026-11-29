@@ -495,7 +495,8 @@ mod tests {
     #[test]
     fn spec_serializes_and_lists_every_annotation() {
         let json = serde_json::to_value(spec()).map(|v| v["annotations"].as_array().map(Vec::len));
-        assert_eq!(json.ok().flatten(), Some(18));
+        // Every annotation of the table, those of spec/platform.md and spec/events.md included.
+        assert_eq!(json.ok().flatten(), Some(ANNOTATIONS.len()));
     }
 
     #[test]
