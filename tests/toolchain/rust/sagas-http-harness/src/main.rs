@@ -16,7 +16,8 @@ use std::time::Duration;
 
 use sagas_http_harness::*;
 use serde_json::{Value, json};
-use shop_server::veld::sagas::{MemorySagaStore, SagaState, SagaStatus, saga_id};
+use shop_server::shop::shop_sagas::resume_shop_sagas;
+use shop_server::veld::sagas::{MemorySagaStore, ResumeOptions, SagaState, SagaStatus, saga_id};
 use shop_server::veld::server::Handler;
 use shop_server::shop::shop_server::ShopDispatch;
 
@@ -32,6 +33,9 @@ type Shop = Handler<ShopDispatch<ShopImpl, ShopApp<StoreRef>>>;
 struct Rig {
     ledger: Arc<Ledger>,
     store: Arc<MemorySagaStore>,
+    /// The store object of the handler: another hooks value over it is the same process.
+    view: Arc<StoreRef>,
+    url: String,
     stuck: Arc<Mutex<Vec<SagaState>>>,
     handler: Shop,
     _steps: Running,
@@ -42,8 +46,17 @@ async fn rig() -> Rig {
     let steps = serve_steps(&ledger).await;
     let store = Arc::new(MemorySagaStore::new());
     let stuck = Arc::new(Mutex::new(Vec::new()));
-    let app = ShopApp { store: StoreRef(Arc::clone(&store)), clients: orchestrator_clients(&steps.url), stuck: Arc::clone(&stuck) };
-    Rig { ledger, store, stuck, handler: shop_handler(app), _steps: steps }
+    let view = Arc::new(StoreRef(Arc::clone(&store)));
+    let app = ShopApp { store: Arc::clone(&view), clients: orchestrator_clients(&steps.url), stuck: Arc::clone(&stuck) };
+    let url = steps.url.clone();
+    Rig { ledger, store, view, url, stuck, handler: shop_handler(app), _steps: steps }
+}
+
+impl Rig {
+    /// Hooks over the same store object as the handler's: a resumer in the same process.
+    fn same_process(&self) -> ShopApp<StoreRef> {
+        ShopApp { store: Arc::clone(&self.view), clients: orchestrator_clients(&self.url), stuck: Arc::clone(&self.stuck) }
+    }
 }
 
 async fn book(r: &Rig, token: &str, key: &str, body: &Value) -> (u16, Option<String>, Value, bool) {
@@ -180,6 +193,11 @@ async fn dropped_request() {
     }
     let id = saga_id(Some("alice"), "k-1");
     assert_eq!(r.store.load_now(&id).unwrap().unwrap().status, SagaStatus::Running);
+    // An interval `resume` in the same process, over the same store object, leaves it alone: the
+    // task that runs it is marked, however its request ended. Nothing is called again.
+    let report = resume_shop_sagas(&r.same_process(), &ResumeOptions::default()).await.unwrap();
+    assert!(report.resumed.is_empty() && report.skipped == 1, "{report:?}");
+    assert_eq!(r.ledger.seen.lock().unwrap().len(), 1, "no second hold");
     let running = book(&r, "alice", "k-1", &order()).await;
     assert_eq!((running.0, running.1.as_deref(), &running.2), (409, Some("Conflict"), &json!({ "message": RUNNING })));
     r.ledger.gated.store(false, Ordering::SeqCst);

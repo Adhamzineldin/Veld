@@ -91,7 +91,7 @@ fn configure(ledger: &Ledger, failure: Failure) {
 }
 
 fn app(store: Process, url: &str, stuck: &Arc<Mutex<Vec<SagaState>>>) -> ShopApp<Process> {
-    ShopApp { store, clients: orchestrator_clients(url), stuck: Arc::clone(stuck) }
+    ShopApp { store: Arc::new(store), clients: orchestrator_clients(url), stuck: Arc::clone(stuck) }
 }
 
 fn order() -> serde_json::Value {

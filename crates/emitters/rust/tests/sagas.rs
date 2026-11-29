@@ -62,34 +62,6 @@ fn steps_server(ir: &Ir) -> FileSet {
     )
 }
 
-/// Writes the fixtures of the compile check below `VELD_SAGAS_OUT`. Not a test of anything: it
-/// exists so that the generated crates can be compiled by hand.
-#[test]
-#[ignore = "writes the generated crates for a by-hand compile check"]
-fn write_fixtures() {
-    let Ok(out) = std::env::var("VELD_SAGAS_OUT") else {
-        return;
-    };
-    let out = std::path::PathBuf::from(out);
-    let ir = checkout_ir();
-    write_files(&out.join("checkout"), &server(&ir, "Checkout", json!({})));
-    let ir = shop_ir();
-    write_files(
-        &out.join("shop"),
-        &server(&ir, "Shop", json!({ "crate-name": "shop-server" })),
-    );
-    write_files(&out.join("steps"), &steps_server(&ir));
-    write_files(&out.join("client"), &gen_client(&ir, "shop-client", None));
-    std::fs::write(out.join("tenant.txt"), tenant_attempt()).unwrap();
-    let ir = standard_ir();
-    write_files(
-        &out.join("orders"),
-        &gen_server(&ir, "Orders", &["Iam"], "orders-server"),
-    );
-    let ir = compile_path(PENDING, "checkout");
-    write_files(&out.join("pending"), &server(&ir, "Checkout", json!({})));
-}
-
 // --- what is generated -----------------------------------------------------------------------
 
 #[test]

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use checkout_server::checkout::checkout::{PaymentDeclined, RoomFull};
 use checkout_server::checkout::checkout_sagas::{SAGAS, resume_checkout_sagas};
 use checkout_server::checkout::checkout_server::{CheckoutHandler, CheckoutHooks, CheckoutService};
-use checkout_server::prelude::NotFound;
+use checkout_server::prelude::{Internal, NotFound};
 use checkout_server::runtime_config::{CheckoutServerClients, CheckoutServerRuntime, clients_with};
 use checkout_server::veld::client::{ClientOptions, HttpRequest, HttpResponse, Transport};
 use checkout_server::veld::idempotency::fingerprint;
@@ -247,7 +247,7 @@ fn route(req: &HttpRequest) -> (String, String, Value) {
     let path = rest.find('/').map_or("/", |i| &rest[i..]);
     let path = path.split('?').next().unwrap_or(path).trim_end_matches('/');
     let body: Value = req.body.as_ref().and_then(|b| serde_json::from_slice(b).ok()).unwrap_or(Value::Null);
-    let by_id = |prefix: &str| path.strip_prefix(prefix).map(|id| json!({ "id": id }));
+    let by_id = |prefix: &str| path.strip_prefix(prefix).map(|id| json!({ "id": pct_decode(id) }));
     let found = match path {
         "/rooms/hold" => Some(("Rooms", "hold", json!({ "body": body }))),
         "/payments/charge" => Some(("Payments", "charge", json!({ "body": body }))),
@@ -258,6 +258,27 @@ fn route(req: &HttpRequest) -> (String, String, Value) {
     };
     let (service, endpoint, args) = found.unwrap_or_else(|| panic!("a request to {path}, which no step calls"));
     (service.to_string(), endpoint.to_string(), args)
+}
+
+/// The text of a path segment: `%XX` is the byte it names.
+fn pct_decode(segment: &str) -> String {
+    let bytes = segment.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (bytes[i], hex) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                i += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn ok_response(endpoint: &str, value: Option<&Value>) -> HttpResponse {
@@ -278,6 +299,7 @@ fn error_response(answer: &Value) -> HttpResponse {
         "RoomFull" => (RoomFull::VELD_SIG, 409),
         "PaymentDeclined" => (PaymentDeclined::VELD_SIG, 402),
         "NotFound" => (NotFound::VELD_SIG, 404),
+        "Internal" => (Internal::VELD_SIG, 500),
         other => panic!("the script answers {other}, which is no error of the contract"),
     };
     let status = answer["status"].as_u64().unwrap_or(declared);
