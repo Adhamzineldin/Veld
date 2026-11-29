@@ -89,7 +89,9 @@ assert.ok(checked > 0 && skipped > 0, 'the cases were read');
 for (const u of file.urls) {
   const run = (): unknown => client.checkRuntime({ services: { bookings: { url: u.input }, iam: { url: 'http://iam' } } });
   if (u.normalized === null) {
-    assert.throws(run, (e: unknown) => e instanceof client.VeldConfigError && e.problems.length === 1 && e.problems[0]?.message === 'services.bookings.url must be an http or https URL', u.input);
+    // An empty string for a required path is missing, not a bad URL (spec/runtime-config.md section 8 item 7).
+    const message = u.input === '' ? 'services.bookings.url is missing' : 'services.bookings.url must be an http or https URL';
+    assert.throws(run, (e: unknown) => e instanceof client.VeldConfigError && e.problems.length === 1 && e.problems[0]?.message === message, u.input);
   } else {
     assert.equal(flatten(run())['services.bookings.url'], u.normalized, u.input);
   }
