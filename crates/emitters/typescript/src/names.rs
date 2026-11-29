@@ -23,6 +23,18 @@ const RUNTIME_DIR: &str = "runtime/";
 /// consumed clients of a server).
 #[must_use]
 pub fn check(tree: &Tree<'_>, files: &FileSet, skip: &[&str]) -> Vec<GenDiagnostic> {
+    check_as("typescript", tree, files, skip)
+}
+
+/// [`check`] for a generator that reuses the TypeScript client tree: `generator` is the name the
+/// message gives to the one that emits the clashing type.
+#[must_use]
+pub fn check_as(
+    generator: &str,
+    tree: &Tree<'_>,
+    files: &FileSet,
+    skip: &[&str],
+) -> Vec<GenDiagnostic> {
     let declared: Vec<Declared<'_>> = tree
         .decls()
         .iter()
@@ -47,7 +59,7 @@ pub fn check(tree: &Tree<'_>, files: &FileSet, skip: &[&str]) -> Vec<GenDiagnost
             emitted.entry(name).or_default().insert(path.to_string());
         }
     }
-    clashes("typescript", &declared, &emitted)
+    clashes(generator, &declared, &emitted)
 }
 
 /// The names a module declares at its top level with `export`: its interfaces, types, classes,
