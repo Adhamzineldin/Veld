@@ -2415,14 +2415,7 @@ impl<E: Endpoints> Handler<E> {
         let _window = super::rules::enter(&ctx.flags);
         // #endif
         // #if !rules
-        let mut b = Bound {
-            value: Map::new(),
-            issues: Vec::new(),
-            check: self.inner.endpoints.validate_requests(),
-            // @if flags
-            shape_only,
-            // @end
-        };
+        let mut b = Bound { value: Map::new(), issues: Vec::new(), check: self.inner.endpoints.validate_requests() };
         // #endif
         // #if rules
         let mut b = Bound {
