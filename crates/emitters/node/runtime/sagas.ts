@@ -159,9 +159,9 @@ export interface SagaOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Bounds one call by the end of its window. Default: a timer and an `AbortController`. */
   limit?: SagaLimit;
-  /** The name a resumer claims sagas under. Default: a random one. */
+  /** The name an orchestrator claims sagas under (the one that starts a saga and a resumer). Default: a random one for each. */
   owner?: string;
-  /** How long a resumer keeps a saga it claimed, in milliseconds. Default 60000. */
+  /** How long a claim lasts, in milliseconds; the orchestrator renews it before every call. Default 60000. */
   leaseMs?: number;
   /** How many unfinished sagas one `resume` asks the store for. Default 100. */
   batch?: number;
@@ -297,6 +297,10 @@ interface Run {
   plan: SagaPlan;
   hooks: SagaHooks;
   time: Time;
+  /** The name this orchestrator holds the claim of the saga under. */
+  owner: string;
+  /** How long a claim lasts, in milliseconds. */
+  leaseMs: number;
   state: SagaState;
   /** True from a restart until the forward steps are looked at again. */
   restarted: boolean;
@@ -310,6 +314,25 @@ type Outcome =
   | { k: 'unbuildable' };
 
 const active = new WeakMap<object, Set<string>>();
+
+/** Thrown inside the orchestrator when the store refuses to renew the claim: another orchestrator runs the saga, so this one stops and saves nothing more. */
+class SagaLost extends Error {
+  constructor() {
+    super('the claim on the saga was lost');
+    this.name = 'SagaLost';
+  }
+}
+
+const DEFAULT_LEASE_MS = 60000;
+
+function newOwner(): string {
+  return `saga-${Math.random().toString(36).slice(2)}`;
+}
+
+/** Takes or renews the claim of the saga for one lease. `false` when another orchestrator holds it. */
+function claimed(run: Run): Promise<boolean> {
+  return run.hooks.store.claim(run.state.id, run.owner, run.time.clock() + run.leaseMs);
+}
 
 function stepAt(plan: SagaPlan, i: number): SagaStepPlan {
   return plan.steps[i] as SagaStepPlan;
@@ -381,6 +404,8 @@ async function attempt(run: Run, i: number, call: SagaCallPlan, undo: boolean, w
   let delay = BACKOFF_START_MS;
   let attempted = false;
   while (run.time.clock() < windowEnd) {
+    // The claim is renewed before every call; when it is refused, another orchestrator has the saga.
+    if (!(await claimed(run))) throw new SagaLost();
     attempted = true;
     const got = await tryCall(run, send, key, windowEnd - run.time.clock());
     if (got === 'late') return { k: 'gave', attempted };
@@ -534,19 +559,20 @@ async function drive(run: Run): Promise<void> {
   }
 }
 
-/** Runs `run` while its id is marked as being run by this process, so an interval `resume` leaves it alone. */
-async function exclusive(run: Run, body: () => Promise<void>): Promise<void> {
-  let ids = active.get(run.hooks.store);
+/** Marks the id as being run by this process, so an interval `resume` leaves it alone. `false` when it already is. */
+function enter(store: object, id: string): boolean {
+  let ids = active.get(store);
   if (ids === undefined) {
     ids = new Set();
-    active.set(run.hooks.store, ids);
+    active.set(store, ids);
   }
-  ids.add(run.state.id);
-  try {
-    await body();
-  } finally {
-    ids.delete(run.state.id);
-  }
+  if (ids.has(id)) return false;
+  ids.add(id);
+  return true;
+}
+
+function leave(store: object, id: string): void {
+  active.get(store)?.delete(id);
 }
 
 // ---------------------------------------------------------------------------
@@ -572,20 +598,36 @@ export async function resumeSagas(
   options: SagaOptions = {},
 ): Promise<SagaResumeReport> {
   const time = timeOf({ ...hooks.options, ...options });
-  const owner = options.owner ?? hooks.options?.owner ?? `saga-${Math.random().toString(36).slice(2)}`;
-  const lease = options.leaseMs ?? hooks.options?.leaseMs ?? 60000;
+  const owner = options.owner ?? hooks.options?.owner ?? newOwner();
+  const leaseMs = options.leaseMs ?? hooks.options?.leaseMs ?? DEFAULT_LEASE_MS;
   const batch = options.batch ?? hooks.options?.batch ?? 100;
   const report: SagaResumeReport = { resumed: [], skipped: 0 };
-  for (const state of await hooks.store.unfinished(batch)) {
-    const plan = plans[state.operation];
-    const running = active.get(hooks.store)?.has(state.id) === true;
-    if (plan === undefined || running || !(await hooks.store.claim(state.id, owner, time.clock() + lease))) {
+  for (const listed of await hooks.store.unfinished(batch)) {
+    const plan = plans[listed.operation];
+    if (plan === undefined || !enter(hooks.store, listed.id)) {
       report.skipped += 1;
       continue;
     }
-    const run: Run = { plan, hooks, time, state: clone(state), restarted: true };
-    await exclusive(run, () => drive(run));
-    report.resumed.push(state.id);
+    try {
+      const probe: Run = { plan, hooks, time, owner, leaseMs, state: clone(listed), restarted: true };
+      if (!(await claimed(probe))) {
+        report.skipped += 1;
+        continue;
+      }
+      // The listing may be old: the saga is read again after the claim, and one that has ended is left alone.
+      const state = await hooks.store.load(listed.id);
+      if (state === null || state.status === 'completed' || state.status === 'compensated' || state.status === 'stuck') {
+        report.skipped += 1;
+        continue;
+      }
+      await drive({ ...probe, state: clone(state) });
+      report.resumed.push(listed.id);
+    } catch (err) {
+      if (!(err instanceof SagaLost)) throw err;
+      report.skipped += 1;
+    } finally {
+      leave(hooks.store, listed.id);
+    }
   }
   return report;
 }
@@ -647,6 +689,24 @@ async function callerOf(ep: ServerEndpoint, ctx: RequestContext, hooks: HandlerH
 }
 
 /**
+ * Runs a saga that was just created: claims it, then drives it. `false` when the claim is refused or
+ * lost: another orchestrator runs the saga (a resumer that saw it in the store), and this one stops.
+ */
+async function start(run: Run): Promise<boolean> {
+  enter(run.hooks.store, run.state.id);
+  try {
+    if (!(await claimed(run))) return false;
+    await drive(run);
+    return true;
+  } catch (err) {
+    if (err instanceof SagaLost) return false;
+    throw err;
+  } finally {
+    leave(run.hooks.store, run.state.id);
+  }
+}
+
+/**
  * The saga endpoint of `plan`: after step 5 it looks the saga up by its id. A new key creates it
  * and runs it, and the request is answered when the saga ends. An id that exists is `409 Conflict`
  * (other parameters, or still running) or the saved answer, sent again with
@@ -674,8 +734,16 @@ export function sagaEndpoint(plan: SagaPlan): SagaEndpoint {
           const res = answerOf(ep, plan, held.answer, ctx, std, hooks);
           return { ...res, headers: { ...res.headers, 'veld-idempotent-replay': 'true' } };
         }
-        const run: Run = { plan, hooks: sagas, time, state, restarted: false };
-        await exclusive(run, () => drive(run));
+        const run: Run = {
+          plan,
+          hooks: sagas,
+          time,
+          owner: sagas.options?.owner ?? newOwner(),
+          leaseMs: sagas.options?.leaseMs ?? DEFAULT_LEASE_MS,
+          state,
+          restarted: false,
+        };
+        if (!(await start(run))) return sagaSupport.conflict(ep, std, 'running');
         state = run.state;
       } catch (err) {
         reportFailure(hooks, ctx, err);

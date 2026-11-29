@@ -135,7 +135,6 @@ final class SagaWorld {
           this.limitMs = ms;
           return call.call();
         })
-        .withOwner("world")
         .withLeaseMs(1000);
     this.clients = GenBClients.create(RUNTIME, ClientOptions.builder().httpClient(new Fake()).build());
     this.view = new View();
@@ -190,8 +189,26 @@ final class SagaWorld {
 
     @Override
     public boolean claim(String id, String owner, long untilMs) throws Exception {
-      return mem.claim(id, owner, untilMs);
+      return SagaWorld.this.claim(id, owner, untilMs);
     }
+  }
+
+  /**
+   * The claims of the process that is alive: a process that dies takes its claims with it (they
+   * lapse), so a restart forgets them without moving the clock.
+   */
+  private final Map<String, Claim> claims = new HashMap<>();
+
+  private record Claim(String owner, long until) {}
+
+  /** {@code claim} of the store: one orchestrator holds a saga until its lease ends, the same one renews it. */
+  private synchronized boolean claim(String id, String owner, long untilMs) {
+    Claim held = claims.get(id);
+    if (held != null && !held.owner().equals(owner) && held.until() > now) {
+      return false;
+    }
+    claims.put(id, new Claim(owner, untilMs));
+    return true;
   }
 
   /** A saga with the id of the case already in the store: the fingerprint {@code $same} is the one of the request. */
@@ -232,6 +249,7 @@ final class SagaWorld {
   void restart() {
     now += down;
     restarts += 1;
+    claims.clear();
     view = new View();
     crashed = false;
   }
