@@ -28,9 +28,10 @@ fn wire_map(fields: &[Field]) -> BTreeMap<&str, &Field> {
 }
 
 /// A field a message must carry: not optional and without a default (a consumer applies a
-/// default, `spec/events.md` section 8, step 3).
+/// default, `spec/events.md` section 8, step 3). A derived field is never carried by a caller: the
+/// subscriber computes it (`spec/rules.md` section 17.2).
 fn required(f: &Field) -> bool {
-    !f.optional && f.default.is_none()
+    !f.optional && f.default.is_none() && f.derived.is_none()
 }
 
 pub(super) fn diff_event_fields(ctx: &Ctx<'_>, o: &Decl, n: &Decl, out: &mut Vec<Change>) {
