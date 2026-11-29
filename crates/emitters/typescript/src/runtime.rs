@@ -114,6 +114,9 @@ pub struct Gates {
     pub limits: bool,
     /// An endpoint of a server with a `@limit`: the limiter and its hooks.
     pub limits_server: bool,
+    /// A saga endpoint of a server (`spec/platform.md` section 17): the `sagas` regions, which
+    /// hand the endpoint to the orchestrator of `runtime/sagas.ts`. A saga is `@idempotent`.
+    pub sagas: bool,
     /// The target has a typed runtime config (`spec/runtime-config.md`): a client takes its
     /// `baseUrl` from the options alone (no environment variable, no compiled-in address).
     pub runtime_config: bool,
@@ -143,6 +146,7 @@ impl Gates {
                 || self.messages,
             endpoint_rules,
             transitions,
+            idempotency: self.idempotency || self.sagas,
             ..self
         }
     }
@@ -175,6 +179,7 @@ impl Gates {
             idempotency: self.idempotency || other.idempotency,
             derived: self.derived || other.derived,
             runtime_config: self.runtime_config || other.runtime_config,
+            sagas: self.sagas || other.sagas,
         }
     }
 }
@@ -301,6 +306,8 @@ pub fn source_gated(gates: Gates) -> Result<String, GateError> {
         // The server's guard needs the endpoint machinery (a guard has a fact).
         "version_guard" => g.version && g.endpoint_rules,
         "idempotency" => g.idempotency,
+        // A saga endpoint (`spec/platform.md` section 17): the orchestrator takes it after step 5.
+        "sagas" => g.sagas,
         // `EarlyResponse` for a contract with `@idempotent` and no endpoint rules: the test handler needs it.
         "idempotency_only" => (g.idempotency || g.platform()) && !g.endpoint_rules,
         // The two header checks of step 5.
@@ -486,6 +493,47 @@ mod tests {
                 idempotency: bits & 32 != 0,
                 derived: bits & 64 != 0,
                 rollout: bits & 128 != 0,
+                ..Gates::default()
+            };
+            assert!(source_gated(gates).is_ok(), "{gates:?}");
+        }
+    }
+
+    #[test]
+    fn sagas_add_their_regions_and_nothing_else_sees_them() {
+        let words = ["sagaSupport", "SagaEndpoint", "SagaHooks", "ep.saga"];
+        let idempotent = source_gated(Gates {
+            idempotency: true,
+            ..Gates::default()
+        })
+        .unwrap();
+        for word in words {
+            assert!(
+                !idempotent.contains(word),
+                "`{word}` leaked into the runtime"
+            );
+        }
+        let sagas = source_gated(Gates {
+            sagas: true,
+            ..Gates::default()
+        })
+        .unwrap();
+        for word in words {
+            assert!(sagas.contains(word), "`{word}` is missing");
+        }
+        // A saga is `@idempotent`: its regions switch the idempotency ones on.
+        assert!(sagas.contains("IdempotencyStore") && sagas.contains("runCore"));
+        for bits in 0..256u32 {
+            let gates = Gates {
+                sagas: true,
+                rules: bits & 1 != 0,
+                endpoint_rules: bits & 2 != 0,
+                timeouts: bits & 4 != 0,
+                slo: bits & 8 != 0,
+                audit: bits & 16 != 0,
+                limits_server: bits & 32 != 0,
+                version: bits & 64 != 0,
+                derived: bits & 128 != 0,
                 ..Gates::default()
             };
             assert!(source_gated(gates).is_ok(), "{gates:?}");
