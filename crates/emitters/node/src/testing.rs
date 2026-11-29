@@ -492,6 +492,11 @@ fn write_handler(w: &mut CodeWriter, fc: &mut FileCtx<'_, '_>, svc: &Service) {
     if flagged {
         omitted.push_str(" | 'flags'");
     }
+    // The test handler does not serve a saga endpoint in this version: it has no clients to call.
+    let sagas = crate::sagas::service_has_sagas(svc);
+    if sagas {
+        omitted.push_str(" | 'sagas'");
+    }
     // An example cannot state a limit, so the test handler counts nothing (`spec/platform.md` section 9.1).
     let limited = service_has_limits(fc.tree, svc);
     if limited {
@@ -548,7 +553,7 @@ function open(ep: {endpoint}): {endpoint} {{
 export function create{name}TestHandler(impl: {name}Service, hooks: {name}TestHooks = {{}}): {handler} {{
   const log = (globalThis as {{ console?: {{ warn?: (message: string) => void }} }}).console;
   log?.warn?.('veld: the TEST HANDLER of {name} is active: it takes facts, principal, clock and results from request headers. Never mount it in production.');
-  const endpoints = {builder}(impl{loaders_arg}).map(open);
+  const endpoints = {builder}(impl{loaders_arg}){only}.map(open);
   {inner}
   const handler = async (req: Parameters<{handler}>[0]) => {{
     if (req.method.toUpperCase() === 'GET' && req.path === '/__veld/test') {{
@@ -560,6 +565,11 @@ export function create{name}TestHandler(impl: {name}Service, hooks: {name}TestHo
   return Object.assign(handler, {{ ws: inner.ws }});
 }}",
         builder = builder_name(svc),
+        only = if sagas {
+            ".filter((ep) => ep.saga === undefined)"
+        } else {
+            ""
+        },
         unlimit = if limited { "  delete copy.limit;\n" } else { "" },
         middleware = if completes { "['veld-test-principal']" } else { "[]" },
         inner = inner_handler(fc, &create, &std, &per_request, (completes, audits)),
