@@ -6,9 +6,9 @@ README.md
 bookings/client.ts
 bookings/models/bookings.ts
 bookings/policies/bookings.ts
-clients.ts
 index.ts
 package.json
 prelude.ts
+runtime.ts
 runtime/rules.ts
 runtime/veld.ts

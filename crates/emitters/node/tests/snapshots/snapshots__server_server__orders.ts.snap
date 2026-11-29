@@ -10,6 +10,8 @@ import { Payment } from '../models/catalog';
 import { CreateOrder, Order, OrderFilter } from '../models/orders';
 import type { InternalData, NotFoundData, UnauthorizedData, ValidationErrorData } from '../prelude';
 import { Internal, NotFound, Unauthorized, ValidationError } from '../prelude';
+import type { ApiRuntime } from '../runtime';
+import { checkRuntime } from '../runtime';
 import * as veld from '../runtime/veld';
 
 export interface GetOrderRequest {
@@ -68,7 +70,8 @@ export interface OrdersHooks {
 }
 
 /** Builds the HTTP handler for `Orders`. Mount it with an adapter from `./adapters`. */
-export function createOrdersHandler(impl: OrdersService, hooks: OrdersHooks): veld.VeldHandler {
+export function createOrdersHandler(impl: OrdersService, hooks: OrdersHooks, runtime: ApiRuntime): veld.VeldHandler {
+  checkRuntime(runtime);
   const endpoints: veld.ServerEndpoint[] = [
     {
       name: 'getOrder',
