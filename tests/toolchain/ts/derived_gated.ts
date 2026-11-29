@@ -13,6 +13,9 @@ const impl: srv.GateService = {
   async absent() {
     calls += 1;
   },
+  async whole() {
+    calls += 1;
+  },
   async ratio() {
     calls += 1;
   },
@@ -39,6 +42,9 @@ async function main(): Promise<void> {
   });
   try {
     if (process.argv[2] === 'absent') {
+      // The policy reads the derived field itself: the whole model is the argument.
+      assert.equal(await post(url, '/gate/whole', { qty: 1 }), 403, 'a policy that reads an absent derived field denies');
+      assert.equal(calls, 0, 'the handler is not reached');
       // The derived `next` has no value in a request: a skipped `allow` would permit.
       assert.equal(await post(url, '/gate/absent', { qty: 1 }), 403, 'an allow that reads an absent derived field denies');
       assert.equal(calls, 0, 'the handler is not reached');

@@ -304,7 +304,7 @@ pub fn verdict_call(
     let mut args = Vec::new();
     for arg in &allow.args {
         match app_value(fc, printer, arg) {
-            Some(code) => args.push(code),
+            Some(code) => args.push(present(fc, printer, arg, code)),
             None => unsupported.push("a duration as the argument of a policy"),
         }
     }
@@ -312,6 +312,33 @@ pub fn verdict_call(
     let function = format!("{}Verdict", entry.name);
     fc.import(&entry.module, &function, true);
     Some(format!("{function}({})", args.join(", ")))
+}
+
+/// A plain path whose steps are all required promises a value; one that has none (a derived
+/// field of a request that reads a `@readonly` field) must not reach the policy as `undefined`,
+/// where `!=` would permit: it is read with `required`, and the absence denies the `allow`
+/// (`spec/rules.md` 11.3 and 17.2).
+fn present(
+    fc: &mut FileCtx<'_, '_>,
+    printer: &EndpointPrinter<'_>,
+    arg: &Expr,
+    code: String,
+) -> String {
+    let ExprKind::Path(path) = &arg.e else {
+        return code;
+    };
+    let Some(last) = path.steps.last() else {
+        return code;
+    };
+    let derived = fc.tree.ir.decls.iter().any(|d| {
+        d.fields()
+            .iter()
+            .any(|f| f.derived.is_some() && f.name == last.name)
+    });
+    if !derived || printer.raw_path(arg).as_deref() != Some(code.as_str()) || code.contains("?.") {
+        return code;
+    }
+    format!("{}.required({code})", fc.rules_ns())
 }
 
 /// A value in the developer-facing representation: a plain path as it is, anything else computed
