@@ -188,3 +188,29 @@ fn a_derived_field_added_to_an_event_changes_the_event_like_any_field() {
         &[(FieldAdded, N), (EventChanged, P)],
     );
 }
+
+#[test]
+fn an_event_field_that_becomes_derived_or_stops_is_a_note_in_both_directions() {
+    // Only consumers read an event: a note (`FieldBecameDerived`/`FieldNoLongerDerived`), never
+    // `FieldBecameOptional`/`FieldBecameRequired`; the changed digest is the event changed.
+    let (plain, derived) = (event("  gross: int"), event("  gross: int = net + 1"));
+    expect(
+        &plain,
+        &derived,
+        &[(FieldBecameDerived, N), (EventChanged, P)],
+    );
+    expect(
+        &derived,
+        &plain,
+        &[(FieldNoLongerDerived, N), (EventChanged, P)],
+    );
+}
+
+#[test]
+fn removing_a_derived_event_field_is_possibly_breaking_not_required() {
+    expect(
+        &event("  gross: int = net + 1"),
+        &event(""),
+        &[(FieldRemoved, P), (EventChanged, P)],
+    );
+}
