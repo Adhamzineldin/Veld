@@ -1,0 +1,24 @@
+---
+source: crates/emitters/rust/tests/version.rs
+expression: "client.paths().collect::<Vec<_>>().join(\"\\n\")"
+---
+Cargo.toml
+README.md
+src/keeper/keeper.rs
+src/keeper/mod.rs
+src/keeper/notes_client.rs
+src/lib.rs
+src/prelude.rs
+src/runtime_config.rs
+src/veld/canonical.rs
+src/veld/client.rs
+src/veld/conditional.rs
+src/veld/config.rs
+src/veld/error.rs
+src/veld/mod.rs
+src/veld/page.rs
+src/veld/regex.rs
+src/veld/schema.rs
+src/veld/spec.rs
+src/veld/transport_reqwest.rs
+src/veld/util.rs

@@ -68,6 +68,19 @@ impl PartiesFactLoaders for HeaderFacts {
 
 }
 
+/// The hooks of the test handler: the hooks of the service, and the rule output mode the
+/// test handler runs in (`spec/runtime-config.md` section 4). Implement it with an empty body
+/// for the default, `Strict`.
+pub trait PartiesTestHooks: PartiesHooks {
+    /// `Strict` (the default) answers `500 Internal` for a violated invariant of a result, `Audit`
+    /// sends it and reports, `Off` does not check.
+    fn rules_output(&self) -> veld::rules::RuleOutput {
+        veld::rules::RuleOutput::Strict
+    }
+}
+
+impl PartiesTestHooks for NoHooks {}
+
 /// The dispatch of the test handler: the production dispatch, with the test steps in front.
 pub struct PartiesTestDispatch<S, H> {
     inner: PartiesDispatch<S, H, HeaderFacts>,
@@ -154,15 +167,16 @@ impl<S: PartiesService, H: PartiesHooks> Endpoints for PartiesTestDispatch<S, H>
 }
 
 /// Builds the test handler of the service. Creating it says so once: never mount it in
-/// production.
+/// production. It takes no runtime config: it calls no consumed service.
 #[derive(Debug, Clone, Copy)]
 pub struct PartiesTestHandler;
 
 impl PartiesTestHandler {
     /// The test handler for `service`, with `hooks` (their authentication and middleware are not called).
-    pub fn create<S: PartiesService, H: PartiesHooks>(service: S, hooks: H) -> Handler<PartiesTestDispatch<S, H>> {
+    pub fn create<S: PartiesService, H: PartiesTestHooks>(service: S, hooks: H) -> Handler<PartiesTestDispatch<S, H>> {
+        let output = hooks.rules_output();
         eprintln!("veld: the test handler of `Parties` is running: anyone can choose the facts, the principal and the clock of a request. Never mount it in production.");
-        Handler::new(PartiesTestDispatch { inner: PartiesDispatch { service, hooks, loaders: HeaderFacts } })
+        Handler::new(PartiesTestDispatch { inner: PartiesDispatch { service, hooks, loaders: HeaderFacts, output } })
     }
 
     /// The test handler for `service` with the default hooks.

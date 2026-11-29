@@ -13,7 +13,9 @@ src/bookings/bookings_test_server.rs
 src/bookings/mod.rs
 src/lib.rs
 src/prelude.rs
+src/runtime_config.rs
 src/veld/canonical.rs
+src/veld/config.rs
 src/veld/error.rs
 src/veld/mod.rs
 src/veld/page.rs
