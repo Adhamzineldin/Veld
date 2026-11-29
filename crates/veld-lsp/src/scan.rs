@@ -189,7 +189,13 @@ impl Site {
     /// The first word of the current statement.
     #[must_use]
     pub fn first(&self) -> Option<&str> {
-        self.stmt_toks().first().map(|t| t.text.as_str())
+        let toks = self.stmt_toks();
+        // A field of a declaration whose name is a word of the rules language (`rule: int`) is
+        // not a statement of that word.
+        if matches!(self.frame(), Frame::Decl { .. }) && text_at(toks, 1) == ":" {
+            return None;
+        }
+        toks.first().map(|t| t.text.as_str())
     }
 
     /// The nearest enclosing endpoint block, as `(service, endpoint)`.
