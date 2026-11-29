@@ -478,7 +478,7 @@ The Rust server declares `visibility`, `tenancy`, `audit` and `limits`; the Rust
 
 ### 18.7 Not done, and said so
 
-(a) a replayed idempotent answer is not shown again and its audit event has `hidden: []` (the stored answer does not keep the paths); (b) the `address` hook has no peer address (18.5); (c) a `by: user` limit on a service whose principal is not a model of the contract has no caller hook of its own: the hook takes `veld::server::Principal`; (d) the notice of the memory limiter is not tested; (e) an event that is owed to a request whose future was dropped while the hook ran is delivered at least once (the hook that was cut is called again, so a hook must tolerate a repeat); (f) the flag provider's context of an event has no tenant (an event has no caller).
+(a) a replayed idempotent answer is not shown again and its audit event has `hidden: []` (the stored answer does not keep the paths); (b) the `address` hook has no peer address (18.5); (c) a `by: user` limit on a service whose principal is not a model of the contract has no caller hook of its own: the hook takes `veld::server::Principal`; (d) _done later:_ the notice of the memory limiter is tested (`platform_limits.rs`, `the_memory_limiter_gives_one_notice_at_start_up`); (e) an event that is owed to a request whose future was dropped while the hook ran is delivered at least once (the hook that was cut is called again, so a hook must tolerate a repeat); (f) the flag provider's context of an event has no tenant (an event has no caller).
 
 ## 19. Platform phase P4: no message repeats a value, captures, message catalogs, retention (`spec/rules.md` 17.3 and 19.3, `spec/platform.md` sections 22 and 23)
 
