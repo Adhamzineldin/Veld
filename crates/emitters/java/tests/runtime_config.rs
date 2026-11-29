@@ -167,7 +167,8 @@ fn the_runtime_module_of_a_client_target() {
     );
     let client = text(&files, "gen/k/web/iam/client/IamClient.java");
     assert!(
-        !client.contains("VELD_"),
+        // `VELD_SIG` is the signature constant of a declared error; an environment variable is a string.
+        !client.contains("\"VELD_"),
         "no environment variable: {client}"
     );
     assert!(
