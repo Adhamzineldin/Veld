@@ -414,7 +414,8 @@ public final class ClientCore {
    * Sends the request; a {@code 429} with {@code retryAfter} of an endpoint that may be repeated is
    * waited out and sent again, once. The two requests and the wait are inside the one timeout of
    * the call (spec/platform.md section 9.2): the second request gets what is left of it, and a wait
-   * that does not fit ends the call as timed out, without sleeping.
+   * that does not fit is not waited: the {@code 429} is raised as the typed {@code TooManyRequests}
+   * with its {@code retryAfter}, without sleeping.
    */
   private HttpResponse<String> sendLimited(EndpointSpec ep, HttpRequest request) {
     long start = System.nanoTime();
@@ -429,7 +430,7 @@ public final class ClientCore {
     long budget = request.timeout().map(java.time.Duration::toMillis).orElse(Long.MAX_VALUE);
     long wait = seconds >= Long.MAX_VALUE / 1000L ? Long.MAX_VALUE : seconds * 1000L;
     if (budget - elapsedMillis(start) <= wait) {
-      throw timedOut(ep, budget);
+      return first;
     }
     try {
       options.sleeper().sleep(wait);
