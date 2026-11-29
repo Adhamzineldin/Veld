@@ -34,7 +34,7 @@ public final class BookingsHooks {
    * @param bearer the bearer-token hook
    */
   public BookingsHooks(BearerAuth bearer) {
-    builder.bearer(bearer::authenticate);
+    builder.bearer(bearer == null ? null : bearer::authenticate);
     builder.clock(ctx -> this.clock.millis());
     builder.principal(Platform.principal(User.class, User::toWire, null, User.SCHEMA));
     builder.captured(Map.ofEntries(Map.entry("veld:bookings/Bookings.create@44ec6880646a5a6f", Platform.captured("Bookings", List.of())), Map.entry("veld:bookings/Bookings.pay@13a1fe6a454db92f", Platform.captured("Bookings", List.of(Map.entry("booking", Booking.SCHEMA), Map.entry("discount", Booking.SCHEMA)))), Map.entry("veld:bookings/Bookings.total@da07bfcd2f56f5ad", Platform.captured("Bookings", List.of(Map.entry("booking", Booking.SCHEMA)))), Map.entry("veld:bookings/Bookings.openStay@e6f1efeba3b198bd", Platform.captured("Bookings", List.of()))));

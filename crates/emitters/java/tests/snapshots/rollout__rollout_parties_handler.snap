@@ -26,6 +26,7 @@ import gen.p.runtime.RequestContext;
 import gen.p.runtime.Router;
 import gen.p.runtime.ServerEndpoint;
 import gen.p.runtime.VeldHandler;
+import gen.p.runtimeconfig.GenPRuntime;
 import java.time.Clock;
 import java.util.List;
 import java.util.function.ToLongFunction;
@@ -113,12 +114,23 @@ public final class PartiesHandler {
 
   /** Builds the handler with default hooks. */
   public static VeldHandler create(PartiesService impl, PartiesFactLoaders loaders) {
-    return create(impl, loaders, new PartiesHooks());
+    return create(impl, loaders, new PartiesHooks(), null);
   }
 
-  /** Builds the handler. */
+  /** Builds the handler. The runtime config has no required path, so it takes its defaults. */
   public static VeldHandler create(PartiesService impl, PartiesFactLoaders loaders, PartiesHooks hooks) {
-    HandlerHooks built = hooks.build();
+    return create(impl, loaders, hooks, null);
+  }
+
+  /** Builds the handler with default hooks. */
+  public static VeldHandler create(PartiesService impl, PartiesFactLoaders loaders, GenPRuntime runtime) {
+    return create(impl, loaders, new PartiesHooks(), runtime);
+  }
+
+  /** Builds the handler. The runtime config is checked first: `null` means no value, which fails when a path is required. */
+  public static VeldHandler create(PartiesService impl, PartiesFactLoaders loaders, PartiesHooks hooks, GenPRuntime runtime) {
+    GenPRuntime config = GenPRuntime.ensure(runtime);
+    HandlerHooks built = hooks.build(config);
     Clock clock = hooks.clock();
     List<ServerEndpoint> endpoints = endpoints(impl, loaders, built, ctx -> clock.millis());
     return DigestHandler.wrap(Router.create(endpoints, new Router.StdSigs("about:blank", ValidationError.VELD_SIG, Internal.VELD_SIG), built), "ac4984cd47851d16");

@@ -31,7 +31,7 @@ public final class DeskHooks {
    * @param bearer the bearer-token hook
    */
   public DeskHooks(BearerAuth bearer) {
-    builder.bearer(bearer::authenticate);
+    builder.bearer(bearer == null ? null : bearer::authenticate);
     builder.clock(ctx -> this.clock.millis());
     builder.principal(Platform.principal(User.class, User::toWire, null, User.SCHEMA));
   }
