@@ -213,7 +213,8 @@ impl Generator for Node {
                 handlers: &handlers,
             },
         )?;
-        veld_emit_typescript::refuse(veld_emit_typescript::names::check(
+        veld_emit_typescript::refuse(veld_emit_typescript::names::check_as(
+            "node",
             &tree,
             &files,
             &["clients/"],
@@ -247,7 +248,12 @@ fn emit_consumed(
         entries.extend(clients::entries(&tree));
         let extra = veld_emit_typescript::messages::exports(&tree, &root);
         barrel::write(files, &root, &modules, &extra, false)?;
-        veld_emit_typescript::refuse(veld_emit_typescript::names::check(&tree, files, &[]))?;
+        veld_emit_typescript::refuse(veld_emit_typescript::names::check_as(
+            "node",
+            &tree,
+            files,
+            &[],
+        ))?;
         let ns = naming::escape(Lang::Ts, &naming::camel(&svc.name));
         lines.push(format!("export * as {ns} from './clients/{dir}/index';"));
     }

@@ -24,7 +24,8 @@ pub enum Clash {
 /// The kinds of declaration a name can clash through.
 pub const KINDS: [&str; 4] = ["model", "error", "enum", "union"];
 
-/// A contract with one service `Rooms` (endpoint `hold`) and a declaration of `kind` called
+/// A contract with one service `Rooms` (endpoint `hold`, which returns the declaration) and a
+/// declaration of `kind` called
 /// `name`, on line 1 so that the origin is easy to check.
 ///
 /// # Panics
@@ -38,8 +39,15 @@ pub fn clash_source(kind: &str, name: &str) -> String {
         "union" => format!("union {name} {{ x: Input, y: Reply }}"),
         other => panic!("no declaration of kind `{other}`"),
     };
+    // The endpoint names the declaration, so the files of the service see it: a clash only breaks
+    // the generated code where one file sees both names.
+    let returns = if kind == "error" {
+        format!("Reply | {name}")
+    } else {
+        name.to_string()
+    };
     format!(
-        "{declaration}\nmodel Input {{ a: string }}\nmodel Reply {{ b: string }}\n\nservice Rooms at \"/rooms\" {{\n  post \"/hold\" hold(body: Input) -> Reply\n}}\n"
+        "{declaration}\nmodel Input {{ a: string }}\nmodel Reply {{ b: string }}\n\nservice Rooms at \"/rooms\" {{\n  post \"/hold\" hold(body: Input) -> {returns}\n}}\n"
     )
 }
 

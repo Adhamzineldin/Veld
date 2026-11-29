@@ -31,26 +31,32 @@ fn refusal(generator: &dyn DynGenerator, role: Role, body: &str) -> Vec<GenDiagn
         .expect_err("a clashing name must be refused")
 }
 
-fn assert_names_the_model(found: &[GenDiagnostic], file: &str) {
+fn assert_names_the_model(found: &[GenDiagnostic], file: &str, generator: &str) {
     assert_eq!(found.len(), 1, "{found:?}");
     let d = &found[0];
     assert_eq!(d.code, "E0801");
     assert!(d.message.contains("model `HoldRequest`"), "{}", d.message);
     assert!(d.message.contains(file), "{}", d.message);
     assert!(d.message.contains("rename"), "{}", d.message);
+    assert!(
+        d.message
+            .contains(&format!("the {generator} generator emits itself")),
+        "{}",
+        d.message
+    );
     assert_eq!(d.origin.as_ref().map(|o| o.line), Some(1));
 }
 
 #[test]
 fn a_model_called_like_the_request_type_of_an_endpoint_is_refused_by_the_server() {
     let found = refusal(&Node, Role::Server, "HoldRequest");
-    assert_names_the_model(&found, "server/rooms.ts");
+    assert_names_the_model(&found, "server/rooms.ts", "node");
 }
 
 #[test]
 fn a_model_called_like_the_request_type_of_an_endpoint_is_refused_by_the_client() {
     let found = refusal(&TypeScript, Role::Client, "HoldRequest");
-    assert_names_the_model(&found, "bookings/client.ts");
+    assert_names_the_model(&found, "bookings/client.ts", "typescript");
 }
 
 /// The case that found it: `flags_saga.veld` with its request model called `HoldRequest`. The
