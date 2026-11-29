@@ -111,7 +111,10 @@ fn an_argument_after_the_expression_is_a_syntax_error() {
     // spec/platform.md section 2 makes it a syntax error; how many follow-on errors the parser
     // reports while it recovers is not part of the spec.
     let found = codes(&src);
-    assert!(!found.is_empty() && found.iter().all(|c| *c == "E0003"), "{found:?}");
+    assert!(
+        !found.is_empty() && found.iter().all(|c| *c == "E0003"),
+        "{found:?}"
+    );
 }
 
 #[test]
