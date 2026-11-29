@@ -979,6 +979,9 @@ fn start_spring(jar: &Path) -> Server {
     cmd.arg("-jar")
         .arg(jar)
         .args(["--server.port=0", "--server.address=127.0.0.1"])
+        // The Orders server consumes Iam: its runtime config needs an address for it, as the
+        // JDK server of `ServerImpl` is given one (spec/runtime-config.md); nothing calls it.
+        .arg("--veld.services.iam.url=http://127.0.0.1:1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
