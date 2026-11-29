@@ -150,6 +150,9 @@ pub fn needs_rules(ir: &Ir, services: &[ServiceId]) -> bool {
     })
 }
 
+/// What the Javadoc of the handler of a service with a saga says about the thread of a request.
+pub const HANDLER_NOTE: &str = "A saga endpoint has no method in the service: its orchestrator answers it, and the plans are in the `Sagas` class of the service. A saga runs inside its request, for as long as it takes: the request waits for the answer, and the thread that serves it is blocked until the saga ends (up to its `timeout`, and longer when a compensation is retried). Give a saga a short `timeout` where threads are scarce.";
+
 /// The name of the class that holds the plans of a service: `<Service>Sagas`.
 #[must_use]
 pub fn class_name(svc: &Service) -> String {
@@ -461,7 +464,7 @@ fn write_plan<'a>(
         write_step(w, fc, site, step, i + 1 == count, diags);
     }
     w.dedent().dedent();
-    w.line(format!("{map}.of({errors}),"));
+    w.line(format!("{map}.ofEntries({errors}),"));
     w.line(format!("{list}.of({passes}),"));
     w.line(format!("{failed_status},"));
     w.line(format!("{},", site.ep.success.ty.is_some()));
@@ -507,9 +510,10 @@ fn errors_of(
         named.insert(tree.ir.decl(*id).name.clone(), sig.clone());
         passes.push(sig);
     }
+    let map = fc.name("java.util.Map");
     let errors: Vec<String> = named
         .iter()
-        .flat_map(|(n, sig)| [java_str(n), sig.clone()])
+        .map(|(n, sig)| format!("{map}.entry({}, {sig})", java_str(n)))
         .collect();
     Some((errors.join(", "), passes.join(", "), status))
 }
@@ -783,14 +787,14 @@ fn write_resume(w: &mut CodeWriter, fc: &mut FileCtx<'_, '_>, svc: &Service, con
     let hooks = format!("{}Hooks", naming::pascal(&svc.name));
     let entries: Vec<String> = constants
         .iter()
-        .map(|c| format!("{c}.operation(), {c}"))
+        .map(|c| format!("{map}.entry({c}.operation(), {c})"))
         .collect();
     w.line(format!(
         "/** The plans of the sagas of `{}`, by the signature of their endpoint. */",
         svc.name
     ));
     w.line(format!(
-        "public static final {map}<String, {plan}<?, ?, ?>> PLANS = {map}.<String, {plan}<?, ?, ?>>of({});",
+        "public static final {map}<String, {plan}<?, ?, ?>> PLANS = {map}.<String, {plan}<?, ?, ?>>ofEntries({});",
         entries.join(", ")
     ));
     w.blank();
