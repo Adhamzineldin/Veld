@@ -20,6 +20,7 @@ import Events from './docs/Events';
 import PlatformSecurity from './docs/PlatformSecurity';
 import PlatformTime from './docs/PlatformTime';
 import PlatformMessages from './docs/PlatformMessages';
+import Sagas from './docs/Sagas';
 import ErrorsEquality from './docs/ErrorsEquality';
 import Configuration from './docs/Configuration';
 import RuntimeConfig from './docs/RuntimeConfig';
@@ -122,6 +123,7 @@ export default function DocsPage() {
           <PlatformSecurity />
           <PlatformTime />
           <PlatformMessages />
+          <Sagas />
           <ErrorsEquality />
           <Configuration />
           <RuntimeConfig />
