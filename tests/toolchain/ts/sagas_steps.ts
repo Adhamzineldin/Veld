@@ -93,9 +93,8 @@ export interface Running {
 export async function serveSteps(ledger: Ledger): Promise<Running> {
   const impls = serviceImpls(ledger);
   const hooks = { idempotency: { store: new steps.veld.MemoryIdempotencyStore() } };
-  const runtime = {};
-  const rooms = steps.createRoomsHandler(impls.rooms, hooks, runtime as never);
-  const payments = steps.createPaymentsHandler(impls.payments, hooks, runtime as never);
+  const rooms = steps.createRoomsHandler(impls.rooms, hooks);
+  const payments = steps.createPaymentsHandler(impls.payments, hooks);
   const both = Object.assign(async (req: steps.veld.VeldRequest) => (await rooms(req)) ?? payments(req), { ws: rooms.ws });
   const server = http.createServer(steps.toNodeHttp(both));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

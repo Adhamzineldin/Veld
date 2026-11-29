@@ -92,9 +92,12 @@ async function run(failure: Failure, n: number): Promise<boolean> {
     const id = shop.veldSagas.sagaId('alice', 'k-1');
     if (outcome === 'died') {
       // Another process takes over the saga that was left.
+      // After the last save there is nothing to take over: the state is already `completed` or `compensated`.
+      const left = await data.load(id);
+      const unfinished = left !== null && (left.status === 'running' || left.status === 'compensating');
       const second = new Process(data, 0);
       const report = await shop.resumeShopSagas(hooksOf(second, steps.url, stuck));
-      assert.deepEqual(report.resumed, [id], `stop after save ${n} (${failure})`);
+      assert.deepEqual(report.resumed, unfinished ? [id] : [], `stop after save ${n} (${failure})`);
     }
     const state = await data.load(id);
     const where = `stop after save ${n} (${failure})`;

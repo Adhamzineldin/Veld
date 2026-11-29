@@ -654,7 +654,7 @@ export function sagaEndpoint(plan: SagaPlan): SagaEndpoint {
         if ((await sagas.store.create(clone(state))) === 'exists') {
           const held = await sagas.store.load(state.id);
           if (held === null) return sagaSupport.internal(ep, std);
-          if (held.fingerprint !== state.fingerprint) return sagaSupport.conflict(ep, std, 'other');
+          if (held.fingerprint !== state.fingerprint || held.operation !== state.operation) return sagaSupport.conflict(ep, std, 'other');
           if (held.answer === null || (held.status !== 'completed' && held.status !== 'compensated' && held.status !== 'stuck')) {
             return sagaSupport.conflict(ep, std, 'running');
           }
