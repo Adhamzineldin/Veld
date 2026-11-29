@@ -150,7 +150,25 @@ pub enum Error {
     /// Anything else an implementation reports. On a server it becomes `Internal` without its
     /// message; `on_error` sees the original.
     Other(String),
+    // @if audit_log
+    /// The audit log of a request could not be written (`spec/platform.md` section 4): what `on_error`
+    /// hears, with the event the hook was given.
+    Audit(Box<AuditFailure>),
+    // @end
 }
+// @if audit_log
+
+/// Why the audit event of a request was not recorded, and the event that could not be recorded: the
+/// `audit` hook failed (the event is the one it was given), or the event could not be built (there is
+/// none). The response of the request was sent unchanged.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AuditFailure {
+    /// Why: the text `on_error` showed before the event was carried.
+    pub reason: String,
+    /// The event the hook was given; `None` when it could not be built.
+    pub event: Option<super::platform::AuditEvent>,
+}
+// @end
 
 impl Error {
     /// A declared error value as an [`Error`], with the declaration's default status.
@@ -175,12 +193,33 @@ impl Error {
         Error::Other(message.to_string())
     }
 
+    // @if audit_log
+    /// The failure to record the audit event of a request, with the event (`None` when it could not be built).
+    #[must_use]
+    pub fn audit(reason: impl fmt::Display, event: Option<super::platform::AuditEvent>) -> Error {
+        Error::Audit(Box::new(AuditFailure { reason: reason.to_string(), event }))
+    }
+
+    /// The audit event that could not be recorded, when this is the failure of the audit log and an
+    /// event had been built.
+    #[must_use]
+    pub fn audit_event(&self) -> Option<&super::platform::AuditEvent> {
+        match self {
+            Error::Audit(failure) => failure.event.as_ref(),
+            _ => None,
+        }
+    }
+
+    // @end
     /// The declared problem, if this is one.
     #[must_use]
     pub fn problem(&self) -> Option<&Problem> {
         match self {
             Error::Problem(p) => Some(p),
             Error::Invalid(_) | Error::Http { .. } | Error::Transport(_) | Error::Other(_) => None,
+            // @if audit_log
+            Error::Audit(_) => None,
+            // @end
         }
     }
 
@@ -191,6 +230,9 @@ impl Error {
             Error::Problem(p) => Some(p.status),
             Error::Http { status, .. } => Some(*status),
             Error::Invalid(_) | Error::Transport(_) | Error::Other(_) => None,
+            // @if audit_log
+            Error::Audit(_) => None,
+            // @end
         }
     }
 
@@ -228,6 +270,9 @@ impl Error {
         match self {
             Error::Problem(p) => p.is_local(),
             Error::Invalid(_) | Error::Http { .. } | Error::Transport(_) | Error::Other(_) => false,
+            // @if audit_log
+            Error::Audit(_) => false,
+            // @end
         }
     }
     // #endif
@@ -241,6 +286,9 @@ impl fmt::Display for Error {
             Error::Http { status, .. } => write!(f, "unexpected HTTP status {status}"),
             Error::Transport(m) => write!(f, "transport error: {m}"),
             Error::Other(m) => write!(f, "{m}"),
+            // @if audit_log
+            Error::Audit(failure) => write!(f, "{}", failure.reason),
+            // @end
         }
     }
 }
@@ -297,6 +345,9 @@ pub trait DeclaredError: VeldDecl {
         match e {
             Error::Problem(p) if p.sig == Self::VELD_SIG => Self::from_wire(&p.data).ok(),
             Error::Problem(_) | Error::Invalid(_) | Error::Http { .. } | Error::Transport(_) | Error::Other(_) => None,
+            // @if audit_log
+            Error::Audit(_) => None,
+            // @end
         }
     }
 

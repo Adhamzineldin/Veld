@@ -33,6 +33,8 @@ struct World {
     /// What the hook received and what `on_error` heard.
     events: Mutex<Vec<AuditEvent>>,
     errors: Mutex<Vec<String>>,
+    /// The events that `on_error` was handed because the hook (or the building of the event) failed.
+    failed: Mutex<Vec<AuditEvent>>,
     clock_reads: AtomicUsize,
 }
 
@@ -107,6 +109,9 @@ impl NotesHooks for Hooks {
 
     fn on_error(&self, err: &Error, _ctx: &RequestContext) {
         self.0.errors.lock().unwrap().push(err.to_string());
+        if let Some(event) = err.audit_event() {
+            self.0.failed.lock().unwrap().push(event.clone());
+        }
     }
 
     fn validate_requests(&self) -> bool {
@@ -146,6 +151,7 @@ async fn call(server: &Server, req: Request) -> (u16, Value) {
 fn reset(world: &World) {
     world.events.lock().unwrap().clear();
     world.errors.lock().unwrap().clear();
+    world.failed.lock().unwrap().clear();
     world.clock_reads.store(0, Ordering::SeqCst);
     *world.delay_ms.lock().unwrap() = 0;
     *world.hook_ms.lock().unwrap() = 0;
@@ -225,7 +231,28 @@ async fn a_hook_that_fails(world: &Arc<World>, server: &Server) {
     assert_eq!(call(server, request("GET", &format!("/notes/{ID}"), Some("t"), None)).await.0, 200);
     let errors = world.errors.lock().unwrap().clone();
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(errors[0].contains("the log is down") && errors[0].contains("\"outcome\""), "{}", errors[0]);
+    assert!(errors[0].contains("the log is down"), "{}", errors[0]);
+    // `on_error` is handed the event the hook could not record, not only the text.
+    let failed = world.failed.lock().unwrap().clone();
+    assert_eq!(failed.len(), 1, "the event is in the error: {failed:?}");
+    assert_eq!(failed[0].to_json()["outcome"], json!({ "status": 200 }));
+    assert!(failed[0].to_json()["operation"].as_str().is_some_and(|op| op.contains("getNote")));
+    assert!(world.events.lock().unwrap().is_empty(), "the hook recorded nothing");
+}
+
+/// A hook that fails after its request was dropped (the event is owed and delivered by the guard) is
+/// heard of with the event too.
+async fn a_hook_that_fails_after_the_request_was_dropped(world: &Arc<World>, server: &Server) {
+    reset(world);
+    *world.hook_fails.lock().unwrap() = true;
+    *world.hook_ms.lock().unwrap() = 100;
+    let path = format!("/notes/{ID}");
+    let cut = tokio::time::timeout(Duration::from_millis(30), call(server, request("GET", &path, Some("t"), None))).await;
+    assert!(cut.is_err(), "the request was cut while the hook ran");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let failed = world.failed.lock().unwrap().clone();
+    assert_eq!(failed.len(), 1, "the hook that was cut is called again and fails with the event: {failed:?}");
+    assert_eq!(failed[0].to_json()["outcome"], json!({ "status": 200 }));
 }
 
 /// A request whose future is dropped while the hook runs still has its event (the answer was
@@ -269,6 +296,7 @@ async fn main() {
         failures_and_early_answers(&world, &server).await;
         a_deadline(&world, &server).await;
         a_hook_that_fails(&world, &server).await;
+        a_hook_that_fails_after_the_request_was_dropped(&world, &server).await;
         a_request_that_is_dropped(&world, &server).await;
     }
     println!("audit http ok");

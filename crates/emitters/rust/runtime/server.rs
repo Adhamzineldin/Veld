@@ -2120,11 +2120,11 @@ impl<E: Endpoints> Handler<E> {
                 let done = e.audit(&sent).await;
                 hold.owed = None;
                 if let Err(err) = done {
-                    e.on_error(&Error::other(format!("veld audit: the hook failed for `{}`: {err}", ep.name)), &hold.ctx);
+                    e.on_error(&Error::audit(format!("veld audit: the hook failed for `{}`: {err}", ep.name), Some(sent)), &hold.ctx);
                 }
             }
             Err(why) => {
-                e.on_error(&Error::other(format!("veld audit: the event of `{}` could not be built: {why}", ep.name)), &hold.ctx);
+                e.on_error(&Error::audit(format!("veld audit: the event of `{}` could not be built: {why}", ep.name), None), &hold.ctx);
             }
         }
         resp
@@ -2932,6 +2932,9 @@ impl<E: Endpoints> Handler<E> {
             }
             Error::Invalid(issues) => return problem(std.validation, "ValidationError", 422, issues_json(issues)),
             Error::Http { .. } | Error::Transport(_) | Error::Other(_) => {}
+            // @if audit_log
+            Error::Audit(_) => {}
+            // @end
         }
         e.on_error(err, ctx);
         problem(std.internal, "Internal", 500, serde_json::json!({}))
@@ -3089,7 +3092,7 @@ impl<E: Endpoints> Drop for AuditHold<E> {
         let (inner, ctx) = (Arc::clone(&self.inner), self.ctx.clone());
         spawn_audit(async move {
             if let Err(err) = inner.endpoints.audit(&event).await {
-                inner.endpoints.on_error(&Error::other(format!("veld audit: the hook failed: {err}")), &ctx);
+                inner.endpoints.on_error(&Error::audit(format!("veld audit: the hook failed: {err}"), Some(event)), &ctx);
             }
         });
     }
