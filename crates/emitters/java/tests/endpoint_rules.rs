@@ -89,6 +89,16 @@ fn the_test_handler_changes_nothing_in_the_production_files() {
         let other = testing
             .get(path)
             .unwrap_or_else(|| panic!("{path} is gone"));
+        // The one runtime file that differs: `HandlerHooks.withRulesOutput` is emitted only with
+        // `testing` (`spec/targets/java.md` section 14: the test handler's own entry).
+        if path.ends_with("/runtime/HandlerHooks.java") {
+            let (a, b) = (String::from_utf8_lossy(bytes), String::from_utf8_lossy(other));
+            assert!(
+                b.contains("withRulesOutput") && !a.contains("withRulesOutput"),
+                "{path} differs with `testing = true` by more than `withRulesOutput`"
+            );
+            continue;
+        }
         assert_eq!(bytes, other, "{path} differs with `testing = true`");
     }
     let added: Vec<&str> = testing.paths().filter(|p| plain.get(p).is_none()).collect();
