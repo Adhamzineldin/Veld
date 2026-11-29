@@ -13,6 +13,9 @@ declare module './rules' {
   }
 }
 // #endif
+// #if sagas
+import type { SagaEndpoint, SagaHooks } from './sagas';
+// #endif
 // #if rollout
 import { beginAudit, endAudit, stashAudited, takeStashed } from './rollout';
 // #endif
@@ -2661,6 +2664,10 @@ export interface HandlerHooks {
   /** The store of `@idempotent` endpoints, and who the caller is for the scope of a key (spec/rules.md section 11.12). */
   idempotency?: IdempotencyHooks;
   // #endif
+  // #if sagas
+  /** The store, the clients and the hooks of the orchestrator of the sagas (spec/platform.md section 18). */
+  sagas?: SagaHooks;
+  // #endif
 }
 
 export interface ServerEndpoint extends EndpointSpec {
@@ -2713,6 +2720,10 @@ export interface ServerEndpoint extends EndpointSpec {
   // #if limits_server
   /** `@limit`: how many calls of one key in one window, and whose calls are counted together. */
   limit?: LimitSpec;
+  // #endif
+  // #if sagas
+  /** The endpoint is a saga: after step 5 the orchestrator answers it, and `call` is never used (spec/platform.md section 18). */
+  saga?: SagaEndpoint;
   // #endif
 }
 
@@ -3223,6 +3234,9 @@ async function runCore(
   try {
     const bound = await guard(r, m, req, ctx, std, hooks, false);
     if (isResponse(bound)) return bound;
+    // #if sagas
+    if (ep.saga !== undefined) return await ep.saga.run(ep, bound.value, ctx, std, hooks);
+    // #endif
     // #if idempotency
     const answered = await beginIdempotency(ep, bound, ctx, std, { hooks, lease });
     if (answered !== null) return answered;
@@ -4896,6 +4910,28 @@ async function settle(lease: Lease, res: VeldResponse | null): Promise<VeldRespo
   return res;
 }
 // #endif
+// #if sagas
+
+/** What `runtime/sagas.ts` needs of the router core: the checks and the answers a saga endpoint shares with an `@idempotent` one. */
+export const sagaSupport = {
+  /** The fingerprint of a request (section 11.9) from its bound parameters. */
+  fingerprint: (ep: EndpointSpec, value: Record<string, unknown>): string => fingerprintOf(ep, { value, issues: [], check: true }),
+  /** The 64 hex characters of the SHA-256 of a text. */
+  digest: (text: string): string => sha256Hex(utf8Bytes(text)),
+  /** The value of a request header, by name. */
+  header: (headers: Headers, name: string): string | undefined => firstHeader(headers, name),
+  /** `409 Conflict` with the message of section 11.10. */
+  conflict: (ep: ServerEndpoint, std: StdSigs, message: 'other' | 'running'): VeldResponse =>
+    problem(std.conflict ?? 'about:blank', 'Conflict', 409, ep.sig, { message: message === 'other' ? OTHER_PARAMETERS : STILL_RUNNING }),
+  /** The `500 Internal` of a store that failed. */
+  internal: (ep: ServerEndpoint, std: StdSigs): VeldResponse => problem(std.internal, 'Internal', 500, ep.sig, {}),
+  /** The success answer of an endpoint, as the router core writes it. */
+  success: (ep: ServerEndpoint, result: unknown, hooks: HandlerHooks): VeldResponse => success(ep, result, hooks),
+  /** The answer of a declared error, as the router core writes it. */
+  failure: (err: unknown, ep: ServerEndpoint, ctx: RequestContext, std: StdSigs, hooks: HandlerHooks): VeldResponse =>
+    failure(err, ep, ctx, std, hooks),
+};
+// #endif
 // #if headers
 
 /** The step 5 issues of the headers the runtime itself reads: `If-Match` and the idempotency key. */
@@ -5288,6 +5324,9 @@ function assertHooks(endpoints: readonly ServerEndpoint[], hooks: HandlerHooks):
     if (ep.rules?.transition?.emits !== undefined && hooks.outbox === undefined) {
       throw new Error(`${ep.name}: hooks.outbox is required`);
     }
+    // #endif
+    // #if sagas
+    if (ep.saga !== undefined && hooks.sagas === undefined) throw new Error(`${ep.name}: hooks.sagas is required`);
     // #endif
     // #if idempotency
     if (ep.idempotency !== undefined) {

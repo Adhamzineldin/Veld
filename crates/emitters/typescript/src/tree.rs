@@ -47,6 +47,7 @@ pub struct Tree<'a> {
     messages_server: bool,
     limits: bool,
     limits_server: bool,
+    sagas: bool,
     events: bool,
     runtime_config: bool,
     decls: Vec<DeclId>,
@@ -136,6 +137,7 @@ impl<'a> Tree<'a> {
             messages_server: false,
             limits,
             limits_server: false,
+            sagas: false,
             events: false,
             runtime_config: false,
             decls: set.into_iter().collect(),
@@ -317,6 +319,38 @@ impl<'a> Tree<'a> {
         self.flags
     }
 
+    /// Switches the orchestrator of sagas on for a server tree that has a saga endpoint
+    /// (`spec/platform.md` section 17): the `sagas` regions of the runtime and `runtime/sagas.ts`.
+    /// When an argument of a step is more than a plain path, the invariant helpers print it, so
+    /// the rule machinery comes with it. A client tree never calls it.
+    #[must_use]
+    pub fn with_sagas(mut self) -> Self {
+        let ir = self.ir;
+        let sagas: Vec<&veld_ir::Saga> = self
+            .services
+            .iter()
+            .flat_map(|s| ir.service(*s).endpoints.iter())
+            .filter_map(|ep| ep.saga.as_ref())
+            .collect();
+        self.sagas = !sagas.is_empty();
+        if sagas
+            .iter()
+            .flat_map(|s| s.calls())
+            .flat_map(|c| c.args.iter())
+            .flat_map(|a| a.value.exprs())
+            .any(|e| !matches!(&e.e, veld_ir::ExprKind::Path(_)))
+        {
+            self.rules = true;
+        }
+        self
+    }
+
+    /// Whether the tree has a saga endpoint it serves: `runtime/sagas.ts` and the `sagas` regions.
+    #[must_use]
+    pub fn uses_sagas(&self) -> bool {
+        self.sagas
+    }
+
     /// Whether the tree emits events: some service of it publishes or subscribes. It adds
     /// `runtime/events.ts` and `server/<service>-events.ts`.
     #[must_use]
@@ -391,6 +425,7 @@ impl<'a> Tree<'a> {
             messages_server: self.messages_server && self.rules,
             limits: self.limits,
             limits_server: self.limits_server,
+            sagas: self.sagas,
             runtime_config: self.runtime_config,
         }
     }
