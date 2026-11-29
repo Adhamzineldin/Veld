@@ -90,7 +90,8 @@ fn the_generated_names_are_the_ones_of_the_spec() {
         .nth(1)
         .and_then(|s| s.split("\n}").next())
         .unwrap();
-    assert!(!hooks.contains("idempotency"), "{hooks}");
+    // The doc comment of `sagas` says that a saga does not use `idempotency.store`: no member.
+    assert!(!hooks.contains("idempotency?:") && !hooks.contains("idempotency:"), "{hooks}");
     assert!(module.contains("unusedIdempotencyStore"));
     assert!(module.contains("saga: sagaEndpoint(checkoutPlan),"));
     // Every service a saga calls has a client, the saga's own package included.
