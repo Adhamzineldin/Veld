@@ -217,13 +217,13 @@ impl<T: veld::client::Transport> std::fmt::Debug for BookingsClient<T> {
 impl<T: veld::client::Transport> BookingsClient<T> {
     /// A client over `transport`.
     ///
-    /// The base URL is `options.base_url`, else the environment variable `VELD_BOOKINGS_URL`, else the
-    /// contract's `base-url`.
+    /// The base URL is `options.base_url`: there is no other source. Build the clients of a target
+    /// from its runtime config with `runtime_config::clients`.
     ///
     /// # Errors
-    /// `veld::Error::Transport` when no base URL is set.
+    /// `veld::Error::Transport` when `options.base_url` is not set.
     pub fn new(transport: T, options: veld::client::ClientOptions) -> Result<Self, veld::Error> {
-        Ok(Self { core: veld::client::Core::new(transport, "VELD_BOOKINGS_URL", None, STD, true, options)? })
+        Ok(Self { core: veld::client::Core::new(transport, STD, true, options)? })
     }
 
     pub async fn pay_booking(&self, request: PayBookingRequest) -> Result<crate::bookings::bookings::Booking, veld::Error> {
@@ -244,7 +244,7 @@ impl BookingsClient<veld::transport_reqwest::ReqwestTransport> {
     /// A client on the default `reqwest` transport.
     ///
     /// # Errors
-    /// `veld::Error::Transport` when no base URL is set.
+    /// `veld::Error::Transport` when `options.base_url` is not set.
     pub fn reqwest(options: veld::client::ClientOptions) -> Result<Self, veld::Error> {
         Self::new(veld::transport_reqwest::ReqwestTransport::new(), options)
     }

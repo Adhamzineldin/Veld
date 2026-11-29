@@ -8,6 +8,7 @@ expression: "text(&server, path)"
 //! and the server and client cores. Every generated crate carries the same bytes of it.
 
 pub mod canonical;
+pub mod config;
 pub mod error;
 pub mod page;
 pub mod regex;
