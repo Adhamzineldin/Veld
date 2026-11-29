@@ -202,8 +202,7 @@ fn a_saga_example_that_expects_the_wrong_steps_fails() {
 
 #[test]
 fn a_saga_example_that_expects_stuck_but_ends_compensated_fails() {
-    let text =
-        rules_file("endpoints", "sagas.veld").replace("  given undo hold = NotFound\n", "");
+    let text = rules_file("endpoints", "sagas.veld").replace("  given undo hold = NotFound\n", "");
     let ir = compile_text(&text);
     let report = ir
         .examples

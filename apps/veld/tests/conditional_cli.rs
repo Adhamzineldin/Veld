@@ -52,8 +52,7 @@ fn veld_test_runs_the_idempotency_vectors_offline() {
 
 #[test]
 fn a_wrong_expectation_fails_with_both_outcomes() {
-    let wrong =
-        vectors("version.veld").replace("expected: 3, actual: 4", "expected: 3, actual: 5");
+    let wrong = vectors("version.veld").replace("expected: 3, actual: 4", "expected: 3, actual: 5");
     let tmp = project_with(&wrong);
     veld(tmp.path())
         .arg("test")

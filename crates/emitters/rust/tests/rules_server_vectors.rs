@@ -253,7 +253,10 @@ fn crate_files(ir: &Ir, stem: &str, flagged: bool) -> FileSet {
         json!({ "crate-name": format!("svec-{stem}") }),
     );
     files
-        .add(format!("src/bin/svectors_{stem}.rs"), driver(ir, stem, flagged))
+        .add(
+            format!("src/bin/svectors_{stem}.rs"),
+            driver(ir, stem, flagged),
+        )
         .unwrap();
     files
 }
@@ -308,7 +311,10 @@ fn every_core_vector_gives_the_reference_result_on_the_rust_server() {
     for stem in &stems {
         let source = std::fs::read_to_string(core_dir().join(format!("{stem}.veld"))).unwrap();
         let ir = vector_ir(stem, &source);
-        write_files(&ws.join(stem), &crate_files(&ir, stem, source.contains("flag(\"")));
+        write_files(
+            &ws.join(stem),
+            &crate_files(&ir, stem, source.contains("flag(\"")),
+        );
         members.push(format!("\"{stem}\""));
         irs.insert(stem.clone(), ir);
     }
