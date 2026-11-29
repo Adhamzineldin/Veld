@@ -1326,7 +1326,7 @@ fn snapshot_of_the_broker_adapters() {
         "events_rabbitmq_adapter",
         text(&files, "gen/e/adapters/RabbitMqTransport.java")
     );
-    insta::assert_snapshot!("events_adapters_readme", text(&files, "gen/e/README.md"));
+    insta::assert_snapshot!("events_adapters_readme", text(&files, "README.md"));
 }
 
 #[test]
@@ -1336,18 +1336,18 @@ fn the_option_messaging_chooses_the_adapters_and_nothing_else_changes() {
         base.paths()
             .all(|p| !p.contains("KafkaTransport") && !p.contains("RabbitMqTransport"))
     );
-    assert!(!text(&base, "gen/e/README.md").contains("kafka-clients"));
+    assert!(!text(&base, "README.md").contains("kafka-clients"));
     let kafka = delivery_files(&json!({ "messaging": "kafka" }));
     assert!(kafka.get("gen/e/adapters/KafkaTransport.java").is_some());
     assert!(kafka.get("gen/e/adapters/RabbitMqTransport.java").is_none());
-    assert!(text(&kafka, "gen/e/README.md").contains("org.apache.kafka:kafka-clients"));
-    assert!(!text(&kafka, "gen/e/README.md").contains("amqp-client"));
+    assert!(text(&kafka, "README.md").contains("org.apache.kafka:kafka-clients"));
+    assert!(!text(&kafka, "README.md").contains("amqp-client"));
     let both = delivery_files(&json!({ "messaging": ["rabbitmq", "kafka", "kafka"] }));
     assert!(both.get("gen/e/adapters/KafkaTransport.java").is_some());
     assert!(both.get("gen/e/adapters/RabbitMqTransport.java").is_some());
     // Only the adapters and the README differ from the contract without the option.
     for (path, bytes) in base.iter() {
-        if path != "gen/e/README.md" {
+        if path != "README.md" {
             assert_eq!(both.get(path), Some(bytes), "{path} changed");
         }
     }
