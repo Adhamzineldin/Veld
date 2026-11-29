@@ -632,6 +632,12 @@ pub trait Endpoints: Send + Sync + 'static {
         false
     }
 
+    /// Whether the handler serves `endpoint`: `false` leaves it out of the routes, so a request for it
+    /// is no route (the test handler does not serve a saga endpoint).
+    fn routed(&self, _endpoint: usize) -> bool {
+        true
+    }
+
     /// Starts the saga of `endpoint` and runs it to its end, or answers a request whose id names a
     /// saga that exists.
     fn saga_start<'a>(
@@ -1721,6 +1727,9 @@ impl<E: Endpoints> Handler<E> {
         // #endif
         let mut routes: Vec<Route> = endpoints.endpoints().iter().enumerate().map(|(i, ep)| compile(i, ep)).collect();
         // Literal routes before parameterised ones; the declared order breaks ties.
+        // @if sagas
+        routes.retain(|r| endpoints.routed(r.index));
+        // @end
         routes.sort_by_key(|r| (r.params, r.index));
         // @if !limits
         Handler { inner: Arc::new(Inner { endpoints, routes }) }
