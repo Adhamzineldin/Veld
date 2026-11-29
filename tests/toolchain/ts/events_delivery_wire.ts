@@ -97,7 +97,11 @@ async function settle(c: RetryCase, failCopies: boolean): Promise<{
   let runs = 0;
   const failures: { attempt: number; last: boolean }[] = [];
   const waitsMs: number[] = [];
+  let rejectedReason: string | undefined;
   const options: ConsumerOptions = {
+    onEventRejected: (e) => {
+      rejectedReason = e.reason;
+    },
     sleep: (ms) => {
       waitsMs.push(ms);
       return Promise.resolve();
@@ -135,10 +139,18 @@ async function settle(c: RetryCase, failCopies: boolean): Promise<{
   const first = transport.published[0];
   let copy = null;
   if (first !== undefined) {
-    const parsed = JSON.parse(new TextDecoder().decode(first.bytes)) as Record<string, unknown>;
+    // Original bytes that are not a JSON object are copied as they are (spec/events.md 10.5): the
+    // reason is the one `onEventRejected` heard, and a rejected message has no attempts.
+    let parsed: Record<string, unknown> | null = null;
+    try {
+      const value: unknown = JSON.parse(new TextDecoder().decode(first.bytes));
+      if (typeof value === 'object' && value !== null && !Array.isArray(value)) parsed = value as Record<string, unknown>;
+    } catch {
+      parsed = null;
+    }
     copy = {
-      reason: String(parsed['veldreason']),
-      attempts: Number(parsed['veldattempts']),
+      reason: parsed === null ? String(rejectedReason) : String(parsed['veldreason']),
+      attempts: parsed === null ? 0 : Number(parsed['veldattempts']),
       key: first.key,
       topic: first.topic,
       hex: toHex(first.bytes),
