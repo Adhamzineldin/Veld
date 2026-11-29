@@ -207,3 +207,10 @@ On a wrong instruction of the main session, the Java target was changed to write
 
 ## Rust, after the Node and Java saga fixes (29 Nov)
 The shared saga contracts changed: `tests/rules/sagas/checkout.veld`, `tests/toolchain/contract/sagas/checkout.veld` and `tests/rules/endpoints/sagas.veld.pending` have a new saga `split` (charge amount `1000 / body.amount`) and an optional `note?: string` on the charge model; `orchestrator.json` has 29 cases (28: an argument that cannot be built; 29: a learning call that finds a passed declared error, answered with the step's status 403). The Rust tests and harness pin 27 (`crates/emitters/rust/tests/sagas.rs` near line 391): update them, make the generated charge request leave `note` out when not given, and add `split` to the scripted world's routes. Node and Java chose, written in 5m and 19: a learn or undo call that cannot be built ends the saga `stuck`; a starter whose claim or renewal is refused answers `409` with the "still running" message; each run claims under `options.owner` or a name of its own; the status of a passed error is patched after the router writes the declared error.
+
+# A stored answer keeps its language (29 Nov; `spec/rules.md` 11.12)
+`StoredAnswer` has an optional `contentLanguage`, and a replay is sent with it. Rust has it (`StoredAnswer.language`, only with catalogs); **Node and Java** add it (only with catalogs on a served member, so other output keeps its bytes).
+
+# Rust, left on purpose
+- The member order of a localized problem document differs from Node and Java (`serde_json` key order; keeping the order needs `indexmap` or a writer of its own). The wire does not fix member order; `spec/targets/rust.md` says so.
+- A replayed saga answer is localized in the language of the replaying request (the saga store keeps wire data, not bytes).
