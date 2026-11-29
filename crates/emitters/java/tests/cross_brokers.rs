@@ -84,15 +84,14 @@ fn events() -> Vec<Value> {
 fn murmur2(data: &[u8]) -> u32 {
     const M: u32 = 0x5bd1_e995;
     let mut h: u32 = 0x9747_b28c ^ u32::try_from(data.len()).unwrap();
-    let mut chunks = data.chunks_exact(4);
-    for c in chunks.by_ref() {
-        let mut k = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+    let (words, tail) = data.as_chunks::<4>();
+    for c in words {
+        let mut k = u32::from_le_bytes(*c);
         k = k.wrapping_mul(M);
         k ^= k >> 24;
         k = k.wrapping_mul(M);
         h = h.wrapping_mul(M) ^ k;
     }
-    let tail = chunks.remainder();
     if !tail.is_empty() {
         for (i, b) in tail.iter().enumerate().rev() {
             h ^= u32::from(*b) << (8 * i);
