@@ -430,7 +430,7 @@ fn first_use(
                     return ep.idempotency.as_ref().map(|i| i.origin.clone());
                 }
                 if feature == Feature::RulesFlags {
-                    return ep.rules.first_flag_origin(ir).cloned();
+                    return ir.endpoint_flag_origin(ep);
                 }
                 if feature == Feature::RulesTransitions || feature == Feature::RulesTimed {
                     return ep.rules.transition.as_ref().map(|t| t.origin.clone());

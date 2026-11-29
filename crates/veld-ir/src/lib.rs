@@ -411,10 +411,29 @@ impl Ir {
     }
 
     /// True when a `require`, an `ensure` or a clause of a policy that an `allow` of `ep` names
-    /// carries a flag (`spec/platform.md` section 11).
+    /// carries a flag, or the `transition` of `ep` has a flagged edge (`spec/platform.md` section 11).
     #[must_use]
     pub fn endpoint_uses_flags(&self, ep: &Endpoint) -> bool {
-        ep.rules.first_flag_origin(self).is_some()
+        self.endpoint_flag_origin(ep).is_some()
+    }
+
+    /// Where `ep` first reaches a flag: its `require`, `ensure` or policy clause, else its
+    /// `transition` when an edge of that move is flagged (the flags a generator lists for the
+    /// endpoint, `spec/platform.md` section 11).
+    #[must_use]
+    pub fn endpoint_flag_origin(&self, ep: &Endpoint) -> Option<Origin> {
+        if let Some(origin) = ep.rules.first_flag_origin(self) {
+            return Some(origin.clone());
+        }
+        let t = ep.rules.transition.as_ref()?;
+        let DeclKind::Enum(machine) = &self.decls.get(t.decl.index())?.kind else {
+            return None;
+        };
+        machine
+            .flows
+            .iter()
+            .any(|f| f.flag.is_some() && f.to == t.to && t.from.contains(&f.from))
+            .then(|| t.origin.clone())
     }
 
     /// Features of the endpoints of the services and the declarations they reach, without what
