@@ -20,6 +20,7 @@ use veld_rules::vectors::{Case, Produced, compare_produced, load_cases};
 const FLAGS: &str = "tests/toolchain/contract/platform_p2/flags.veld";
 const EXAMPLES: &str = "tests/rules/endpoints/flags.veld.pending";
 const STREAMS: &str = "tests/toolchain/contract/platform_p2/flags_streams.veld";
+const RULES: &str = "tests/toolchain/contract/platform_p2/flags_rules.veld";
 
 fn flags_ir() -> Ir {
     compile_path(FLAGS, "rooms")
@@ -416,5 +417,42 @@ fn a_flagged_invariant_of_a_stream_item_and_a_message_is_evaluated() {
         ("chat-server", "chat-client", "flags-streams-harness"),
         &[],
         "flags streams ok",
+    );
+}
+
+/// The flags are read after binding and validation, never for a request that step 4 refuses, and the
+/// flagged invariants of a request body then run with the readings in force
+/// (`tests/toolchain/rust/flags-rules-harness`, over `flags_rules.veld`): a malformed body asks the
+/// provider nothing, a body that binds reads each flag once, a flagged invariant that is off is not
+/// checked and one that is on is.
+#[test]
+fn the_flags_are_read_after_binding_and_the_rules_of_a_body_see_them() {
+    let ir = compile_path(RULES, "visits");
+    let server = run(
+        &ir,
+        Role::Server,
+        vec![service_id(&ir, "Visits")],
+        vec![],
+        None,
+        json!({ "crate-name": "visits-server" }),
+    );
+    let words = text(&server, "src/veld/server.rs");
+    for word in [
+        "(ws, true)).issues.is_empty()",
+        "shape_only: bool,",
+        "if self.shape_only {",
+    ] {
+        assert!(words.contains(word), "missing `{word}`");
+    }
+    if !cargo_or_skip() {
+        return;
+    }
+    let client = gen_client(&ir, "visits-client", None);
+    let ws = harness_workspace("flags-rules-ws", &server, &client, "flags-rules-harness");
+    build_lint_and_run(
+        &ws,
+        ("visits-server", "visits-client", "flags-rules-harness"),
+        &[],
+        "flags rules ok",
     );
 }

@@ -1491,12 +1491,21 @@ struct Bound {
     /// The patterns of the derived fields without a value of each bound parameter.
     absent: BTreeMap<String, Vec<String>>,
     // @end
+    // @if flags
+    /// Step 4 only: the shapes are checked, and what step 5 reads the flags for is not run yet.
+    shape_only: bool,
+    // @end
 }
 // #if rules
 
 impl Bound {
     /// Step 5: the invariants of a bound body or query object, once its shape is valid.
     fn rules(&mut self, p: &ParamSpec, wire: &Value) {
+        // @if flags
+        if self.shape_only {
+            return;
+        }
+        // @end
         let watch = super::rules::Stopwatch::start();
         let found = super::rules::check_wire(p.schema, wire, &p.location(), super::rules::Mode::Request);
         self.micros += watch.micros();
@@ -1517,6 +1526,11 @@ impl Bound {
     /// that could not be computed come from the check of `rules`; with it off they are collected
     /// here, because the value cannot be handed to the handler without them.
     fn derived(&mut self, p: &ParamSpec, wire: &Value) -> Value {
+        // @if flags
+        if self.shape_only {
+            return p.schema.from_wire(wire, true);
+        }
+        // @end
         let mut typed = p.schema.from_wire(wire, true);
         let mut found = Vec::new();
         super::rules::derive_walk(p.schema, &mut typed, &p.location(), super::rules::Mode::Request, &mut found);
@@ -2300,12 +2314,24 @@ impl<E: Endpoints> Handler<E> {
         ctx.tenant = e.caller_tenant(ctx);
         // @end
         // #if flags
-        if let Some(index) = e.endpoints().iter().position(|x| std::ptr::eq(x, ep)) {
+        // Step 4 comes first and asks nothing: a request it refuses never reaches a flag provider. The
+        // flags are read once, after binding and before the rules of step 5, which need them
+        // (`spec/platform.md` section 11).
+        let refused = !self.bind(ep, caps, req, ctx, (ws, true)).issues.is_empty();
+        // @if conditional
+        let refused = refused || !Self::header_issues(ctx).is_empty();
+        // @end
+        if let (false, Some(index)) = (refused, e.endpoints().iter().position(|x| std::ptr::eq(x, ep))) {
             let read = e.read_flags(index, ctx).await;
             ctx.flags = read;
         }
         // #endif
+        // @if !flags
         let bound = self.bind(ep, caps, req, ctx, ws);
+        // @end
+        // @if flags
+        let bound = self.bind(ep, caps, req, ctx, (ws, false));
+        // @end
         // @if capture
         // Step 4 has passed: the parameters are kept before anything reports a violation of them (an
         // audited rule, a refused header, a rejected rule) so that its capture has them.
@@ -2365,12 +2391,26 @@ impl<E: Endpoints> Handler<E> {
         }
     }
 
+    // @if !flags
     fn bind(&self, ep: &EndpointSpec, caps: &[(String, String)], req: &Request, ctx: &RequestContext, ws: bool) -> Bound {
+    // @end
+    // @if flags
+    /// Binds and validates the parameters. With `shape_only` it stops after step 4: the rules and the
+    /// derived fields, which read flags, are left for the second call.
+    fn bind(&self, ep: &EndpointSpec, caps: &[(String, String)], req: &Request, ctx: &RequestContext, (ws, shape_only): (bool, bool)) -> Bound {
+    // @end
         // #if flags
         let _window = super::rules::enter(&ctx.flags);
         // #endif
         // #if !rules
-        let mut b = Bound { value: Map::new(), issues: Vec::new(), check: self.inner.endpoints.validate_requests() };
+        let mut b = Bound {
+            value: Map::new(),
+            issues: Vec::new(),
+            check: self.inner.endpoints.validate_requests(),
+            // @if flags
+            shape_only,
+            // @end
+        };
         // #endif
         // #if rules
         let mut b = Bound {
@@ -2381,6 +2421,9 @@ impl<E: Endpoints> Handler<E> {
             micros: 0,
             // @if derived
             absent: BTreeMap::new(),
+            // @end
+            // @if flags
+            shape_only,
             // @end
         // #endif
         // #if rollout
