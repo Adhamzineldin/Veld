@@ -129,12 +129,6 @@ pub trait BookingsHooks: Send + Sync + 'static {
         false
     }
 
-    /// What happens when the result of an endpoint violates an invariant: `Strict` (the
-    /// default) answers `500 Internal`, `Audit` sends it and reports, `Off` does not check.
-    fn rules_output(&self) -> veld::rules::RuleOutput {
-        veld::rules::RuleOutput::Strict
-    }
-
     /// Observes every violated invariant of an input (rejected) or an output (rejected or
     /// audited). It cannot change the response.
     fn on_rule_violation(&self, _event: &veld::rules::RuleEvent) {}
@@ -150,6 +144,7 @@ impl BookingsHooks for NoHooks {}
 pub struct BookingsDispatch<S, H> {
     service: S,
     hooks: H,
+    output: veld::rules::RuleOutput,
 }
 
 impl<S: BookingsService, H: BookingsHooks> veld::server::Endpoints for BookingsDispatch<S, H> {
@@ -174,7 +169,7 @@ impl<S: BookingsService, H: BookingsHooks> veld::server::Endpoints for BookingsD
     }
 
     fn rules_output(&self) -> veld::rules::RuleOutput {
-        self.hooks.rules_output()
+        self.output
     }
 
     fn on_rule_violation(&self, event: &veld::rules::RuleEvent) {
@@ -213,12 +208,19 @@ pub struct BookingsHandler;
 impl BookingsHandler {
     /// The handler for `service`, with `hooks`. Mount it with an adapter, for example
     /// `crate::adapters::axum::router(handler)`.
-    pub fn create<S: BookingsService, H: BookingsHooks>(service: S, hooks: H) -> veld::server::Handler<BookingsDispatch<S, H>> {
-        veld::server::Handler::new(BookingsDispatch { service, hooks })
+    ///
+    /// # Errors
+    /// [`ConfigError`](crate::runtime_config::ConfigError) with every problem of `runtime`.
+    pub fn create<S: BookingsService, H: BookingsHooks>(service: S, hooks: H, runtime: Option<&crate::runtime_config::BookingsServerRuntime>) -> Result<veld::server::Handler<BookingsDispatch<S, H>>, crate::runtime_config::ConfigError> {
+        let runtime = runtime.map_or_else(|| Ok(crate::runtime_config::BookingsServerRuntime::default()), crate::runtime_config::BookingsServerRuntime::check)?;
+        Ok(veld::server::Handler::new(BookingsDispatch { service, hooks, output: runtime.rule_output() }))
     }
 
     /// The handler for `service` with the default hooks.
-    pub fn plain<S: BookingsService>(service: S) -> veld::server::Handler<BookingsDispatch<S, NoHooks>> {
-        Self::create(service, NoHooks)
+    ///
+    /// # Errors
+    /// [`ConfigError`](crate::runtime_config::ConfigError) with every problem of `runtime`.
+    pub fn plain<S: BookingsService>(service: S, runtime: Option<&crate::runtime_config::BookingsServerRuntime>) -> Result<veld::server::Handler<BookingsDispatch<S, NoHooks>>, crate::runtime_config::ConfigError> {
+        Self::create(service, NoHooks, runtime)
     }
 }
