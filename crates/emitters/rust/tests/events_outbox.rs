@@ -27,6 +27,10 @@ const OUTBOX: &str = "tests/events/outbox.veld.pending";
 const GOLDEN: &str = "tests/wire/events/outbox.json";
 const FOUR: &str = "tests/toolchain/contract/platform_p2/outbox_four.veld";
 
+/// The programs build crates with the same names (`events-server`, `events-harness`) in one target
+/// folder, and cargo gives such crates one output name: the tests take turns.
+static BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn read(path: &str) -> String {
     std::fs::read_to_string(repo_root().join(path))
         .unwrap()
@@ -323,6 +327,7 @@ fn the_entries_of_the_golden_are_what_emit_saves() {
     if !cargo_or_skip() {
         return;
     }
+    let _build = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     for (n, ((contract, service, channel), cases)) in entry_groups().iter().enumerate() {
         let events: Vec<String> = cases
             .iter()
@@ -399,6 +404,7 @@ fn the_relay_the_check_and_the_moves_behave_as_the_goldens_and_the_spec_say() {
     if !cargo_or_skip() {
         return;
     }
+    let _build = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let ws = workspace(
         "outbox-moves",
         &server_crate(&outbox_ir(), &json!({})),
@@ -417,6 +423,7 @@ fn the_examples_of_the_outbox_contract_pass_live_against_the_generated_test_hand
     if !cargo_or_skip() {
         return;
     }
+    let _build = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let ir = outbox_ir();
     let ws = workspace(
         "outbox-serve",
@@ -664,6 +671,7 @@ fn a_server_whose_hooks_name_no_outbox_does_not_compile() {
     if !cargo_or_skip() {
         return;
     }
+    let _build = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let bare = "use events_server::bookings::bookings_server::BookingsHooks;\n\nstruct Hooks;\n\nimpl BookingsHooks for Hooks {}\n\nfn main() {}\n";
     let ws = workspace(
         "outbox-no-outbox",
@@ -692,6 +700,7 @@ fn an_emitting_move_next_to_the_features_of_platform_p2_builds() {
     if !cargo_or_skip() {
         return;
     }
+    let _build = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let ir = compile_text(read(FOUR));
     for (n, testing) in [false, true].into_iter().enumerate() {
         let ws = workspace(
