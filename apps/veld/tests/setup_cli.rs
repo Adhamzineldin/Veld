@@ -338,12 +338,20 @@ fn npm_cli() -> Option<std::path::PathBuf> {
         .ok()?;
     let exe = std::path::PathBuf::from(String::from_utf8_lossy(&probe.stdout).trim());
     let dir = exe.parent()?.to_path_buf();
-    [
+    let mut candidates = vec![
         dir.join("node_modules/npm/bin/npm-cli.js"),
         dir.join("../lib/node_modules/npm/bin/npm-cli.js"),
-    ]
-    .into_iter()
-    .find(|p| p.is_file())
+    ];
+    // A distribution may name the folder differently (Fedora: `lib/node_modules_24`) and link
+    // `npm` to its `npm-cli.js`: follow the `npm` found on the PATH.
+    if let Some(path) = std::env::var_os("PATH") {
+        candidates.extend(
+            std::env::split_paths(&path).filter_map(|d| std::fs::canonicalize(d.join("npm")).ok()),
+        );
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.is_file() && p.extension().is_some_and(|e| e == "js"))
 }
 
 fn run_ok(cmd: &mut Command, what: &str) {
