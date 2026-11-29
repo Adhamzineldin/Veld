@@ -218,7 +218,12 @@ fn the_broker_programs_compile_and_run_against_real_brokers_when_they_are_config
             eprintln!("SKIPPED: {variable} is not set");
             continue;
         }
-        let mut cmd = cargo(&ws, &["run", "-q", "-p", "events-harness", "--bin", bin]);
+        // The binary itself, built above: a kill after the limit reaches the program, not a `cargo run` around it.
+        let exe = target_dir()
+            .join("debug")
+            .join(format!("{bin}{}", std::env::consts::EXE_SUFFIX));
+        let mut cmd = Command::new(exe);
+        cmd.current_dir(&ws);
         cmd.env("VELD_TOPIC", &topic);
         let what = format!("the broker program {bin}");
         let run = output_within(&mut cmd, &what, PROGRAM_LIMIT);
