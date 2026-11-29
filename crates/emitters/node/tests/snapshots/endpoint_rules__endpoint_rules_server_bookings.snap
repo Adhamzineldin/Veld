@@ -10,6 +10,8 @@ import type { Coupon, Room } from '../models/bookings';
 import { Booking, NewBooking, Payment } from '../models/bookings';
 import type { InternalData, NotFoundData, ValidationErrorData } from '../prelude';
 import { Internal, NotFound, ValidationError } from '../prelude';
+import type { ApiRuntime } from '../runtime';
+import { checkRuntime } from '../runtime';
 import * as veldRules from '../runtime/rules';
 import * as veld from '../runtime/veld';
 
@@ -52,8 +54,6 @@ export interface BookingsHooks {
   clock?: (ctx: veld.RequestContext) => Date;
   onError?: (err: unknown, ctx: veld.RequestContext) => void;
   validateResponses?: boolean;
-  /** How rules on this server's own output are enforced (default `strict`). */
-  rules?: { output?: veld.RuleOutputMode };
   onRuleViolation?: (event: veld.RuleViolationEvent) => void;
 }
 
@@ -212,7 +212,8 @@ export function bookingsEndpoints(impl: BookingsService, loaders: BookingsFactLo
 }
 
 /** Builds the HTTP handler for `Bookings`. Mount it with an adapter from `./adapters`. */
-export function createBookingsHandler(impl: BookingsService, hooks: BookingsHooks): veld.VeldHandler {
+export function createBookingsHandler(impl: BookingsService, hooks: BookingsHooks, runtime?: ApiRuntime): veld.VeldHandler {
+  const config = checkRuntime(runtime);
   const endpoints = bookingsEndpoints(impl, hooks.facts);
-  return veld.createHandler(endpoints, { unauthorized: 'about:blank', validation: ValidationError.sig, internal: Internal.sig, notFound: NotFound.sig }, hooks);
+  return veld.createHandler(endpoints, { unauthorized: 'about:blank', validation: ValidationError.sig, internal: Internal.sig, notFound: NotFound.sig }, { ...hooks, rules: { output: config.rules?.output ?? 'strict' } });
 }
