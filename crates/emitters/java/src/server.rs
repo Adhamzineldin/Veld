@@ -330,7 +330,11 @@ fn required_hooks(fc: &mut FileCtx<'_, '_>, svc: &Service) -> Vec<Hook> {
         let register = if completes {
             register_completing(setter, &params[i])
         } else if principal.is_some() {
-            format!("builder.{setter}({}::authenticate);", params[i])
+            // The test handler never calls the auth hooks, so they may be `null` (java.md section 11).
+            format!(
+                "builder.{setter}({0} == null ? null : {0}::authenticate);",
+                params[i]
+            )
         } else {
             format!("builder.{setter}({});", params[i])
         };
