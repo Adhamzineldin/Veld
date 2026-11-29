@@ -231,8 +231,6 @@ export interface SagaCallPlan {
 
 export interface SagaStepPlan {
   name: string;
-  /** The schema of the value the step answers; `null` for a call without a body. */
-  value: Schema | null;
   call: SagaCallPlan;
   compensate?: SagaCallPlan;
 }
@@ -334,7 +332,7 @@ function valuesOf(run: Run): Record<string, unknown> {
   const f: Record<string, unknown> = {};
   run.plan.steps.forEach((step, i) => {
     const held = stateAt(run, i);
-    if (held.value !== undefined && held.value !== null && step.value !== null) f[step.name] = fromWire(step.value, held.value);
+    if (held.value !== undefined && held.value !== null) f[step.name] = held.value;
   });
   return f;
 }
@@ -344,15 +342,15 @@ function declaredError(e: { title: string; sig: string; status: number; data: un
   return { error: e.title, type: e.sig, status: e.status, data: schema === undefined ? e.data : toWire(schema, e.data) };
 }
 
-/** One attempt: an answer, a declared error below 500 (it failed for good), or no answer (a `5xx`, a failure of the connection, a call that ran out of time). */
-async function tryCall(run: Run, call: SagaCallPlan, key: string, left: number, step: SagaStepPlan): Promise<Outcome | 'none' | 'late'> {
+/** One attempt (a step's value is saved as the client returned it): an answer, a declared error below 500 (it failed for good), or no answer (a `5xx`, a failure of the connection, a call that ran out of time). */
+async function tryCall(run: Run, call: SagaCallPlan, key: string, left: number): Promise<Outcome | 'none' | 'late'> {
   const p = parametersOf(run);
   const f = valuesOf(run);
   try {
     const value = await run.time.limit(left, (signal) =>
       call.invoke(run.hooks.clients as never, p as never, f as never, key, signal === undefined ? {} : { signal }),
     );
-    return { k: 'ok', value: step.value === null ? null : toWire(step.value, value) };
+    return { k: 'ok', value: value === undefined ? null : value };
   } catch (e) {
     if (e instanceof SagaTimeout) return 'late';
     if (isVeldError(e) && e.status < 500) return { k: 'declared', error: declaredError(e) };
@@ -369,13 +367,12 @@ async function tryCall(run: Run, call: SagaCallPlan, key: string, left: number, 
  * the window, a call in flight is.
  */
 async function attempt(run: Run, i: number, call: SagaCallPlan, undo: boolean, windowEnd: number): Promise<Outcome> {
-  const step = stepAt(run.plan, i);
-  const key = stepKey(run.state.id, step.name, undo);
+  const key = stepKey(run.state.id, stepAt(run.plan, i).name, undo);
   let delay = BACKOFF_START_MS;
   let attempted = false;
   while (run.time.clock() < windowEnd) {
     attempted = true;
-    const got = await tryCall(run, call, key, windowEnd - run.time.clock(), step);
+    const got = await tryCall(run, call, key, windowEnd - run.time.clock());
     if (got === 'late') return { k: 'gave', attempted };
     if (got !== 'none') return got;
     await run.time.sleep(delay);
@@ -404,7 +401,8 @@ async function failStep(run: Run, i: number, status: SagaStepStatus, error?: Sag
 
 async function complete(run: Run): Promise<void> {
   const last = run.state.steps[run.state.steps.length - 1];
-  const body = run.plan.success === null ? null : (last?.value ?? null);
+  const held = last?.value ?? null;
+  const body = run.plan.success === null || held === null ? null : toWire(run.plan.success, held);
   run.state.answer = { status: run.plan.status, error: null, body };
   run.state.status = 'completed';
   await save(run);

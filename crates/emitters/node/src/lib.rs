@@ -14,11 +14,13 @@ mod guards;
 mod outbox;
 mod retention;
 mod rules;
+mod sagas;
 mod server;
 mod testing;
 
 pub use brokers::Messaging;
 pub use frameworks::{ADAPTERS, EndpointModel, RuntimeRef, ServerModel, ServiceModel};
+pub use sagas::SagasMode;
 
 use serde::Deserialize;
 use veld_codegen::naming::{self, Lang};
@@ -51,6 +53,10 @@ pub struct Options {
     /// `@secret` fields (`spec/rules.md` section 17.3). A capture contains whatever the caller
     /// sent: leave it off unless the hook sends events somewhere such data may go. Default: `false`.
     pub capture_violations: Option<bool>,
+    /// `"experimental"` lets a server have a `saga` endpoint (`spec/platform.md` section 17): the
+    /// orchestrator, the store and `resume<Service>Sagas`. Without it a contract with a saga is
+    /// `E0801`. The feature may change in a later version. Default: none.
+    pub sagas: Option<SagasMode>,
 }
 
 /// The Node.js server generator.
@@ -94,6 +100,7 @@ impl Generator for Node {
             .with(veld_ir::Feature::Limits)
             .with(veld_ir::Feature::Messages)
             .with(veld_ir::Feature::Retention)
+            .with(veld_ir::Feature::Sagas)
     }
 
     fn warnings(&self, req: &GenRequest<'_>, opts: &Options) -> Vec<GenDiagnostic> {
@@ -106,6 +113,11 @@ impl Generator for Node {
         opts: &Options,
         profile: &Profile,
     ) -> Result<FileSet, Vec<GenDiagnostic>> {
+        // A saga is experimental: the capability is declared, and the option is the opt-in.
+        sagas::require_option(req, opts.sagas)?;
+        // The clients of the services a saga calls are generated like those of `consumes`.
+        let extended = sagas::with_callees(req);
+        let req = &extended;
         precheck(req, Role::Server, &self.capabilities(Role::Server))?;
         let runtime_model = RuntimeModel::for_request(req, profile).map_err(|d| vec![d])?;
         let mut files = FileSet::new();
@@ -119,6 +131,7 @@ impl Generator for Node {
         )
         .with_validate(opts.validate != Some(false))
         .with_events()
+        .with_sagas()
         .with_capture(opts.capture_violations == Some(true));
         let brokers = brokers::choose(opts.messaging.as_ref(), &tree)?;
         let model = ServerModel {
@@ -145,6 +158,11 @@ impl Generator for Node {
         }
         let (extra, consumed, entries) =
             emit_consumed(&mut files, req, opts.validate != Some(false))?;
+        modules.extend(sagas::emit(
+            &mut files,
+            &tree,
+            &sagas::client_keys(&entries),
+        )?);
         let mut gates = tree.gates().union(consumed);
         if let Some(model) = &runtime_model {
             // `rules.output` is typed with the runtime's output mode.
@@ -160,6 +178,9 @@ impl Generator for Node {
         extra.extend(veld_emit_typescript::messages::exports(&tree, ""));
         if tree.uses_events() {
             extra.push("export * as veldEvents from './runtime/events';".to_string());
+        }
+        if tree.uses_sagas() {
+            extra.push("export * as veldSagas from './runtime/sagas';".to_string());
         }
         barrel::write(&mut files, "", &modules, &extra, true)?;
         // The `ws` package is a peer dependency of a server that hosts `ws` endpoints.

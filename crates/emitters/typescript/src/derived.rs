@@ -21,7 +21,7 @@ pub fn fn_name(d: &Decl) -> String {
 /// The code that turns the rule value `code` (the representation of `runtime/rules.ts`) of type
 /// `ty` into the source form of a field: a decimal and a long as their text, a date, a time and a
 /// datetime as their wire text. Everything else is the same in both.
-fn to_source(fc: &mut FileCtx<'_, '_>, ty: &Type, code: &str) -> String {
+pub fn to_source(fc: &mut FileCtx<'_, '_>, ty: &Type, code: &str) -> String {
     match ty {
         Type::Scalar(Scalar::Long) => format!("{code}.toString()"),
         Type::Scalar(Scalar::Decimal) => format!("{}({code})", fc.rt("decimalText")),

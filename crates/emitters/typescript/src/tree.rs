@@ -499,6 +499,12 @@ impl<'a> Tree<'a> {
         sibling(&self.runtime, "events")
     }
 
+    /// Module path of the saga runtime (`runtime/sagas.ts`): next to the runtime module.
+    #[must_use]
+    pub fn sagas_module(&self) -> String {
+        sibling(&self.runtime, "sagas")
+    }
+
     /// Module path of the rule helpers: next to the runtime module, without extension.
     #[must_use]
     pub fn rules_module(&self) -> String {
