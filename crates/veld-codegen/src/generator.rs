@@ -318,9 +318,12 @@ pub fn checked_features(ir: &Ir, req: &GenRequest<'_>) -> std::collections::BTre
     // Tenancy is a server's to enforce for its own services too, but a client is asked as well
     // when a model it reaches has a `@tenant` field: the field is set by the server, so a request
     // does not carry it (`spec/platform.md` section 3). A client never sees a fact.
+    // A server that publishes or consumes an event with a `@tenant` field writes and reads
+    // `veldtenant` too (`spec/platform.md` section 3, "Events").
+    let tenant_events = ir.event_features(&req.services).contains(&Feature::Tenancy);
     used.remove(&Feature::Tenancy);
     match req.role {
-        Role::Server if own.contains(&Feature::Tenancy) => {
+        Role::Server if own.contains(&Feature::Tenancy) || tenant_events => {
             used.insert(Feature::Tenancy);
         }
         Role::Client if reaches_tenant(ir, &all) => {
