@@ -577,6 +577,15 @@ pub fn differences(case: &Value, out: &Outcome) -> Vec<String> {
             check("saved answer", same(&saved, &want["answer"]), &want["answer"], &saved);
         }
     }
+    // The `status` member of a problem document says the status the response has (a passed error is
+    // answered with the status the step answered, in both).
+    if let Some(res) = &out.response {
+        let is_problem = res.headers.iter().any(|(k, v)| k == "content-type" && v == "application/problem+json");
+        if let (true, Body::Bytes(bytes)) = (is_problem, &res.body) {
+            let member = serde_json::from_slice::<Value>(bytes).map_or(Value::Null, |doc| doc["status"].clone());
+            check("problem status member", member == json!(res.status), &json!(res.status), &member);
+        }
+    }
     let compensated = json!(inner.compensated);
     let want_compensated = if want["compensated"].is_null() { json!([]) } else { want["compensated"].clone() };
     check("compensated", same(&compensated, &want_compensated), &want_compensated, &compensated);
