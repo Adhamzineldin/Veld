@@ -23,6 +23,7 @@ import gen.b.runtime.Router;
 import gen.b.runtime.Schema;
 import gen.b.runtime.ServerEndpoint;
 import gen.b.runtime.VeldHandler;
+import gen.b.runtimeconfig.GenBRuntime;
 import java.time.Clock;
 import java.util.List;
 import java.util.function.ToLongFunction;
@@ -67,9 +68,15 @@ public final class BookingsHandler {
           new EndpointSpec.Declared(422, ValidationError.VELD_SIG, ValidationError.SCHEMA, ValidationError::fromWire),
           new EndpointSpec.Declared(500, Internal.VELD_SIG, Internal.SCHEMA, Internal::fromWire)));
 
-  /** Builds the handler. */
+  /** Builds the handler. The runtime config has no required path, so it takes its defaults. */
   public static VeldHandler create(BookingsService impl, BookingsFactLoaders loaders, BookingsHooks hooks) {
-    HandlerHooks built = hooks.build();
+    return create(impl, loaders, hooks, null);
+  }
+
+  /** Builds the handler. The runtime config is checked first: `null` means no value, which fails when a path is required. */
+  public static VeldHandler create(BookingsService impl, BookingsFactLoaders loaders, BookingsHooks hooks, GenBRuntime runtime) {
+    GenBRuntime config = GenBRuntime.ensure(runtime);
+    HandlerHooks built = hooks.build(config);
     Clock clock = hooks.clock();
     List<ServerEndpoint> endpoints = endpoints(impl, loaders, built, ctx -> clock.millis());
     return Router.create(endpoints, new Router.StdSigs(Unauthorized.VELD_SIG, ValidationError.VELD_SIG, Internal.VELD_SIG), built);

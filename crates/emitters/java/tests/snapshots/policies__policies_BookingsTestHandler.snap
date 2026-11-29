@@ -14,6 +14,7 @@ import gen.b.runtime.HandlerHooks;
 import gen.b.runtime.Json;
 import gen.b.runtime.RequestContext;
 import gen.b.runtime.Router;
+import gen.b.runtime.RuleWalk;
 import gen.b.runtime.ServerEndpoint;
 import gen.b.runtime.TestSupport;
 import gen.b.runtime.VeldHandler;
@@ -35,8 +36,13 @@ public final class BookingsTestHandler {
 
   /** Builds the test handler. The auth hooks of `hooks` are never called and may be `null`. */
   public static VeldHandler create(BookingsService impl, BookingsHooks hooks) {
+    return create(impl, hooks, null);
+  }
+
+  /** Builds the test handler. The auth hooks of `hooks` are never called and may be `null`. `rulesOutput` is what happens when a rule is violated by this handler's own output: `STRICT` answers `500 Internal`, `AUDIT` sends the response and reports, `OFF` skips the check; `null` is `STRICT`. */
+  public static VeldHandler create(BookingsService impl, BookingsHooks hooks, RuleWalk.OutputMode rulesOutput) {
     TestSupport.notice("Bookings");
-    HandlerHooks built = hooks.build();
+    HandlerHooks built = hooks.build().withRulesOutput(rulesOutput);
     List<ServerEndpoint> endpoints = BookingsHandler.endpoints(new Stub(impl), new Loaders(), built, TestSupport::now);
     List<ServerEndpoint> open = new ArrayList<>();
     for (ServerEndpoint e : endpoints) { open.add(TestSupport.endpoint(e, json -> User.codec().decode(Wire.prepare(User.SCHEMA, json, Wire.Mode.RESPONSE)))); }
