@@ -85,6 +85,9 @@ pub struct Gates {
     /// A flagged statement (`spec/platform.md` section 11): the `flags` regions and
     /// `runtime/flags.ts`.
     pub flags: bool,
+    /// A flag context that can have a tenant (`spec/platform.md` section 11): a contract with
+    /// flags and a principal with a `@tenant` field, even when no answer is tenant-scoped.
+    pub flag_tenant: bool,
     /// A `@visible` field that a response of a server can reach (`spec/platform.md` section 2):
     /// the `visibility` regions. They need the invariant helpers (`rules`), which the generated
     /// `show` functions call.
@@ -163,6 +166,7 @@ impl Gates {
             timeouts: self.timeouts || other.timeouts,
             slo: self.slo || other.slo,
             flags: self.flags || other.flags,
+            flag_tenant: self.flag_tenant || other.flag_tenant,
             visibility: self.visibility || other.visibility,
             tenancy: self.tenancy || other.tenancy,
             tenant_fields: self.tenant_fields || other.tenant_fields,
@@ -245,8 +249,9 @@ pub fn source_gated(gates: Gates) -> Result<String, GateError> {
         "endpoint_visibility" => g.endpoint_rules && g.visibility,
         "endpoint_not_visibility" => g.endpoint_rules && !g.visibility,
         "tenancy" => g.tenancy,
-        "flags_tenancy" => g.flags && g.tenancy,
-        "flags_not_tenancy" => g.flags && !g.tenancy,
+        "flags_tenancy" => g.flags && g.flag_tenant,
+        "flags_not_tenancy" => g.flags && !g.flag_tenant,
+        "tenant_member" => g.tenancy || g.flag_tenant,
         "tenant_fields" => g.tenant_fields,
         "not_tenant_fields" => !g.tenant_fields,
         "idempotency_tenant" => g.idempotency && g.tenant_fields,
@@ -277,7 +282,7 @@ pub fn source_gated(gates: Gates) -> Result<String, GateError> {
         "limits_timeouts" => g.limits && g.timeouts,
         "limits_not_timeouts" => g.limits && !g.timeouts,
         "limits_rules" => g.limits && g.rules,
-        "tenant_types" => g.tenancy || g.limits_server,
+        "tenant_types" => g.tenancy || g.limits_server || g.flag_tenant,
         // The caller hook of a limit: the one of the idempotency store when there is one, else its own.
         "limits_idempotency" => g.limits_server && g.idempotency,
         "limits_plain_hooks" => g.limits_server && !g.idempotency,
