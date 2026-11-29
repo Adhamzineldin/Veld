@@ -175,7 +175,8 @@ fn a_derived_field_comes_after_the_derived_fields_it_reads() {
         derived("net", read("a")),
         derived("other", read("a")),
     ]);
-    assert_eq!(names(&d), ["tax", "net", "total", "other"]);
+    // `tax` reads `net`, so `net` comes first (spec/rules.md section 17: dependency order).
+    assert_eq!(names(&d), ["net", "tax", "total", "other"]);
 }
 
 #[test]

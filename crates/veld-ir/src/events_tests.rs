@@ -279,7 +279,13 @@ pub(crate) fn world() -> Ir {
     };
     Ir {
         ir_version: IR_VERSION.into(),
-        packages: vec![],
+        packages: vec![Package {
+            id: PackageId(0),
+            name: "bookings".into(),
+            kind: PackageKind::Service,
+            messages: Default::default(),
+            messages_dir: None,
+        }],
         decls: vec![
             decl(0, "Base", model(None, vec![])),
             decl(1, "Money", model(Some(DeclId(0)), vec![])),
