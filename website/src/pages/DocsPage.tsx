@@ -10,6 +10,8 @@ import Rules from './docs/Rules';
 import EndpointRules from './docs/EndpointRules';
 import StateMachines from './docs/StateMachines';
 import Policies from './docs/Policies';
+import VersionIdempotency from './docs/VersionIdempotency';
+import DerivedFields from './docs/DerivedFields';
 import RulesTesting from './docs/RulesTesting';
 import RulesTools from './docs/RulesTools';
 import UsingGenerated from './docs/UsingGenerated';
@@ -105,6 +107,8 @@ export default function DocsPage() {
           <EndpointRules />
           <StateMachines />
           <Policies />
+          <VersionIdempotency />
+          <DerivedFields />
           <RulesTesting />
           <RulesTools />
           <UsingGenerated />
