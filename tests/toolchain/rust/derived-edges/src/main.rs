@@ -357,7 +357,9 @@ async fn endpoint_statements_and_pages_read_a_missing_derived_field() {
     let page = json!({ "page": { "items": [{}, {}], "total": "2", "page": 0, "size": 2 } });
     let a = post(&s, "/shop/shelves", &[], Some(page)).await;
     assert_eq!(a.status, 204, "a derived field in the items of a page is skipped: {}", a.text);
-    assert_eq!(heard(&s), Vec::<String>::new());
+    // Only the denial of `/gated` was told to the hook (a policy that denies is a rejection,
+    // spec/rules.md 11.3); the skipped statements and the page told nothing.
+    assert_eq!(heard(&s), vec!["veld:edges/NextPositive/Input/Rejected".to_string()]);
 }
 
 /// The principal is given its derived fields once per request after authentication, for every
@@ -573,7 +575,9 @@ fn events_are_computed_by_both_sides() {
         let envelope: Value = serde_json::from_slice(&sent.lock().unwrap()[0]).unwrap();
         assert_eq!(envelope["data"], json!({ "order": ID, "amount": 100, "fee": 30, "net": 70, "percent": 30 }));
         assert_eq!(got.lock().unwrap().len(), 1);
-        assert_eq!((got.lock().unwrap()[0].net, got.lock().unwrap()[0].percent), (70, 30));
+        // One guard for both reads: a second `lock()` in the same expression would wait for the first.
+        let first = got.lock().unwrap()[0].clone();
+        assert_eq!((first.net, first.percent), (70, 30));
         // A message that carries other values is recomputed by the subscriber.
         let mut forged = envelope.clone();
         forged["id"] = json!("forged-1");
@@ -582,7 +586,8 @@ fn events_are_computed_by_both_sides() {
         memory.publish("edges.Payments", None, forged.to_string().as_bytes(), ChannelOptions::NONE).await.unwrap();
         memory.idle().await;
         assert_eq!(got.lock().unwrap().len(), 2);
-        assert_eq!((got.lock().unwrap()[1].net, got.lock().unwrap()[1].percent), (70, 30));
+        let second = got.lock().unwrap()[1].clone();
+        assert_eq!((second.net, second.percent), (70, 30));
         // A derived field that cannot be computed stops the publish.
         let before = sent.lock().unwrap().len();
         let broken = Paid { order: ID.into(), amount: 0, fee: 5, net: 0, percent: 0 };
