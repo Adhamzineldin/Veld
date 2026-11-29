@@ -228,12 +228,16 @@ public final class Catalogs {
     return out == null ? null : out.toString();
   }
 
+  // #endif
+  // #if conditional_messages
   /** The catalog language a message of the answer of the running request came from, or {@code null}. */
   static String used() {
     State state = CURRENT.get();
     return state == null ? null : state.used;
   }
 
+  // #endif
+  // #if messages_server
   /**
    * Runs the pipeline of one request with its language in force on this thread: {@code
    * Accept-Language} is read once, and the answer has {@code Content-Language} when a message of it
