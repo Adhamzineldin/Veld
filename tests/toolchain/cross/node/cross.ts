@@ -7,6 +7,7 @@
 // broker adapter, one line `SENT {..}` for each (what the publisher returned). The receiver
 // subscribes with the generated `ReceiverSubscriber`, prints `READY`, then one line `EVENT {..}`
 // for each event it decodes (the metadata and the canonical text of the decoded value), one line
+// `MISMATCH {..}` for a message whose signature or rules digest is not the receiver's own,
 // `DEAD {..}` for the copy on the dead-letter destination and, on Kafka, `PARTITIONS {..}`
 // (the partition of every key, read back with a consumer of its own); then `DONE`.
 // The topic names are in the generated code, which the test makes new for each run.
@@ -21,7 +22,7 @@ import { RabbitMqTransport } from './server/server/rabbitmq';
 import { createSenderPublisher } from './server/server/sender-events';
 import { subscribeReceiverAEvents } from './server/server/receiver-a-events';
 import { subscribeReceiverBEvents } from './server/server/receiver-b-events';
-import type { EventMeta, Outcome, Transport } from './server/runtime/events';
+import type { ConsumerOptions, EventMeta, Outcome, Transport } from './server/runtime/events';
 
 const [role, brokerName, channel, eventsPath] = process.argv.slice(2);
 if (role === undefined || brokerName === undefined || (channel !== 'a' && channel !== 'b') || eventsPath === undefined) {
@@ -127,7 +128,10 @@ async function receiver(broker: Broker): Promise<void> {
     return Promise.resolve<Outcome>('done');
   });
   const subscribe = channel === 'a' ? subscribeReceiverAEvents : subscribeReceiverBEvents;
-  const sub = await subscribe(broker.transport, { settled: handler });
+  // A consumer calls this when the signature or the rules digest of a message is not its own:
+  // the other language's publisher must be built from the same contract, so there are none.
+  const options: ConsumerOptions = { onContractMismatch: (m) => say('MISMATCH', m) };
+  const sub = await subscribe(broker.transport, { settled: handler }, options);
   say('READY');
   const wantCopies = events.length - expected;
   await until(`${expected} events and ${wantCopies} dead letters`, () => handled >= expected && copies.length >= wantCopies);
