@@ -341,8 +341,8 @@ fn have_cargo() -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-/// Builds the sides of every wave, or `None` when a tool is missing and the test is skipped.
-fn build() -> Option<Vec<Build>> {
+/// Builds the sides of every wave (the Rust side only with `with_rust`), or `None` when a tool is missing and the test is skipped.
+fn build(with_rust: bool) -> Option<Vec<Build>> {
     let test = "the cross-language broker test";
     if !require_javac(test) {
         return None;
@@ -358,7 +358,7 @@ fn build() -> Option<Vec<Build>> {
         eprintln!("SKIPPED {test}: run `npm ci` in tests/toolchain/ts");
         return None;
     }
-    if !have_cargo() {
+    if with_rust && !have_cargo() {
         assert!(
             std::env::var("VELD_REQUIRE_TOOLCHAINS").as_deref() != Ok("1"),
             "toolchain required but `cargo` is unavailable"
@@ -390,7 +390,7 @@ fn build() -> Option<Vec<Build>> {
         if uses(rows, Lang::Java) {
             build_java(&ir, &build.dir.join("java"), &build.class_path);
         }
-        if uses(rows, Lang::Rust) {
+        if with_rust && uses(rows, Lang::Rust) {
             build_rust(&ir, &build.dir.join("rust"));
         }
         std::fs::write(
@@ -756,11 +756,11 @@ fn broker(variable: &str) -> bool {
 
 #[test]
 fn every_pair_of_node_java_and_rust_exchanges_events_over_kafka_and_rabbitmq() {
-    // Every side is always built, as in the other broker tests, so the adapters and the programs
-    // are compiled even where no broker runs.
-    let built = build();
     let kafka = broker("VELD_KAFKA");
     let rabbit = broker("VELD_RABBITMQ");
+    // The Node and Java sides are always built (cheap); the Rust side, which compiles librdkafka
+    // from source, only when a broker is configured (CI sets none).
+    let built = build(kafka || rabbit);
     let Some(waves) = built else {
         return;
     };
