@@ -192,7 +192,7 @@ impl Site {
         let toks = self.stmt_toks();
         // A field of a declaration whose name is a word of the rules language (`rule: int`) is
         // not a statement of that word.
-        if matches!(self.frame(), Frame::Decl { .. }) && text_at(toks, 1) == ":" {
+        if matches!(self.frame(), Frame::Decl { .. }) && names_a_field(toks, 0) {
             return None;
         }
         toks.first().map(|t| t.text.as_str())
@@ -225,6 +225,15 @@ fn text_at(toks: &[Tk], i: usize) -> &str {
     toks.get(i).map_or("", |t| t.text.as_str())
 }
 
+/// Whether the word at `i` is the name of a field (`name:` or `name?:`) and not a statement word.
+fn names_a_field(toks: &[Tk], i: usize) -> bool {
+    match text_at(toks, i + 1) {
+        ":" => true,
+        "?" => text_at(toks, i + 2) == ":",
+        _ => false,
+    }
+}
+
 fn first_on_line(toks: &[Tk], i: usize) -> bool {
     match (i.checked_sub(1).and_then(|p| toks.get(p)), toks.get(i)) {
         (Some(p), Some(t)) => p.line < t.line,
@@ -255,9 +264,9 @@ fn starts_statement(frame: &Frame, toks: &[Tk], i: usize) -> bool {
                 | "example"
         ),
         Frame::Decl { kw, .. } if kw == "enum" => {
-            matches!(w, "flow" | "final") && text_at(toks, i + 1) != ":"
+            matches!(w, "flow" | "final") && !names_a_field(toks, i)
         }
-        Frame::Decl { .. } => w == "rule" && text_at(toks, i + 1) != ":",
+        Frame::Decl { .. } => w == "rule" && !names_a_field(toks, i),
         Frame::Service { .. } => {
             veld_compiler::language::is_method_word(w)
                 || matches!(w, "publishes" | "subscribes" | "saga")
@@ -507,5 +516,25 @@ mod tests {
     fn a_field_called_rule_is_not_a_rule() {
         let s = site("model A {\n  rule: int\n  ");
         assert_ne!(s.first(), Some("rule"));
+    }
+
+    #[test]
+    fn an_optional_field_called_rule_is_not_a_rule_either() {
+        let s = site("model A {\n  rule?: int\n  ");
+        assert_ne!(s.first(), Some("rule"));
+        assert!(!starts_statement_at_line_start("model A {\n  rule?: int\n"));
+    }
+
+    fn starts_statement_at_line_start(text: &str) -> bool {
+        let (toks, _) = lex(text);
+        let i = toks.iter().position(|t| t.text == "rule").unwrap_or(0);
+        starts_statement(
+            &Frame::Decl {
+                kw: "model".into(),
+                name: "A".into(),
+            },
+            &toks,
+            i,
+        )
     }
 }
