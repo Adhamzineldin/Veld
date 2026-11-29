@@ -42,7 +42,7 @@ public enum TransactionType {
         return v;
       }
     }
-    throw new IllegalArgumentException("unknown TransactionType: " + value);
+    throw new IllegalArgumentException("unknown TransactionType");
   }
 
   /** A codec for use in composite types. */

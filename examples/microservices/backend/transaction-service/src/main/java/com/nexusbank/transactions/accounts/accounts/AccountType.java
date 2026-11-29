@@ -42,7 +42,7 @@ public enum AccountType {
         return v;
       }
     }
-    throw new IllegalArgumentException("unknown AccountType: " + value);
+    throw new IllegalArgumentException("unknown AccountType");
   }
 
   /** A codec for use in composite types. */
