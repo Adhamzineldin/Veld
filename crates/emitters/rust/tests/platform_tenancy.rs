@@ -1,6 +1,6 @@
 //! Tenancy in generated Rust (`spec/platform.md` section 3, `spec/targets/rust.md` section 18.3):
 //! what is generated for `tests/toolchain/contract/platform_p1/tenancy.veld` (server and client),
-//! the 17 examples of `tests/rules/endpoints/tenancy.veld.pending` through the generated test
+//! the 17 examples of `tests/rules/endpoints/tenancy.veld` through the generated test
 //! handler, and the production handler (`tests/toolchain/rust/tenancy-harness`). The `veldtenant`
 //! goldens run with the other envelope goldens in `tests/events.rs`.
 //!
@@ -14,7 +14,7 @@ use veld_codegen::{FileSet, Role};
 use veld_ir::Ir;
 
 const TENANCY: &str = "tests/toolchain/contract/platform_p1/tenancy.veld";
-const EXAMPLES: &str = "tests/rules/endpoints/tenancy.veld.pending";
+const EXAMPLES: &str = "tests/rules/endpoints/tenancy.veld";
 
 fn tenancy_ir() -> Ir {
     compile_path(TENANCY, "bookings")

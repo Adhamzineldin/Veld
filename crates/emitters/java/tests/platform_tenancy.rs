@@ -1,5 +1,5 @@
 //! Tenancy (`spec/platform.md` section 3, `spec/targets/java.md` section 17.3): the 17 examples of
-//! `tests/rules/endpoints/tenancy.veld.pending` through the generated test handler, the production
+//! `tests/rules/endpoints/tenancy.veld` through the generated test handler, the production
 //! handler over the real entry point (a fact of another tenant, an optional one, a result, a list,
 //! a page, a declared error, a stream item, a caller without a tenant, a request that lacks or
 //! carries the member), the client, the idempotency fingerprint, the `veldtenant` goldens (they run
@@ -13,7 +13,7 @@ use common::*;
 use veld_codegen::{FileSet, Role};
 use veld_ir::Ir;
 
-const EXAMPLES: &str = "tests/rules/endpoints/tenancy.veld.pending";
+const EXAMPLES: &str = "tests/rules/endpoints/tenancy.veld";
 const CONTRACT: &str = "tests/toolchain/contract/platform_p1/tenancy.veld";
 const KEY_CONTRACT: &str = "tests/toolchain/java/platform_p1/tenancy_key.veld";
 const EVENTS_CONTRACT: &str = "tests/wire/events/tenant.veld";

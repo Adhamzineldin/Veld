@@ -1,9 +1,9 @@
 //! Flags (`spec/platform.md` section 11, `spec/targets/java.md` section 16.2): the 14 examples of
-//! `tests/rules/endpoints/flags.veld.pending` through the generated test handler with
+//! `tests/rules/endpoints/flags.veld` through the generated test handler with
 //! `Veld-Test-Flags`, the production handler over the real entry point (on, off, a failing provider,
 //! one reading per request, a flagged flow edge, a server without the provider), flagged invariants
 //! of a request, a result and an event, the client's functions with and without the answers of a
-//! function, the core vectors (`tests/rules/core/flags.json.pending`, in `rules_toolchain.rs`), the
+//! function, the core vectors (`tests/rules/core/flags.json`, in `rules_toolchain.rs`), the
 //! snapshots, and that a contract without a flag has none of it.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
@@ -13,7 +13,7 @@ use common::*;
 use veld_codegen::{FileSet, Role};
 use veld_ir::Ir;
 
-const EXAMPLES: &str = "tests/rules/endpoints/flags.veld.pending";
+const EXAMPLES: &str = "tests/rules/endpoints/flags.veld";
 const CONTRACTS: &str = "tests/toolchain/contract/platform_p2";
 
 fn contract(name: &str) -> Ir {

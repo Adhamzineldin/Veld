@@ -108,7 +108,7 @@ Three arrays. The reference is `veld_rules::outbox` (`crates/veld-rules/src/outb
 
 **`written`**: what the server checks after the handler of an endpoint whose move emits (section 11.1). `expected` are the events the edge taken emits, `written` the events the handler wrote in order, both by name, and `result` is `ok`, or `missing E`, `twice E` or `unexpected E`: a success is then answered `500 Internal` and goes to `onError`. A handler that answered an error is not checked.
 
-The contract `tests/events/outbox.veld.pending` has the moves of the cases in the `written` array (a state machine whose edges emit, one endpoint per move) and the call examples with `expect emitted`; the examples are run live against a generated test handler (section 11.1, `Veld-Test-Emitted`) and offline they are reported as live only.
+The contract `tests/events/outbox.veld` has the moves of the cases in the `written` array (a state machine whose edges emit, one endpoint per move) and the call examples with `expect emitted`; the examples are run live against a generated test handler (section 11.1, `Veld-Test-Emitted`) and offline they are reported as live only.
 
 ## Rules
 

@@ -1,6 +1,6 @@
 // @idempotent over real HTTP (spec/rules.md sections 11.8, 11.9, 11.10 and 11.12): the production
 // handler of a generated Node server, the store it is given, and the generated client. Expects
-// `./server` and `./client` generated from tests/rules/endpoints/idempotency.veld.pending.
+// `./server` and `./client` generated from tests/rules/endpoints/idempotency.veld.
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';

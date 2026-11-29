@@ -2,7 +2,7 @@
 //! what is generated for `tests/toolchain/contract/platform_p2/timed.veld`, that the crates build and
 //! pass clippy, the due check and the due-moves runner over the production handler
 //! (`tests/toolchain/rust/timed-harness`), and the 8 examples of
-//! `tests/rules/endpoints/timed.veld.pending` through the generated test handler.
+//! `tests/rules/endpoints/timed.veld` through the generated test handler.
 //!
 //! Without `cargo` the toolchain test is skipped unless `VELD_REQUIRE_TOOLCHAINS=1`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -14,7 +14,7 @@ use veld_codegen::{FileSet, Role};
 use veld_ir::Ir;
 
 const TIMED: &str = "tests/toolchain/contract/platform_p2/timed.veld";
-const EXAMPLES: &str = "tests/rules/endpoints/timed.veld.pending";
+const EXAMPLES: &str = "tests/rules/endpoints/timed.veld";
 
 fn timed_ir() -> Ir {
     compile_path(TIMED, "bookings")

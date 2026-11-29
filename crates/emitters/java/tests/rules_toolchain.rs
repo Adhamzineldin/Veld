@@ -41,10 +41,6 @@ impl Group {
 }
 
 fn vector_files(ext: &str, group: Group) -> Vec<PathBuf> {
-    // The vectors of flags wait under a `.pending` suffix until every generator declares the feature.
-    if matches!(group, Group::Only("flags")) {
-        return vec![repo_root().join(format!("tests/rules/core/flags.{ext}.pending"))];
-    }
     let stem = |p: &PathBuf| {
         p.file_stem()
             .map_or(String::new(), |s| s.to_string_lossy().into_owned())
@@ -95,9 +91,7 @@ fn vector_ir(group: Group) -> Ir {
         let text = std::fs::read_to_string(&path)
             .unwrap()
             .replace("\r\n", "\n");
-        // `flags.veld.pending` is the module `flags`, written as `flags.veld`.
         let file = path.file_name().unwrap().to_string_lossy().into_owned();
-        let file = file.trim_end_matches(".pending").to_string();
         let stem = file.trim_end_matches(".veld").to_string();
         let mut names = Vec::new();
         for line in text.lines() {
@@ -144,7 +138,7 @@ fn the_shared_vectors_pass_on_generated_java() {
     run_vectors(Group::Core);
 }
 
-/// The vectors of flags (`tests/rules/core/flags.json.pending`): the case's flags are in force
+/// The vectors of flags (`tests/rules/core/flags.json`): the case's flags are in force
 /// around the check, `provider: "failed"` is a failed provider; a flagged invariant with no view (a
 /// client without a provider) is the case of `partial`, which Java does not have.
 #[test]

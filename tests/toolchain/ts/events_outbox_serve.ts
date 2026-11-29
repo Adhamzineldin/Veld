@@ -1,4 +1,4 @@
-// The generated test handlers of tests/events/outbox.veld.pending (spec/events.md sections 10.9 and
+// The generated test handlers of tests/events/outbox.veld (spec/events.md sections 10.9 and
 // 11.2), served over node:http at one address: `Bookings` (the moves, with `Veld-Test-Emitted`) and
 // `Notifications` (the event endpoint). Prints `PORT=<n>` and serves until stdin closes. The Rust
 // test sends every example to it through the shared live runner. The application's handlers must

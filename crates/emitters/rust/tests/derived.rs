@@ -1,8 +1,8 @@
 //! Derived fields in generated Rust (`spec/rules.md` section 17.2, `spec/targets/rust.md` section
 //! 16): snapshots of a chain, the words a contract without them must not contain, the 22 vectors
-//! of `tests/rules/core/derived.json.pending` through a generated crate (21 here: the partial
+//! of `tests/rules/core/derived.json` through a generated crate (21 here: the partial
 //! check of a draft is TypeScript and the reference only), the 9 examples of
-//! `tests/rules/endpoints/derived.veld.pending` through the generated test handler, and the
+//! `tests/rules/endpoints/derived.veld` through the generated test handler, and the
 //! production handler and the client over HTTP (`tests/toolchain/rust/derived-edges`).
 //!
 //! Without `cargo` the toolchain tests are skipped unless `VELD_REQUIRE_TOOLCHAINS=1`.
@@ -19,7 +19,7 @@ use veld_emit_rust::tree::Tree;
 use veld_ir::{DeclKind, Ir, PackageKind};
 use veld_rules::vectors::{Case, Produced, compare_produced, load_cases, value_at};
 
-const ENDPOINTS: &str = "tests/rules/endpoints/derived.veld.pending";
+const ENDPOINTS: &str = "tests/rules/endpoints/derived.veld";
 const EDGES: &str = "tests/toolchain/rust/derived-edges/edges.veld";
 
 /// A chain of derived fields, one a model reads through a list, and an error with one.
@@ -339,7 +339,7 @@ fn core_file(name: &str) -> PathBuf {
 
 /// The vector contract with a stub service so that the generator has something to serve.
 fn vector_ir() -> Ir {
-    let mut text = std::fs::read_to_string(core_file("derived.veld.pending")).unwrap();
+    let mut text = std::fs::read_to_string(core_file("derived.veld")).unwrap();
     text.push_str("\nservice Probe at \"/probe\" {\n  get \"/p\" probe() -> Line\n}\n");
     let out = compile(&CompileInput {
         packages: vec![PackageInput {
@@ -434,7 +434,7 @@ fn vector_crate(ir: &Ir) -> FileSet {
     files
 }
 
-/// The 22 cases of `derived.json.pending`: 21 run through generated Rust (the draft case is the
+/// The 22 cases of `derived.json`: 21 run through generated Rust (the draft case is the
 /// partial check, which only TypeScript and the reference evaluator have), comparing `expect`, the
 /// violations and the `computed` values.
 #[test]
@@ -442,7 +442,7 @@ fn the_derived_vectors_pass_through_generated_rust() {
     if !cargo_or_skip() {
         return;
     }
-    let text = std::fs::read_to_string(core_file("derived.json.pending")).unwrap();
+    let text = std::fs::read_to_string(core_file("derived.json")).unwrap();
     let all = load_cases(&text).unwrap();
     assert_eq!(all.len(), 22, "the file has 22 cases");
     let cases: Vec<&Case> = all.iter().filter(|c| !c.partial).collect();

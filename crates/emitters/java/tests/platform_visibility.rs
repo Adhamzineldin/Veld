@@ -1,5 +1,5 @@
 //! Field visibility (`spec/platform.md` section 2, `spec/targets/java.md` section 17.2): the 14
-//! examples of `tests/rules/endpoints/visibility.veld.pending` through the generated test handler,
+//! examples of `tests/rules/endpoints/visibility.veld` through the generated test handler,
 //! the 23 goldens of `tests/wire/visibility` through the runtime, the production handler over the
 //! real entry point (also generated with `validate = false`), the snapshots, and that a contract
 //! without a `@visible` field has none of it.
@@ -11,7 +11,7 @@ use common::*;
 use veld_codegen::{FileSet, Role};
 use veld_ir::Ir;
 
-const EXAMPLES: &str = "tests/rules/endpoints/visibility.veld.pending";
+const EXAMPLES: &str = "tests/rules/endpoints/visibility.veld";
 const CONTRACT: &str = "tests/toolchain/contract/platform_p1/visibility.veld";
 const GOLDEN_CONTRACT: &str = "tests/wire/visibility/contract.veld";
 const GOLDEN_CASES: &str = "tests/wire/visibility/cases.json";

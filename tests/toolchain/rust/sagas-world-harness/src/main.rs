@@ -1,7 +1,7 @@
 //! The script cases of the sagas (`spec/platform.md` section 18) through the generated orchestrator
 //! of `tests/toolchain/contract/sagas/checkout.veld`: the 29 cases of
 //! `tests/rules/sagas/orchestrator.json` (`vectors`) and the 14 examples of
-//! `tests/rules/endpoints/sagas.veld.pending` as script cases made by
+//! `tests/rules/endpoints/sagas.veld` as script cases made by
 //! `veld_rules::saga_example_case` (`examples`). The world is fake: a clock that moves only when
 //! the orchestrator waits or a scripted answer takes time, a transport that answers by the script,
 //! and a store that can kill the "process" after the n-th save or the n-th call.

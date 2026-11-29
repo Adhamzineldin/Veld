@@ -1,7 +1,7 @@
 //! The `relay` and `written` goldens of `tests/wire/events/outbox.json` (copied next to the program
 //! as `outbox.json`) through the GENERATED relay `run_bookings_outbox_relay` and `check_written`
 //! (`spec/events.md` section 11, `tests/wire/events/README.md`). Expects the server generated from
-//! `tests/events/outbox.veld.pending` as the package `bookings`. Prints `outbox relay ok`.
+//! `tests/events/outbox.veld` as the package `bookings`. Prints `outbox relay ok`.
 #[path = "../common.rs"]
 mod common;
 

@@ -1,4 +1,4 @@
-// The generated test handler of tests/rules/endpoints/derived.veld.pending (spec/rules.md
+// The generated test handler of tests/rules/endpoints/derived.veld (spec/rules.md
 // sections 12.4 and 17.2), served over node:http with a stub application. Prints `PORT=<n>` and
 // serves until stdin closes. The Rust test sends every example to it. Expects `./server`
 // generated with `testing = true`.

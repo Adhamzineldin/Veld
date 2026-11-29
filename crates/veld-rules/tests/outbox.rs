@@ -1,5 +1,5 @@
 //! The outbox and the relay of `spec/events.md` section 11.1 against the goldens of
-//! `tests/wire/events/outbox.json` and the pending contract `tests/events/outbox.veld.pending`.
+//! `tests/wire/events/outbox.json` and the contract `tests/events/outbox.veld`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
@@ -283,7 +283,7 @@ fn the_memory_outbox_lists_oldest_first_up_to_the_limit_and_forgets_what_is_done
 // --- what the server checks after a handler ------------------------------------------------------
 
 fn pending_contract() -> Ir {
-    compile_as("t", "tests/events/outbox.veld.pending")
+    compile_as("t", "tests/events/outbox.veld")
 }
 
 fn transition_of<'a>(
@@ -361,7 +361,7 @@ fn every_written_golden_gets_the_verdict_it_names() {
     }
 }
 
-// --- the pending contract ----------------------------------------------------------------------
+// --- the contract ----------------------------------------------------------------------
 
 #[test]
 fn the_pending_contract_runs_offline_and_the_emitted_lines_are_live_only() {

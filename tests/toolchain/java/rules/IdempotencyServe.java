@@ -5,7 +5,7 @@ import gen.b.adapters.JdkHttpServerAdapter;
 import java.net.InetSocketAddress;
 
 /**
- * The generated test handlers of {@code tests/rules/endpoints/idempotency.veld.pending} on the JDK
+ * The generated test handlers of {@code tests/rules/endpoints/idempotency.veld} on the JDK
  * server ({@link IdempotencyStubs}). Prints {@code PORT=<n>} and serves until it is killed.
  */
 public final class IdempotencyServe {

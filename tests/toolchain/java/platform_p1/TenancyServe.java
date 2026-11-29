@@ -23,7 +23,7 @@ import java.net.InetSocketAddress;
 import java.util.List;
 
 /**
- * The generated test handler of {@code tests/rules/endpoints/tenancy.veld.pending} on the JDK
+ * The generated test handler of {@code tests/rules/endpoints/tenancy.veld} on the JDK
  * server: the facts come from {@code Veld-Test-Facts}, the caller from {@code Veld-Test-Principal},
  * the result from {@code Veld-Test-Result}, and the application is never reached. Prints {@code
  * PORT=<n>} and serves until it is killed.

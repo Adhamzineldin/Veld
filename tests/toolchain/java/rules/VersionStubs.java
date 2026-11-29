@@ -30,7 +30,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * The generated test handlers of {@code tests/rules/endpoints/version.veld.pending} over stub
+ * The generated test handlers of {@code tests/rules/endpoints/version.veld} over stub
  * applications that are never reached (every example is a dry run or brings its result). The two
  * services share one handler: a request goes to the first handler that has a route for it, and the
  * probe names both services. Used by the JDK server ({@link VersionServe}) and by Spring.
