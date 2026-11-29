@@ -80,6 +80,16 @@ pub enum What {
     /// A declaration named by a type or an error name.
     Decl(usize),
     Lambda(Lambda),
+    /// The `flow` word of a line of a state machine: `decl` is the enum, `flow` the position of
+    /// the line.
+    Flow {
+        decl: usize,
+        flow: usize,
+    },
+    /// The name of a flag, inside the quotes of `flag("name")` or `given flag "name"`.
+    Flag(String),
+    /// A service named in a step of a saga or an `expect`: a position in `Index::services`.
+    Service(usize),
 }
 
 /// One word, what it denotes and where that is defined.
@@ -158,25 +168,25 @@ pub fn collect(a: &Analysis, file: FileId, only: Option<u32>) -> Vec<Found> {
     c.out
 }
 
-struct Collector<'a> {
-    ix: &'a Index,
-    file: FileId,
-    only: Option<u32>,
-    vis: std::collections::BTreeMap<String, usize>,
-    out: Vec<Found>,
+pub(crate) struct Collector<'a> {
+    pub(crate) ix: &'a Index,
+    pub(crate) file: FileId,
+    pub(crate) only: Option<u32>,
+    pub(crate) vis: std::collections::BTreeMap<String, usize>,
+    pub(crate) out: Vec<Found>,
 }
 
 impl Collector<'_> {
-    fn live(&self, s: Span) -> bool {
+    pub(crate) fn live(&self, s: Span) -> bool {
         self.only.is_none_or(|o| s.start <= o && o <= s.end)
     }
 
-    fn push(&mut self, what: What, span: Span, def: Option<Span>) {
+    pub(crate) fn push(&mut self, what: What, span: Span, def: Option<Span>) {
         self.out.push(Found { what, span, def });
     }
 
     /// The word that starts at byte `start`, as a keyword.
-    fn kw(&mut self, start: u32, word: &str) {
+    pub(crate) fn kw(&mut self, start: u32, word: &str) {
         if let Some(w) = words::word(word) {
             let end = start + u32::try_from(word.len()).unwrap_or(0);
             self.push(
@@ -197,9 +207,19 @@ impl Collector<'_> {
                     e.file == self.file && e.ast_index == ai && e.name == d.name().name
                 });
             match (&d.kind, entry) {
-                (DeclKind::Model(m), Some(e)) => self.rules(e, &m.rules),
-                (DeclKind::Error(m), Some(e)) => self.rules(e, &m.rules),
-                (DeclKind::Event(m), Some(e)) => self.rules(e, &m.rules),
+                (DeclKind::Model(m), Some(e)) => {
+                    self.rules(e, &m.rules);
+                    self.fields(e, &m.fields);
+                    self.decl_annotations(e, &d.annotations);
+                }
+                (DeclKind::Error(m), Some(e)) => {
+                    self.rules(e, &m.rules);
+                    self.fields(e, &m.fields);
+                }
+                (DeclKind::Event(m), Some(e)) => {
+                    self.rules(e, &m.rules);
+                    self.fields(e, &m.fields);
+                }
                 (DeclKind::Enum(en), Some(e)) => self.machine(e, en),
                 (DeclKind::Service(s), _) => self.service(ai, s),
                 _ => {}
@@ -224,7 +244,7 @@ impl Collector<'_> {
 
     // ---- types --------------------------------------------------------------------------
 
-    fn type_expr(&mut self, t: &ast::TypeExpr) {
+    pub(crate) fn type_expr(&mut self, t: &ast::TypeExpr) {
         match &t.kind {
             ast::TypeExprKind::List(inner) => self.type_expr(inner),
             ast::TypeExprKind::Named { name, args } => {
@@ -256,15 +276,15 @@ impl Collector<'_> {
             );
             self.push(what, r.name.span, Some(r.name.span));
             self.expr(&scope, &r.expr, None);
+            self.flag_suffix(r.flag.as_ref());
         }
     }
 
     // ---- state machines -----------------------------------------------------------------
 
     fn machine(&mut self, decl: usize, e: &ast::EnumDecl) {
-        for fl in &e.flows {
-            self.kw(fl.span.start, "flow");
-            self.states(decl, e, &fl.states);
+        for (fi, fl) in e.flows.iter().enumerate() {
+            self.flow(decl, e, fi, fl);
         }
         for fi in &e.finals {
             self.kw(fi.span.start, "final");
@@ -272,7 +292,7 @@ impl Collector<'_> {
         }
     }
 
-    fn states(&mut self, decl: usize, e: &ast::EnumDecl, names: &[ast::Ident]) {
+    pub(crate) fn states(&mut self, decl: usize, e: &ast::EnumDecl, names: &[ast::Ident]) {
         for n in names {
             if let Some(i) = e.variants.iter().position(|v| v.name.name == n.name) {
                 let def = e.variants.get(i).map(|v| v.name.span);
@@ -295,6 +315,9 @@ impl Collector<'_> {
         for (ei, ep) in sd.endpoints.iter().enumerate() {
             if let Some(block) = ep.block.as_ref().filter(|b| self.live(b.span)) {
                 self.block(si, ei, block);
+            }
+            if let Some(saga) = ep.saga.as_ref().filter(|g| self.live(g.span)) {
+                self.saga(si, ei, saga);
             }
         }
     }
@@ -338,7 +361,10 @@ impl Collector<'_> {
         self.statement_words(&what, r.span.start, "require", r.name.as_ref());
         let scope = endpoint_scope(self.ix, at.0, at.1, Phase::Require);
         self.expr(&scope, &r.expr, None);
-        let Some(o) = &r.otherwise else { return };
+        let Some(o) = &r.otherwise else {
+            self.flag_suffix(r.flag.as_ref());
+            return;
+        };
         self.type_expr(&o.error);
         let err = match &o.error.kind {
             ast::TypeExprKind::Named { name, .. } => self.vis.get(&name.name).copied(),
@@ -354,6 +380,7 @@ impl Collector<'_> {
             }
             self.expr(&scope, &pf.value, hint.as_ref());
         }
+        self.flag_suffix(r.flag.as_ref());
     }
 
     fn ensure(&mut self, at: (usize, usize, usize), e: &ast::EnsureStmt) {
@@ -365,6 +392,7 @@ impl Collector<'_> {
         self.statement_words(&what, e.span.start, "ensure", e.name.as_ref());
         let scope = endpoint_scope(self.ix, at.0, at.1, Phase::Ensure);
         self.expr(&scope, &e.expr, None);
+        self.flag_suffix(e.flag.as_ref());
     }
 
     fn fact(&mut self, at: (usize, usize, usize), f: &ast::FactStmt) {
@@ -384,6 +412,7 @@ impl Collector<'_> {
 
     fn transition(&mut self, at: (usize, usize, usize), t: &ast::TransitionStmt) {
         self.kw(t.span.start, "transition");
+        self.since((at.0, at.1), t);
         let scope = endpoint_scope(self.ix, at.0, at.1, Phase::Require);
         let mut ty = Ty::Unknown;
         for (i, id) in t.path.iter().enumerate() {
@@ -414,6 +443,15 @@ impl Collector<'_> {
         };
         let names: Vec<ast::Ident> = t.from.iter().chain([&t.to]).cloned().collect();
         self.states(d, en, &names);
+    }
+
+    /// `since fact.field` of a transition: the word, and the path read like any other.
+    fn since(&mut self, at: (usize, usize), t: &ast::TransitionStmt) {
+        let Some(path) = &t.since else { return };
+        let Some(first) = path.first() else { return };
+        self.kw_between(t.to.span.end, first.span.start, "since");
+        let scope = endpoint_scope(self.ix, at.0, at.1, Phase::Require);
+        self.path_value(path, &scope);
     }
 
     fn allow(&mut self, at: (usize, usize, usize), a: &ast::AllowStmt) {
@@ -467,6 +505,7 @@ impl Collector<'_> {
         for c in &p.clauses {
             self.kw(c.span.start, if c.forbid { "forbid" } else { "permit" });
             self.expr(&scope, &c.expr, None);
+            self.flag_suffix(c.flag.as_ref());
         }
     }
 
@@ -490,6 +529,10 @@ impl Collector<'_> {
             x.name.span,
             Some(x.name.span),
         );
+        if let ast::ExampleBody::Event(ev) = &x.body {
+            self.event_example(ev);
+            return;
+        }
         let Some(call) = x.body.as_call() else { return };
         let target = endpoint_called(
             self.ix,
@@ -502,6 +545,10 @@ impl Collector<'_> {
         });
         for g in &x.givens {
             self.kw(g.span.start, "given");
+            if let Some(on) = g.flag {
+                self.given_flag(g, on);
+                continue;
+            }
             let fact = scope.get(&g.name.name).cloned();
             let ty = fact.as_ref().map_or(Ty::Unknown, |l| l.val.ty.clone());
             if let Some(l) = fact {
@@ -519,6 +566,10 @@ impl Collector<'_> {
             self.kw(at.span.start, "at");
         }
         self.call(call, target, &scope);
+        self.emitted_lines(&call.emitted);
+        if let Some(lines) = &x.saga {
+            self.saga_lines(lines, target, &scope);
+        }
     }
 
     fn call(&mut self, call: &ast::ExampleCall, target: Option<(usize, usize)>, scope: &Scope) {
@@ -567,7 +618,7 @@ impl Collector<'_> {
 
     /// A value of an example: a path starts at a given, and an object names the fields of the
     /// type that is expected.
-    fn value(&mut self, v: &ast::Value, expected: &Ty, scope: &Scope) {
+    pub(crate) fn value(&mut self, v: &ast::Value, expected: &Ty, scope: &Scope) {
         match &v.kind {
             ValueKind::Path(ids) => self.path_value(ids, scope),
             ValueKind::EnumLit(id) => {
@@ -599,7 +650,7 @@ impl Collector<'_> {
         }
     }
 
-    fn path_value(&mut self, ids: &[ast::Ident], scope: &Scope) {
+    pub(crate) fn path_value(&mut self, ids: &[ast::Ident], scope: &Scope) {
         let mut ty = Ty::Unknown;
         for (i, id) in ids.iter().enumerate() {
             if i == 0 {
@@ -619,7 +670,7 @@ impl Collector<'_> {
 
     // ---- expressions --------------------------------------------------------------------
 
-    fn expr(&mut self, scope: &Scope, e: &ast::Expr, hint: Option<&Ty>) {
+    pub(crate) fn expr(&mut self, scope: &Scope, e: &ast::Expr, hint: Option<&Ty>) {
         self.walk(scope, &mut Vec::new(), e, hint);
     }
 

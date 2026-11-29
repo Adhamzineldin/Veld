@@ -311,6 +311,12 @@ pub enum LocalKind {
     },
     Now,
     Result,
+    /// The value of a step of a saga: the success value of its call.
+    Step {
+        service: usize,
+        endpoint: usize,
+        step: usize,
+    },
 }
 
 /// A name in scope.
@@ -373,6 +379,126 @@ pub fn rule_scope(ix: &Index, decl: usize) -> Scope {
     Scope {
         file: ix.decls.get(decl).map(|d| d.file),
         locals,
+    }
+}
+
+/// The scope of `@visible(when: e)` on a field of declaration `decl` (`spec/platform.md` section
+/// 2): the fields, the caller under the name of the principal of the package, and `now`.
+#[must_use]
+pub fn visible_scope(ix: &Index, decl: usize) -> Scope {
+    let mut scope = rule_scope(ix, decl);
+    let Some(file) = scope.file else { return scope };
+    if let Some((pf, p)) = principal_of(ix, file) {
+        scope.locals.push(Local {
+            name: p
+                .name
+                .as_ref()
+                .map_or("user", |n| n.name.as_str())
+                .to_owned(),
+            kind: LocalKind::Principal { file: pf },
+            val: Val::new(resolve_type(ix, pf, &p.ty)),
+            def: Some(p.ty.span),
+        });
+    }
+    scope.locals.push(local_now());
+    scope
+}
+
+/// The endpoint `service.endpoint` that a saga step calls: a service of the package of `file`
+/// first, then a service of any package. `(service, endpoint)`, both positions in the index.
+#[must_use]
+pub fn call_target(
+    ix: &Index,
+    file: FileId,
+    service: &str,
+    endpoint: &str,
+) -> Option<(usize, usize)> {
+    let own = ix.file(file).map(|f| f.package.clone());
+    let mut candidates: Vec<usize> = (0..ix.services.len())
+        .filter(|&i| ix.services.get(i).is_some_and(|s| s.name == service))
+        .collect();
+    candidates.sort_by_key(|&i| ix.services.get(i).map(|s| Some(&s.package) != own.as_ref()));
+    candidates.into_iter().find_map(|si| {
+        let ei = service_ast(ix, si)?
+            .endpoints
+            .iter()
+            .position(|e| e.name.name == endpoint)?;
+        Some((si, ei))
+    })
+}
+
+/// The scope of an expression of a saga (`spec/platform.md` section 17): the parameters of the
+/// saga and the values of its steps. With `upto`, only the steps before that position, and with
+/// `include_own`, the step at that position too (a `compensate` reads its own step).
+#[must_use]
+pub fn saga_scope(
+    ix: &Index,
+    service: usize,
+    endpoint: usize,
+    upto: Option<(usize, bool)>,
+) -> Scope {
+    let mut scope = Scope::default();
+    let (Some(entry), Some(sd)) = (ix.services.get(service), service_ast(ix, service)) else {
+        return scope;
+    };
+    let Some(ep) = sd.endpoints.get(endpoint) else {
+        return scope;
+    };
+    scope.file = Some(entry.file);
+    for (index, p) in ep.params.iter().enumerate().filter(|(_, p)| !p.stream) {
+        scope.locals.push(Local {
+            name: p.name.name.clone(),
+            kind: LocalKind::Param {
+                service,
+                endpoint,
+                index,
+            },
+            val: Val {
+                ty: resolve_type(ix, entry.file, &p.ty),
+                optional: p.optional,
+            },
+            def: Some(p.name.span),
+        });
+    }
+    let steps = ep.saga.iter().flat_map(|s| s.steps.iter()).enumerate();
+    for (step, st) in steps {
+        let visible = match upto {
+            None => true,
+            Some((n, own)) => step < n || (own && step == n),
+        };
+        if !visible {
+            continue;
+        }
+        scope
+            .locals
+            .push(step_local(ix, entry.file, (service, endpoint, step), st));
+    }
+    scope
+}
+
+/// The name a step has in the expressions that follow it.
+pub(crate) fn step_local(
+    ix: &Index,
+    file: FileId,
+    at: (usize, usize, usize),
+    st: &ast::SagaStepDecl,
+) -> Local {
+    let ty = call_target(ix, file, &st.call.service.name, &st.call.endpoint.name)
+        .and_then(|(si, ei)| {
+            let target = ix.services.get(si)?;
+            let ep = service_ast(ix, si)?.endpoints.get(ei)?;
+            success_type(ix, target.file, ep)
+        })
+        .unwrap_or(Ty::Unknown);
+    Local {
+        name: st.name.name.clone(),
+        kind: LocalKind::Step {
+            service: at.0,
+            endpoint: at.1,
+            step: at.2,
+        },
+        val: Val::new(ty),
+        def: Some(st.name.span),
     }
 }
 
@@ -440,7 +566,7 @@ fn is_public(ix: &Index, service: usize, ep: &ast::Endpoint) -> bool {
 }
 
 /// The type of the success value of an endpoint, when it has one.
-fn success_type(ix: &Index, file: FileId, ep: &ast::Endpoint) -> Option<Ty> {
+pub(crate) fn success_type(ix: &Index, file: FileId, ep: &ast::Endpoint) -> Option<Ty> {
     let items = &ep.responses.as_ref()?.items;
     items.iter().filter(|i| !i.stream).find_map(|i| {
         let ty = resolve_type(ix, file, i.ty.as_ref()?);

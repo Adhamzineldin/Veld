@@ -36,6 +36,10 @@ pub fn complete(a: &Analysis, file: FileId, offset: usize) -> Vec<CompletionItem
     };
     let text = lines.text();
     let prefix = text.get(..offset.min(text.len())).unwrap_or("");
+    // A flag name is typed inside quotes, where the scan below stops.
+    if let Some(names) = crate::complete_platform::flag_names_in_string(a, prefix) {
+        return names;
+    }
     let ctx = context::scan(prefix);
     if ctx.inert {
         return Vec::new();
@@ -90,6 +94,9 @@ impl Cx<'_> {
     fn items(&self) -> Vec<CompletionItem> {
         if self.prev() == Some(&Tok::Punct('@')) {
             return self.annotations();
+        }
+        if let Some(found) = self.annotation_position() {
+            return found;
         }
         if let Some(found) = self.event_position() {
             return found;
@@ -161,7 +168,7 @@ impl Cx<'_> {
         }
     }
 
-    fn field_position(&self) -> Vec<CompletionItem> {
+    pub(crate) fn field_position(&self) -> Vec<CompletionItem> {
         let st = self.ctx.stmt.as_slice();
         if let Some(eq) = st.iter().position(|t| *t == Tok::Punct('=')) {
             return self.default_value(&st[..eq], &st[eq + 1..]);
@@ -295,8 +302,15 @@ impl Cx<'_> {
     // ---- annotations ------------------------------------------------------------------
 
     fn annotations(&self) -> Vec<CompletionItem> {
+        // Before a top-level declaration: the declarations of the language table, and events
+        // and channels, which the table lists apart.
+        let top: Vec<Target> = language::any_decl_targets()
+            .iter()
+            .copied()
+            .chain([Target::Event, Target::Channel])
+            .collect();
         let want: &[Target] = match &self.ctx.block {
-            None => language::any_decl_targets(),
+            None => &top,
             Some(Block::Body(BodyKind::Model | BodyKind::Error)) => &[Target::Field, Target::Rule],
             Some(Block::Body(BodyKind::Enum)) => &[Target::Variant],
             Some(Block::Body(BodyKind::Service)) => {
@@ -566,7 +580,7 @@ fn annotation_snippet(name: &str, shape: ArgShape) -> String {
     }
 }
 
-fn annotation_args(name: &str) -> Vec<CompletionItem> {
+pub(crate) fn annotation_args(name: &str) -> Vec<CompletionItem> {
     let words: &[&str] = match language::annotation(name).map(|a| a.args) {
         Some(ArgShape::Auth) => &["bearer", "basic", "none"],
         Some(ArgShape::Format) => &["email", "uri", "hostname", "ipv4", "ipv6"],

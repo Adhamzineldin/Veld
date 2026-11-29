@@ -341,7 +341,7 @@ pub const WORDS: &[Word] = &[
         "when",
         Class::Operator,
         "permit when expr",
-        "Introduces the condition of a `permit` or a `forbid`.",
+        "Introduces the condition of a `permit` or a `forbid`. Ending a statement, `when flag(\"name\")` makes it exist only while the flag is on.",
         "when $0",
     ),
     w(
@@ -376,9 +376,128 @@ pub const WORDS: &[Word] = &[
     w(
         "expect",
         Class::Keyword,
-        "expect Service.handler [not] called | expect rejected",
-        "What an event example expects.",
+        "expect Service.handler [not] called [once] | expect rejected | expect [not] emitted [Event] | expect compensated a, b | expect stuck",
+        "What an example expects: a handler called, an event delivery rejected, an event emitted by the transition, or the steps of a saga that were undone.",
         "expect ${1:Service}.${2:handler} called",
+    ),
+    w(
+        "after",
+        Class::Keyword,
+        "flow a -> b after duration",
+        "Makes the edge a timed edge: a value that has been in the source state for this long may move to the target. Only a `transition` with `since` takes it.",
+        "after ${1:hours(24)}",
+    ),
+    w(
+        "emits",
+        Class::Keyword,
+        "flow a -> b emits Event",
+        "The event that the move along this edge publishes when its transition succeeds.",
+        "emits ${1:Event}",
+    ),
+    w(
+        "since",
+        Class::Keyword,
+        "transition fact.path: a -> b since fact.field",
+        "The `datetime` field of the fact that holds the time the value entered its state. A transition over a timed edge needs it.",
+        "since ${1:fact}.${2:field}",
+    ),
+    w(
+        "flag",
+        Class::Keyword,
+        "when flag(\"name\")  |  given flag \"name\" [off]",
+        "Ends a statement with `when flag(\"name\")`: the statement exists only while the flag is on. In an example, `given flag \"name\"` turns it on.",
+        "flag(\"${1:name}\")",
+    ),
+    w(
+        "off",
+        Class::Keyword,
+        "given flag \"name\" off",
+        "The flag is off for the example, which is what a flag the example does not name is anyway.",
+        "off",
+    ),
+    w(
+        "called",
+        Class::Keyword,
+        "expect Service.handler [not] called [once]",
+        "The handler ran for the delivery of the event.",
+        "called",
+    ),
+    w(
+        "once",
+        Class::Keyword,
+        "expect Service.handler called once",
+        "The handler ran exactly once, though the delivery was repeated.",
+        "once",
+    ),
+    w(
+        "emitted",
+        Class::Keyword,
+        "expect emitted Event | expect not emitted",
+        "The transition of the call published this event. `expect not emitted` says it published none.",
+        "emitted ${1:Event}",
+    ),
+    w(
+        "rejected",
+        Class::Keyword,
+        "expect rejected",
+        "The delivered event broke one of its rules and was refused.",
+        "rejected",
+    ),
+    w(
+        "saga",
+        Class::Keyword,
+        "saga post \"/path\" name(params) -> responses { step .. timeout d }",
+        "An endpoint whose implementation is generated: a list of calls to other endpoints, each with an optional call that undoes it.",
+        "saga post \"${1:/}\" ${2:name}(${3:body}: ${4:Type}) -> ${5:Type} {\n  step ${6:first} = ${7:Service}.${8:endpoint}($0)\n  timeout minutes(5)\n}",
+    ),
+    w(
+        "step",
+        Class::Keyword,
+        "step name = Service.endpoint(arg: expr, ..) [compensate Service.endpoint(..)]",
+        "One call of a saga. Its value is the success value of the call, and later steps read it under the step's name.",
+        "step ${1:name} = ${2:Service}.${3:endpoint}($0)",
+    ),
+    w(
+        "compensate",
+        Class::Keyword,
+        "step s = A.f(..) compensate B.g(..)",
+        "The call that undoes the step. It may read the parameters of the saga, earlier steps and its own step.",
+        "compensate ${1:Service}.${2:endpoint}($0)",
+    ),
+    w(
+        "timeout",
+        Class::Keyword,
+        "timeout duration",
+        "The time from the start within which the last step of the saga must have answered. A positive constant duration.",
+        "timeout ${1:minutes(5)}",
+    ),
+    w(
+        "undo",
+        Class::Keyword,
+        "given undo step = ok | Error | unavailable",
+        "What the compensation of a step answers in the example.",
+        "undo ${1:step} = ok",
+    ),
+    w(
+        "unavailable",
+        Class::Keyword,
+        "given step s = unavailable",
+        "The service of the call cannot be reached: the orchestrator retries, then gives up.",
+        "unavailable",
+    ),
+    w(
+        "compensated",
+        Class::Keyword,
+        "expect compensated a, b",
+        "The saga undid these steps.",
+        "compensated ${1:step}",
+    ),
+    w(
+        "stuck",
+        Class::Keyword,
+        "expect stuck",
+        "The saga could not undo a step and stopped, waiting for a person.",
+        "stuck",
     ),
 ];
 
@@ -392,6 +511,15 @@ pub fn builtin(name: &str) -> Option<&'static Word> {
 #[must_use]
 pub fn word(name: &str) -> Option<&'static Word> {
     WORDS.iter().chain(BUILTINS.iter()).find(|b| b.word == name)
+}
+
+/// The built-in functions that make a duration (`days`, `hours`, `ms`, ...), read from the table.
+#[must_use]
+pub fn duration_functions() -> Vec<&'static Word> {
+    BUILTINS
+        .iter()
+        .filter(|b| b.signature.ends_with("-> duration"))
+        .collect()
 }
 
 /// The words that start a statement or a declaration of the rules language, in the places where
@@ -421,6 +549,37 @@ pub const IMPLICIT_ERRORS: [&str; 6] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_word_the_editor_reads_is_in_the_table() {
+        for name in [
+            "after",
+            "emits",
+            "since",
+            "flag",
+            "off",
+            "called",
+            "once",
+            "emitted",
+            "rejected",
+            "saga",
+            "step",
+            "compensate",
+            "timeout",
+            "undo",
+            "unavailable",
+            "compensated",
+            "stuck",
+            "expect",
+            "when",
+        ] {
+            assert!(word(name).is_some(), "{name}");
+        }
+        // Every word of the saga table of the language is described.
+        for name in veld_compiler::language::CONTEXTUAL_SAGA_WORDS {
+            assert!(word(name).is_some(), "{name}");
+        }
+    }
 
     #[test]
     fn the_table_names_every_builtin_of_the_spec_once() {

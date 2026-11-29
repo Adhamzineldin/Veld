@@ -57,6 +57,11 @@ fn scalar_at(ix: &Index, file: FileId, offset: u32) -> Option<HoverText> {
     Some(HoverText { markdown: md, span })
 }
 
+/// Text on one line: runs of white space become one space.
+pub(crate) fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub(crate) fn src(ix: &Index, span: Span) -> &str {
     ix.sources
         .text(span.file)
@@ -101,26 +106,13 @@ fn describe(a: &Analysis, h: &Hit) -> Option<String> {
                 .iter()
                 .map(|t| format!("{t:?}").to_lowercase())
                 .collect();
-            let note = annotation_note(n).map_or_else(String::new, |t| format!("\n\n{t}"));
+            let note = crate::annot::note(n).map_or_else(String::new, |t| format!("\n\n{t}"));
             Some(format!(
                 "```veld\n{}\n```\nAnnotation, allowed on: {}.{note}",
                 spec.usage,
                 targets.join(", ")
             ))
         }
-    }
-}
-
-/// What an annotation does, for the ones whose name does not say it.
-fn annotation_note(name: &str) -> Option<&'static str> {
-    match name {
-        "version" => Some(
-            "The version of the model: a response that is such a model carries `ETag`, and an endpoint whose first fact is one compares `If-Match` with it (`412 PreconditionFailed` when they differ).",
-        ),
-        "idempotent" => Some(
-            "A request with the key in the header (`Idempotency-Key` unless `header:` names another) is answered once: the stored answer is sent again for the same parameters, and `409 Conflict` for other parameters or a request still running. `required: true` makes the header mandatory.",
-        ),
-        _ => None,
     }
 }
 
@@ -200,11 +192,19 @@ pub(crate) fn field_hover(ix: &Index, decl: usize, field: usize) -> Option<Strin
     let resolved = d.fields.iter().find(|r| r.name == f.name.name);
     let ty = resolved.map_or_else(|| src(ix, f.ty.span).to_string(), |r| r.ty.clone());
     let opt = if f.optional { "?" } else { "" };
-    let mut out = format!("```veld\n{}{opt}: {ty}\n```\n", f.name.name);
+    let derived = f.derived.as_ref().map_or(String::new(), |e| {
+        format!(" = {}", one_line(src(ix, e.span)))
+    });
+    let mut out = format!("```veld\n{}{opt}: {ty}{derived}\n```\n", f.name.name);
     if let Some(docs) = doc_text(&f.docs) {
         out.push_str(&format!("{docs}\n\n"));
     }
     out.push_str(&format!("- field of `{}`\n", d.name));
+    if f.derived.is_some() {
+        out.push_str(
+            "- derived: the server computes it from the other fields; a value a caller sends for it is ignored\n",
+        );
+    }
     for an in &f.annotations {
         out.push_str(&format!("- `{}`\n", src(ix, an.span)));
     }
@@ -226,7 +226,7 @@ pub(crate) fn variant_hover(ix: &Index, decl: usize, variant: usize) -> Option<S
     Some(out)
 }
 
-fn service_hover(ix: &Index, s: usize) -> Option<String> {
+pub(crate) fn service_hover(ix: &Index, s: usize) -> Option<String> {
     let entry = ix.services.get(s)?;
     let ast = service_ast(ix, s)?;
     let mut out = match &ast.prefix {

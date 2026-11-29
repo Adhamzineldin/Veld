@@ -128,6 +128,11 @@ pub enum Frame {
         service: String,
         name: String,
     },
+    /// The `{ }` of a `saga post` endpoint: its steps and its `timeout`.
+    Saga {
+        service: String,
+        name: String,
+    },
     Policy {
         name: String,
     },
@@ -193,6 +198,7 @@ impl Site {
         self.frames.iter().rev().find_map(|f| match f {
             Frame::Endpoint { service, name } => Some((service.as_str(), name.as_str())),
             Frame::Top
+            | Frame::Saga { .. }
             | Frame::Decl { .. }
             | Frame::Service { .. }
             | Frame::Policy { .. }
@@ -247,8 +253,10 @@ fn starts_statement(frame: &Frame, toks: &[Tk], i: usize) -> bool {
         }
         Frame::Decl { .. } => w == "rule" && text_at(toks, i + 1) != ":",
         Frame::Service { .. } => {
-            veld_compiler::language::is_method_word(w) || matches!(w, "publishes" | "subscribes")
+            veld_compiler::language::is_method_word(w)
+                || matches!(w, "publishes" | "subscribes" | "saga")
         }
+        Frame::Saga { .. } => matches!(w, "step" | "timeout"),
         Frame::Endpoint { .. } => {
             matches!(w, "fact" | "require" | "ensure" | "allow" | "transition")
         }
@@ -272,6 +280,10 @@ fn classify(parent: &Frame, grouped: bool, toks: &[Tk], stmt: usize, i: usize) -
             "example" => Frame::Example,
             _ => Frame::Other,
         },
+        Frame::Service { name } if first == "saga" => Frame::Saga {
+            service: name.clone(),
+            name: word(3),
+        },
         Frame::Service { name } if veld_compiler::language::is_method_word(first) => {
             Frame::Endpoint {
                 service: name.clone(),
@@ -292,6 +304,7 @@ fn classify(parent: &Frame, grouped: bool, toks: &[Tk], stmt: usize, i: usize) -
         Frame::Decl { .. }
         | Frame::Service { .. }
         | Frame::Endpoint { .. }
+        | Frame::Saga { .. }
         | Frame::Policy { .. }
         | Frame::Payload { .. }
         | Frame::Other => Frame::Other,
