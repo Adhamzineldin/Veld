@@ -158,11 +158,11 @@ fn reset(s: &Server) {
 async fn a_flagged_require_is_off_on_or_applies_when_the_provider_fails() {
     let s = serve().await;
     s.w.rooms.lock().unwrap().insert(ID.into(), room(false, 4, Phase::Draft));
-    assert_eq!(call(&s, "book", "t").await.status, 200, "off: the statement is not there");
+    assert_eq!(call(&s, "book", "t").await.status, 201, "off: the statement is not there");
     turn(&s, &["openOnly"]);
     assert_eq!(call(&s, "book", "t").await.status, 422, "on: a closed room is refused");
     s.w.rooms.lock().unwrap().insert(ID.into(), room(true, 4, Phase::Draft));
-    assert_eq!(call(&s, "book", "t").await.status, 200, "on: an open room passes");
+    assert_eq!(call(&s, "book", "t").await.status, 201, "on: an open room passes");
     turn(&s, &[]);
     *s.w.provider.failing.lock().unwrap() = true;
     s.w.rooms.lock().unwrap().insert(ID.into(), room(false, 4, Phase::Draft));
@@ -182,14 +182,14 @@ async fn a_flagged_permit_and_forbid_on_off_and_failing() {
     roles(&s, &["beta"]);
     assert_eq!(call(&s, "book", "t").await.status, 403, "betaDesk off: the permit is not there");
     turn(&s, &["betaDesk"]);
-    assert_eq!(call(&s, "book", "t").await.status, 200, "betaDesk on: the permit grants");
+    assert_eq!(call(&s, "book", "t").await.status, 201, "betaDesk on: the permit grants");
     *s.w.provider.failing.lock().unwrap() = true;
     assert_eq!(call(&s, "book", "t").await.status, 403, "a failing provider: a permit counts as off");
     *s.w.provider.failing.lock().unwrap() = false;
     // A suspended staff member is stopped by the flagged forbid only while its flag is on.
     roles(&s, &["staff", "suspended"]);
     turn(&s, &[]);
-    assert_eq!(call(&s, "book", "t").await.status, 200, "lockSuspended off: the forbid is not there");
+    assert_eq!(call(&s, "book", "t").await.status, 201, "lockSuspended off: the forbid is not there");
     turn(&s, &["lockSuspended"]);
     let on = call(&s, "book", "t").await;
     assert_eq!((on.status, on.doc["data"]["message"].clone()), (403, "suspended".into()), "{}", on.doc);
@@ -206,7 +206,7 @@ async fn a_flagged_permit_and_forbid_on_off_and_failing() {
 async fn each_flag_is_read_once_per_request_after_authentication() {
     let s = serve().await;
     s.w.rooms.lock().unwrap().insert(ID.into(), room(true, 4, Phase::Draft));
-    assert_eq!(call(&s, "book", "t").await.status, 200);
+    assert_eq!(call(&s, "book", "t").await.status, 201);
     let calls = s.w.provider.calls.lock().unwrap().clone();
     let names: Vec<&str> = calls.iter().map(|(n, _, _)| n.as_str()).collect();
     assert_eq!(names, vec!["betaDesk", "lockSuspended", "openOnly"], "once each, sorted: {calls:?}");
@@ -215,7 +215,15 @@ async fn each_flag_is_read_once_per_request_after_authentication() {
     assert_eq!(call(&s, "book", "bad").await.status, 401);
     assert!(s.w.provider.calls.lock().unwrap().is_empty(), "refused before the flags are read");
     reset(&s);
-    assert_eq!(call(&s, "publish", "t").await.status, 200);
+    // Only the edges from a source of the transition to its target count (spec/platform.md 11):
+    // `publish` takes `draft -> live`, which is not flagged, so `archiving` is not read.
+    assert_eq!(call(&s, "publish", "t").await.status, 201);
+    let names: Vec<String> = s.w.provider.calls.lock().unwrap().iter().map(|(n, _, _)| n.clone()).collect();
+    assert_eq!(names, vec!["betaDesk", "lockSuspended"], "the policy, not `openOnly` or the edge of `archive`");
+    reset(&s);
+    s.w.rooms.lock().unwrap().insert(ID.into(), room(true, 4, Phase::Live));
+    turn(&s, &["archiving"]); // an edge whose flag is off is not an edge: 409
+    assert_eq!(call(&s, "archive", "t").await.status, 201);
     let names: Vec<String> = s.w.provider.calls.lock().unwrap().iter().map(|(n, _, _)| n.clone()).collect();
     assert_eq!(names, vec!["archiving", "betaDesk", "lockSuspended"], "the edge and the policy, not `openOnly`");
 }
@@ -230,7 +238,7 @@ async fn a_flagged_flow_edge_is_an_edge_only_while_its_flag_is_on() {
     let off = call(&s, "archive", "t").await;
     assert_eq!(off.status, 409, "{}", off.doc);
     turn(&s, &["archiving"]);
-    assert_eq!(call(&s, "archive", "t").await.status, 200);
+    assert_eq!(call(&s, "archive", "t").await.status, 201);
     turn(&s, &[]);
     *s.w.provider.failing.lock().unwrap() = true;
     assert_eq!(call(&s, "archive", "t").await.status, 409, "a failing provider counts a flow as off");
@@ -244,11 +252,11 @@ async fn a_flagged_flow_edge_is_an_edge_only_while_its_flag_is_on() {
 async fn a_flagged_ensure_that_is_off_does_not_evaluate_its_old_operand() {
     let s = serve().await;
     s.w.rooms.lock().unwrap().insert(ID.into(), room(true, 0, Phase::Draft));
-    assert_eq!(call(&s, "resize", "t").await.status, 200, "off: nothing is evaluated");
+    assert_eq!(call(&s, "resize", "t").await.status, 201, "off: nothing is evaluated");
     turn(&s, &["capacityGuard"]);
     assert_eq!(call(&s, "resize", "t").await.status, 500, "on: the operand raises an evaluation error");
     s.w.rooms.lock().unwrap().insert(ID.into(), room(true, 4, Phase::Draft));
-    assert_eq!(call(&s, "resize", "t").await.status, 200, "on, a capacity that divides");
+    assert_eq!(call(&s, "resize", "t").await.status, 201, "on, a capacity that divides");
 }
 
 // ---- the client --------------------------------------------------------------------------------------------
