@@ -429,3 +429,111 @@ pub fn outcome_count(tally: &Tally, endpoint: &str, outcome: &str) -> usize {
         .copied()
         .unwrap_or(0)
 }
+
+// -- the client jars of the broker tests ---------------------------------------------------
+
+pub fn jar(variable: &str, relative: &str) -> Option<PathBuf> {
+    let path = std::env::var(variable)
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            PathBuf::from(std::env::var("HOME").unwrap_or_default())
+                .join(".m2/repository")
+                .join(relative)
+        });
+    path.exists().then_some(path)
+}
+
+/// The class path of the two clients, or `None` (and a skip) when a jar is missing.
+pub fn class_path(test: &str) -> Option<String> {
+    let jars = [
+        jar(
+            "VELD_KAFKA_CLIENTS_JAR",
+            "org/apache/kafka/kafka-clients/4.1.2/kafka-clients-4.1.2.jar",
+        ),
+        jar(
+            "VELD_AMQP_CLIENT_JAR",
+            "com/rabbitmq/amqp-client/5.27.1/amqp-client-5.27.1.jar",
+        ),
+        jar(
+            "VELD_SLF4J_JAR",
+            "org/slf4j/slf4j-api/2.0.17/slf4j-api-2.0.17.jar",
+        ),
+    ];
+    // `amqp-client` 5.27 needs Netty at run time (its `ConnectionFactory` builds a Netty
+    // configuration): its POM lists `netty-transport`, `netty-codec` and `netty-handler` as plain
+    // dependencies, so they and what they need are on the class path too.
+    let netty = netty_jars();
+    if jars.iter().any(Option::is_none) || netty.is_none() {
+        assert!(
+            std::env::var("VELD_REQUIRE_TOOLCHAINS").as_deref() != Ok("1"),
+            "toolchain required but a client jar is missing"
+        );
+        eprintln!("SKIPPED {test}: the Kafka and RabbitMQ client jars are not in ~/.m2");
+        return None;
+    }
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    Some(
+        jars.into_iter()
+            .flatten()
+            .chain(netty.into_iter().flatten())
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(sep),
+    )
+}
+
+/// The Netty 4.2 jars `amqp-client` needs, of the newest 4.2 release in `~/.m2/repository`, or
+/// from `VELD_NETTY_DIR` (a folder holding them); `None` when one is missing.
+pub fn netty_jars() -> Option<Vec<PathBuf>> {
+    const PARTS: [&str; 8] = [
+        "common",
+        "buffer",
+        "resolver",
+        "transport",
+        "transport-native-unix-common",
+        "codec-base",
+        "codec",
+        "handler",
+    ];
+    if let Ok(dir) = std::env::var("VELD_NETTY_DIR") {
+        let files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        return PARTS
+            .iter()
+            .map(|part| {
+                let prefix = format!("netty-{part}-4");
+                files
+                    .iter()
+                    .find(|f| {
+                        f.file_name()
+                            .is_some_and(|n| n.to_string_lossy().starts_with(&prefix))
+                    })
+                    .cloned()
+            })
+            .collect();
+    }
+    let base =
+        PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".m2/repository/io/netty");
+    let mut versions: Vec<String> = std::fs::read_dir(base.join("netty-transport"))
+        .ok()?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|v| v.starts_with("4.2."))
+        .collect();
+    versions.sort_by_key(|v| {
+        v.split(['.', '-'])
+            .filter_map(|n| n.parse::<u32>().ok())
+            .collect::<Vec<_>>()
+    });
+    let version = versions.pop()?;
+    PARTS
+        .iter()
+        .map(|part| {
+            let path = base.join(format!("netty-{part}/{version}/netty-{part}-{version}.jar"));
+            path.exists().then_some(path)
+        })
+        .collect()
+}
