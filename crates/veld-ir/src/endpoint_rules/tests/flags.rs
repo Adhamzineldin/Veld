@@ -60,3 +60,43 @@ fn the_first_flag_origin_is_a_require_then_an_ensure() {
     let none = EndpointRules::default();
     assert!(none.first_flag_origin(&ir).is_none());
 }
+
+/// An endpoint whose only flag is the edge of its `transition`, over a machine that no type of the
+/// endpoint reaches (a fact): the generators list that edge among the flags the endpoint reaches
+/// (`spec/platform.md` section 11), so the feature must be found too.
+#[test]
+fn a_flagged_edge_of_the_transition_is_a_use_of_flags() {
+    let flagged = Flow {
+        flag: Some("archiving".into()),
+        ..flow("pending", "cancelled")
+    };
+    let rules = EndpointRules {
+        transition: Some(sample_transition()),
+        ..EndpointRules::default()
+    };
+    let mut ir = ir_with(vec![service_with(vec![endpoint_with(rules)])], vec![]);
+    ir.decls = vec![enum_decl(machine(vec![flagged], vec![]))];
+    let ep = &ir.services[0].endpoints[0];
+    assert!(ir.endpoint_uses_flags(ep));
+    assert_eq!(ir.endpoint_flag_origin(ep), Some(origin(12)));
+    assert!(
+        ir.http_features_used(&[ServiceId(0)])
+            .contains(&Feature::RulesFlags)
+    );
+    // The same edge without a flag, or an edge of another move, is not a use.
+    let mut plain = ir.clone();
+    plain.decls = vec![enum_decl(machine(
+        vec![flow("pending", "cancelled")],
+        vec![],
+    ))];
+    assert!(!plain.endpoint_uses_flags(&plain.services[0].endpoints[0]));
+    let mut other = ir.clone();
+    other.decls = vec![enum_decl(machine(
+        vec![Flow {
+            flag: Some("archiving".into()),
+            ..flow("pending", "paid")
+        }],
+        vec![],
+    ))];
+    assert!(!other.endpoint_uses_flags(&other.services[0].endpoints[0]));
+}
