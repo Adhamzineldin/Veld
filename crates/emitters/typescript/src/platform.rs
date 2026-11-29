@@ -137,10 +137,11 @@ fn answers(ep: &Endpoint) -> Vec<Type> {
 /// sections 2 to 5), one line each, in the order of `ServerEndpoint`.
 pub fn endpoint_members(fc: &mut FileCtx<'_, '_>, svc: &Service, ep: &Endpoint) -> Vec<String> {
     let mut out = Vec::new();
-    if !fc.tree.uses_platform() {
+    if !fc.tree.uses_platform() && !fc.tree.uses_flag_tenant() {
         return out;
     }
-    if ep.auth.kind != AuthKind::None
+    if fc.tree.uses_platform()
+        && ep.auth.kind != AuthKind::None
         && let Some(p) = &svc.principal
     {
         out.push(format!("caller: {},", ts_str(&fc.tree.ir.decl(p.decl).sig)));
@@ -149,8 +150,8 @@ pub fn endpoint_members(fc: &mut FileCtx<'_, '_>, svc: &Service, ep: &Endpoint) 
     if fc.tree.uses_visibility() && answers(ep).iter().any(|t| ir.type_reaches_visible(t)) {
         out.push("visible: true,".to_string());
     }
-    if fc.tree.uses_tenancy()
-        && endpoint_reaches_tenant(ir, ep)
+    if ((fc.tree.uses_tenancy() && endpoint_reaches_tenant(ir, ep))
+        || fc.tree.uses_flag_tenant())
         && let Some(p) = &svc.principal
         && let Some(field) = ir.decl(p.decl).tenant_field()
     {

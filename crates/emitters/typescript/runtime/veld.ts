@@ -2709,8 +2709,8 @@ export interface ServerEndpoint extends EndpointSpec {
   /** An answer of the endpoint (a result, a declared error, a stream item) can reach a `@visible` field. */
   visible?: boolean;
   // #endif
-  // #if tenancy
-  /** The field of the principal that holds the caller's tenant: an answer or a fact of the endpoint can be tenant-scoped. */
+  // #if tenant_member
+  /** The field of the principal that holds the caller's tenant: an answer or a fact of the endpoint can be tenant-scoped, or a flag is asked with it. */
   tenant?: TenantSpec;
   // #endif
   // #if audit
@@ -3377,7 +3377,9 @@ function statementOn(hooks: HandlerHooks, name: string, whenFailed: boolean): bo
 
 /** The `tenant` of a `FlagContext` (spec/platform.md section 11): the caller's tenant text, the text the tenant check compares; absent without one. */
 function flagTenant(ep: ServerEndpoint, ctx: RequestContext): string | undefined {
-  return ep.tenant === undefined ? undefined : tenantText(ep.tenant.k, callerTenant(ep, ctx));
+  const who = ctx.principal;
+  if (ep.tenant === undefined || !isObject(who)) return undefined;
+  return tenantText(ep.tenant.k, who[ep.tenant.n]);
 }
 // #endif
 // #if flags_not_tenancy
