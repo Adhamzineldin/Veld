@@ -474,3 +474,24 @@ fn rust_server_generates_the_outbox_and_the_client_ignores_it() {
     veld_emit_conformance::check_events_outbox_is_generated(&Rust).unwrap();
     veld_emit_conformance::check_events_outbox_is_ignored_by_clients(&Rust).unwrap();
 }
+
+/// A declaration called like a type the generator emits itself generates in Rust
+/// (`spec/targets/rust.md`, "Names that clash"): the types of a service live in a module of their
+/// own and refer to the contract's types by their full path, so the two never meet.
+#[test]
+fn rust_generates_a_declaration_called_like_a_type_it_emits() {
+    use veld_emit_conformance::{Clash, KINDS, check_name_clash};
+    for kind in KINDS {
+        for role in Rust.roles() {
+            for name in [
+                "HoldRequest",
+                "RoomsService",
+                "RoomsHooks",
+                "RoomsHandler",
+                "RoomsClient",
+            ] {
+                check_name_clash(&Rust, *role, (kind, name), Clash::Generated).unwrap();
+            }
+        }
+    }
+}

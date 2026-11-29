@@ -18,6 +18,7 @@ pub mod frameworks;
 pub mod machine;
 pub mod messages;
 pub mod models;
+pub mod names;
 pub mod outbox;
 pub mod platform;
 pub mod policy;
@@ -459,7 +460,17 @@ impl Generator for Java {
             config::emit(&mut files, &tree, info, &clients)?;
         }
         readme::emit(&mut files, &base, req, runtime_config.as_ref(), &brokers)?;
+        refuse(names::check(&tree, &files))?;
         Ok(files)
+    }
+}
+
+/// Turns the diagnostics of a check into the error of `generate`.
+fn refuse(diagnostics: Vec<GenDiagnostic>) -> Result<(), Vec<GenDiagnostic>> {
+    if diagnostics.is_empty() {
+        Ok(())
+    } else {
+        Err(diagnostics)
     }
 }
 
@@ -608,6 +619,7 @@ fn emit_consumed(
         models::emit(files, &tree)?;
         messages::emit(files, &tree)?;
         client::emit(files, &tree)?;
+        refuse(names::check(&tree, files))?;
     }
     Ok(())
 }

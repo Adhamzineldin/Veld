@@ -254,3 +254,37 @@ fn node_generates_the_outbox_and_typescript_ignores_it() {
     veld_emit_conformance::check_events_outbox_is_generated(&Node).unwrap();
     veld_emit_conformance::check_events_outbox_is_ignored_by_clients(&TypeScript).unwrap();
 }
+
+/// A declaration called like a type the generator emits itself (`spec/targets/typescript.md`,
+/// "Names that clash"): the barrel exports both, so it is `E0801` at the declaration, and a name
+/// one character away generates. The server has no `RoomsHandler` type (its factory is a
+/// function) and the client has no `RoomsService`.
+#[test]
+fn node_and_typescript_refuse_a_declaration_called_like_a_type_they_emit() {
+    use veld_codegen::Role::{Client, Server};
+    use veld_emit_conformance::{Clash, KINDS, check_name_clash};
+    for kind in KINDS {
+        for name in ["HoldRequest", "RoomsService", "RoomsHooks"] {
+            check_name_clash(&Node, Server, (kind, name), Clash::Refused).unwrap();
+            check_name_clash(&Node, Server, (kind, &format!("{name}s")), Clash::Generated).unwrap();
+        }
+        check_name_clash(&Node, Server, (kind, "RoomsHandler"), Clash::Generated).unwrap();
+        for name in ["HoldRequest", "RoomsClient"] {
+            check_name_clash(&TypeScript, Client, (kind, name), Clash::Refused).unwrap();
+            check_name_clash(
+                &TypeScript,
+                Client,
+                (kind, &format!("{name}s")),
+                Clash::Generated,
+            )
+            .unwrap();
+        }
+        check_name_clash(
+            &TypeScript,
+            Client,
+            (kind, "RoomsService"),
+            Clash::Generated,
+        )
+        .unwrap();
+    }
+}

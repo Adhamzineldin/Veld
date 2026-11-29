@@ -10,6 +10,7 @@ pub mod fileset;
 pub mod gate;
 pub mod generator;
 pub mod lint;
+pub mod names;
 pub mod naming;
 pub mod profile;
 pub mod runtime_config;

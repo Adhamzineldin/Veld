@@ -257,3 +257,24 @@ fn java_server_generates_the_outbox_and_the_client_ignores_it() {
     veld_emit_conformance::check_events_outbox_is_generated(&Java).unwrap();
     veld_emit_conformance::check_events_outbox_is_ignored_by_clients(&Java).unwrap();
 }
+
+/// A declaration called like a class the generator emits itself (`spec/targets/java.md`, "Names
+/// that clash"): the request record of an endpoint, the service, hooks and handler of a service,
+/// the client. Each is `E0801` at the declaration, and a name one character away generates.
+#[test]
+fn java_refuses_a_declaration_called_like_a_class_it_emits() {
+    use veld_codegen::Role::{Client, Server};
+    use veld_emit_conformance::{Clash, KINDS, check_name_clash};
+    for kind in KINDS {
+        for role in [Server, Client] {
+            check_name_clash(&Java, role, (kind, "HoldRequest"), Clash::Refused).unwrap();
+            check_name_clash(&Java, role, (kind, "HoldRequests"), Clash::Generated).unwrap();
+        }
+        for name in ["RoomsService", "RoomsHooks", "RoomsHandler"] {
+            check_name_clash(&Java, Server, (kind, name), Clash::Refused).unwrap();
+            check_name_clash(&Java, Server, (kind, &format!("{name}s")), Clash::Generated).unwrap();
+        }
+        check_name_clash(&Java, Client, (kind, "RoomsClient"), Clash::Refused).unwrap();
+        check_name_clash(&Java, Client, (kind, "RoomsClients"), Clash::Generated).unwrap();
+    }
+}
