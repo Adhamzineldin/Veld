@@ -416,11 +416,11 @@ fn rust_generates_limits() {
     veld_emit_conformance::check_limits_are_generated(&Rust).unwrap();
 }
 
-/// Message catalogs (`spec/platform.md` section 22): until the Rust generator implements them, it
-/// refuses a member that has catalogs with `E0801`, in every role.
+/// Message catalogs (`spec/platform.md` section 22): the Rust server and client both declare
+/// `messages` and generate a member that has catalogs.
 #[test]
-fn rust_refuses_message_catalogs() {
-    veld_emit_conformance::check_messages_is_refused(&Rust).unwrap();
+fn rust_generates_message_catalogs() {
+    veld_emit_conformance::check_messages_are_generated(&Rust).unwrap();
 }
 
 /// Retention (`spec/platform.md` section 23): until the Rust generator implements it, its server

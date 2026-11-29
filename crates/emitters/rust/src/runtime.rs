@@ -114,6 +114,12 @@ pub struct Features {
     /// section 17.3): the event of `on_rule_violation` can carry the request. Implies `audit_log`
     /// (the capture keeps what the audit log keeps) and `pii`.
     pub capture: bool,
+    /// A member of the crate has message catalogs and the crate has rules (`spec/platform.md` section
+    /// 22): `src/veld/messages.rs`, `Violation::message_key`, the client's keys. Implies `rules`.
+    pub messages: bool,
+    /// A served service's member has message catalogs: the server writes its answers in the language
+    /// of the request. Implies `messages`.
+    pub messages_server: bool,
 }
 
 impl Features {
@@ -141,6 +147,7 @@ impl Features {
             "limits_client" => self.limits_client,
             "pii" => self.pii,
             "capture" => self.capture,
+            "messages" => self.messages,
             "rollout" => self.rollout,
             "!rollout" => !self.rollout,
             "derived" => self.derived,
@@ -179,6 +186,8 @@ impl Features {
             "limits_client" => self.limits_client,
             "pii" => self.pii,
             "capture" => self.capture,
+            "messages" => self.messages,
+            "messages_server" => self.messages_server,
             "framed" => self.server && (self.visibility || self.tenancy || self.capture),
             "tenant_types" => self.server && (self.tenancy || self.limits),
             "tenant_events" => self.events && self.tenant_events,
@@ -248,6 +257,7 @@ const TRANSPORT_REQWEST: &str = include_str!("../runtime/transport_reqwest.rs");
 const TRANSPORT_UREQ: &str = include_str!("../runtime/transport_ureq.rs");
 const UTIL: &str = include_str!("../runtime/util.rs");
 const ADAPTER_AXUM: &str = include_str!("../runtime/adapter_axum.rs");
+const MESSAGES: &str = include_str!("../runtime/messages.rs");
 const KAFKA: &str = include_str!("../runtime/brokers/kafka.rs");
 const RABBITMQ: &str = include_str!("../runtime/brokers/rabbitmq.rs");
 
@@ -268,6 +278,7 @@ pub fn mod_rs(f: &Features) -> String {
         ("events", f.events),
         ("flags", f.flags_server),
         ("idempotency", f.idempotency),
+        ("messages", f.messages),
         ("page", true),
         ("platform", f.platform()),
         ("regex", true),
@@ -325,6 +336,7 @@ pub fn emit(files: &mut FileSet, f: &Features) -> Result<(), Vec<GenDiagnostic>>
     put("src/veld/error.rs", ERROR, true)?;
     put("src/veld/events.rs", EVENTS, f.events)?;
     put("src/veld/flags.rs", FLAGS, f.flags_server)?;
+    put("src/veld/messages.rs", MESSAGES, f.messages)?;
     put("src/veld/page.rs", PAGE, true)?;
     put("src/veld/platform.rs", PLATFORM, f.platform())?;
     put("src/veld/regex.rs", REGEX, true)?;
@@ -382,6 +394,7 @@ mod tests {
             ("spec", SPEC),
             ("events", EVENTS),
             ("platform", PLATFORM),
+            ("messages", MESSAGES),
             ("rules", RULES),
             ("transport_reqwest", TRANSPORT_REQWEST),
             ("transport_ureq", TRANSPORT_UREQ),
@@ -404,6 +417,8 @@ mod tests {
                     pii: on(6),
                     tenant_events: on(7),
                     capture: on(8),
+                    messages: on(8),
+                    messages_server: on(7) && on(8),
                     server: others,
                     client: others,
                     sse: others,
@@ -492,6 +507,8 @@ mod tests {
                 "capture_on",
                 "Entered",
                 "capture_for",
+                "message_key",
+                "localized",
             ] {
                 assert!(!out.contains(word), "{name}: `{word}`");
             }
