@@ -43,7 +43,7 @@ public enum TransactionStatus {
         return v;
       }
     }
-    throw new IllegalArgumentException("unknown TransactionStatus: " + value);
+    throw new IllegalArgumentException("unknown TransactionStatus");
   }
 
   /** A codec for use in composite types. */
