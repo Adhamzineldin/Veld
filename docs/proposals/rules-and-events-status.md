@@ -65,6 +65,10 @@ Branch `feat/rules-and-events`. The plan is `rules-and-events.md`; the normative
 
 ## Decisions waiting for the owner
 
+- **Not settled by the spec (found by the open-items audit, 29 Nov). The owner decides later.**
+  - **An IR key for a derived field that can be absent in a request** (it reaches a `@readonly` field). Today Java (`reads_readonly`) and Rust (`reach`) each work it out themselves, and Node relies on the type. A key in the IR (`spec/ir.md`) would let all three type and guard it the same way. That is an IR change, so the IR version moves and the IR snapshots change.
+  - **Java's worker pool for requests with a deadline** is unbounded (`newCachedThreadPool` in `Router.java` ~316 and `Sagas.java` ~54). A bound needs a rule for what happens when it is full, such as `503` or waiting, and the spec has none.
+  - **What a panicking Rust handler records as its metric.** `spec/targets/rust.md` ~414 says a hook that panics is ignored and that a pipeline cannot throw, but it does not say what a handler panic measures (status 500? no sample?). No test covers it.
 - **Decided in the test run (29 Nov) without asking.** Say so if you want any of them changed:
   - **Name clash, new E0801 refusals** (commit `391ea303`, a bug from before the branch). A declaration named like a type the generator emits itself (`HoldRequest` for an endpoint `hold`, `RoomsService`, `RoomsClient`) made Java and TypeScript emit code that does not compile.
     - Java and TypeScript now refuse with E0801, naming both sides and suggesting a rename. Generated names are unchanged, so no existing output moves.
