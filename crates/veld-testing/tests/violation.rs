@@ -347,3 +347,74 @@ fn a_fact_is_held_to_the_same_rule() {
     let found = from_violation(&ir, &named).unwrap();
     assert_eq!(found.notes[0], "filled in facts.room.capacity");
 }
+
+const UNIONS: &str = r#"
+model Cat { n: int }
+model Dog { name: string }
+union Pet { cat: Cat, dog: Dog }
+model Box {
+  pet: Pet
+  pets: Page<Pet>
+  k: int
+  rule kPositive: k > 0
+}
+@auth(none)
+service Zoo at "/zoo" {
+  post "/" put(body: Box) -> 204
+}
+"#;
+
+fn union_capture(ir: &Ir, body: &Value) -> Value {
+    let sig = sig(ir);
+    let rule = ir.decls.iter().find(|d| d.name == "Box").unwrap().rules()[0]
+        .id
+        .clone();
+    json!({
+        "rule": rule, "operation": sig, "position": "input", "outcome": "rejected",
+        "violation": { "rule": rule, "path": "$.body", "fields": ["k"], "message": "" },
+        "elapsedMicros": 1,
+        "capture": { "service": "Zoo", "endpoint": "put", "operation": sig,
+                     "params": { "body": body }, "facts": {}, "principal": null,
+                     "now": "2026-06-01T00:00:00Z", "redacted": [] }
+    })
+}
+
+#[test]
+fn a_value_inside_a_union_arm_or_a_page_item_is_checked() {
+    // `spec/rules.md` 17.3: a capture that does not fit the contract's types does not fit.
+    let ir = compile_text(UNIONS);
+    let page = |items: Value| json!({ "items": items, "total": 0, "page": 0, "size": 1 });
+    let good = json!({ "pet": { "kind": "cat", "n": 1 }, "pets": page(json!([])), "k": 0 });
+    // The example syntax cannot write a union or a page, so even a fitting value ends there: it
+    // must not end in a complaint about the value itself.
+    if let Err(ViolationError::DoesNotFit(why)) = from_violation(&ir, &union_capture(&ir, &good)) {
+        assert!(why.contains("cannot be written"), "{why}");
+    }
+    let bad = [
+        (
+            "a wrong value in the arm",
+            json!({ "kind": "cat", "n": "notint" }),
+            json!([]),
+        ),
+        (
+            "an unknown arm",
+            json!({ "kind": "bird", "n": 1 }),
+            json!([]),
+        ),
+        ("no discriminator", json!({ "n": 1 }), json!([])),
+        (
+            "a wrong value in a page item",
+            json!({ "kind": "cat", "n": 1 }),
+            json!([{ "kind": "dog", "name": 5 }]),
+        ),
+    ];
+    for (what, pet, items) in bad {
+        let body = json!({ "pet": pet, "pets": page(items), "k": 0 });
+        match from_violation(&ir, &union_capture(&ir, &body)) {
+            Err(ViolationError::DoesNotFit(why)) => {
+                assert!(!why.contains("cannot be written"), "{what}: {why}");
+            }
+            other => panic!("{what}: {other:?}"),
+        }
+    }
+}
