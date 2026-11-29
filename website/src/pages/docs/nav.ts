@@ -74,6 +74,15 @@ export const nav: NavGroup[] = [
     ],
   },
   {
+    group: 'Events',
+    items: [
+      { id: 'events', label: 'Channels, publishers, subscribers' },
+      { id: 'events-transport', label: 'Transports: memory, Kafka, RabbitMQ' },
+      { id: 'events-delivery', label: 'Retry, dead letter, inbox' },
+      { id: 'events-outbox', label: 'Outbox, emits, AsyncAPI' },
+    ],
+  },
+  {
     group: 'Errors and equality',
     items: [
       { id: 'errors', label: 'Problem+json' },
