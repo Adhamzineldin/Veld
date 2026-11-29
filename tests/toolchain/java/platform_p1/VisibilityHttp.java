@@ -208,8 +208,8 @@ public final class VisibilityHttp {
     // A list: each element is judged for the caller.
     VeldResponse list = send(handler, "GET", "/desk", guest);
     check(list.status() == 200, "the list is answered");
-    check(item(body(list), 0, "guest", "phone") != null, "the guest's own booking has the phone");
-    check(item(body(list), 1, "guest", "phone") == null, "another guest's booking does not");
+    check(item(Json.parse(list.body()), 0, "guest", "phone") != null, "the guest's own booking has the phone");
+    check(item(Json.parse(list.body()), 1, "guest", "phone") == null, "another guest's booking does not");
 
     // A page: each item of `items`.
     VeldResponse page = send(handler, "GET", "/desk/page", guest);
