@@ -1,0 +1,36 @@
+---
+source: crates/emitters/java/tests/events_outbox.rs
+expression: file_list(&files)
+---
+README.md
+gen/b/adapters/JdkHttpServerAdapter.java
+gen/b/bookings/bookings/Booking.java
+gen/b/bookings/bookings/BookingCancelled.java
+gen/b/bookings/bookings/BookingPaid.java
+gen/b/bookings/bookings/RefundDue.java
+gen/b/bookings/bookings/Status.java
+gen/b/bookings/server/BookingsFactLoaders.java
+gen/b/bookings/server/BookingsHandler.java
+gen/b/bookings/server/BookingsHooks.java
+gen/b/bookings/server/BookingsOutboxRelay.java
+gen/b/bookings/server/BookingsPublisher.java
+gen/b/bookings/server/BookingsService.java
+gen/b/bookings/server/BookingsTestHandler.java
+gen/b/bookings/server/CancelEmit.java
+gen/b/bookings/server/CancelFacts.java
+gen/b/bookings/server/CancelRequest.java
+gen/b/bookings/server/NotificationsEventHandlers.java
+gen/b/bookings/server/NotificationsSubscriber.java
+gen/b/bookings/server/NotificationsTestHandler.java
+gen/b/bookings/server/PayEmit.java
+gen/b/bookings/server/PayFacts.java
+gen/b/bookings/server/PayRequest.java
+gen/b/bookings/server/RefundFacts.java
+gen/b/bookings/server/RefundRequest.java
+gen/b/prelude/Internal.java
+gen/b/prelude/InvalidTransition.java
+gen/b/prelude/NotFound.java
+gen/b/prelude/ValidationError.java
+gen/b/prelude/ValidationIssue.java
+gen/b/runtimeconfig/GenBClients.java
+gen/b/runtimeconfig/GenBRuntime.java
