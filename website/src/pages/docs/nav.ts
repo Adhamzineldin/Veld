@@ -94,6 +94,7 @@ export const nav: NavGroup[] = [
     group: 'Reference',
     items: [
       { id: 'config', label: 'veld.toml' },
+      { id: 'runtime-config', label: 'Runtime config' },
       { id: 'cli', label: 'CLI' },
       { id: 'diagnostics', label: 'Diagnostics' },
     ],

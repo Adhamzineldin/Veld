@@ -19,6 +19,7 @@ import Microservices from './docs/Microservices';
 import Events from './docs/Events';
 import ErrorsEquality from './docs/ErrorsEquality';
 import Configuration from './docs/Configuration';
+import RuntimeConfig from './docs/RuntimeConfig';
 import CliReference from './docs/CliReference';
 import Diagnostics from './docs/Diagnostics';
 import Registry from './docs/Registry';
@@ -117,6 +118,7 @@ export default function DocsPage() {
           <Events />
           <ErrorsEquality />
           <Configuration />
+          <RuntimeConfig />
           <CliReference />
           <Registry />
           <Editors />
