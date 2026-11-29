@@ -16,19 +16,32 @@ import java.util.function.Function;
  */
 public final class SagaPlan<C, P, F> implements ServerEndpoint.Invoker {
 
-  /** Makes one call through the clients, with the idempotency key of the call. */
+  /** Builds the arguments of one call, apart from making it. */
   @FunctionalInterface
   public interface Invoke<C, P, F> {
     /**
-     * Calls the endpoint of a step, or its compensation.
+     * Builds the arguments of the endpoint of a step, or of its compensation. It throws when an
+     * argument cannot be built (an evaluation error, a value that cannot be encoded): the step then
+     * fails at once and no call is made (spec/platform.md section 18.1, item 13).
      *
-     * @param clients the clients of the application
      * @param params the parameters of the saga
      * @param steps the values of the steps that answered
+     * @return what makes the call
+     */
+    Send<C> prepare(P params, F steps) throws Exception;
+  }
+
+  /** Makes one call through the clients, with the idempotency key of the call. */
+  @FunctionalInterface
+  public interface Send<C> {
+    /**
+     * Calls the endpoint.
+     *
+     * @param clients the clients of the application
      * @param key the idempotency key of this call
      * @return the wire value of the success body, {@code null} for a call without a body
      */
-    Json call(C clients, P params, F steps, String key) throws Exception;
+    Json call(C clients, String key) throws Exception;
   }
 
   /**
@@ -36,7 +49,7 @@ public final class SagaPlan<C, P, F> implements ServerEndpoint.Invoker {
    *
    * @param service the name of the service
    * @param endpoint the name of the endpoint
-   * @param invoke makes the call
+   * @param invoke builds the arguments of the call
    */
   public record Call<C, P, F>(String service, String endpoint, Invoke<C, P, F> invoke) {}
 

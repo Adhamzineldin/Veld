@@ -95,7 +95,7 @@ fn a_live_run_skips_a_saga_example_and_sends_nothing() {
 fn the_fuzzer_leaves_a_saga_endpoint_alone() {
     let ir = pending();
     let service = ir.services.iter().find(|s| s.name == "Checkout").unwrap();
-    for name in ["checkout", "review", "quick"] {
+    for name in ["checkout", "review", "quick", "split"] {
         let ep = service.endpoints.iter().find(|e| e.name == name).unwrap();
         match generate(&ir, service, ep, 1, 10) {
             Err(GenerateError::Skipped(why)) => assert!(why.contains("saga"), "{why}"),

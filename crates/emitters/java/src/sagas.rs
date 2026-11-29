@@ -573,7 +573,7 @@ fn write_call<'a>(
         .get(&call.service)
         .cloned()
         .unwrap_or_default();
-    let request = request_code(fc, site, call, callee, diags);
+    let (locals, request) = request_code(fc, site, call, callee, diags);
     let invoke = format!("clients.{getter}().{}({request})", method_name(callee));
     w.line(format!(
         "new {plan}.Call<{}>({}, {},",
@@ -582,31 +582,36 @@ fn write_call<'a>(
         java_str(&callee.name)
     ));
     w.indent().indent();
-    match &callee.success.ty {
+    // The arguments are built first, apart from the call: an argument that cannot be built fails
+    // the step at once (spec/platform.md section 18.1, item 13), it is never "no answer".
+    w.line("(p, f) -> {");
+    w.indent();
+    for l in &locals {
+        w.line(l.clone());
+    }
+    let send = match &callee.success.ty {
         Some(ty) => {
             let codec = fc.through(site.plans.callee(call.service), |c| codec_expr(c, ty));
-            w.line(format!(
-                "(clients, p, f, key) -> {codec}.encode({invoke})){end}"
-            ));
+            format!("(clients, key) -> {codec}.encode({invoke});")
         }
-        None => {
-            w.line(format!(
-                "(clients, p, f, key) -> {{ {invoke}; return null; }}){end}"
-            ));
-        }
-    }
+        None => format!("(clients, key) -> {{ {invoke}; return null; }};"),
+    };
+    w.line(format!("return {send}"));
+    w.dedent();
+    w.line(format!("}}){end}"));
     w.dedent().dedent();
 }
 
-/// `new HoldRequest(new HoldBody(p.body().roomId()), key)`: the request record of the client of
-/// the callee, with an argument for each parameter, `null` for one not given, and the key.
+/// The locals that build the arguments (`Type a0 = ..;`, in the types of the callee's client) and
+/// `new HoldRequest(a0, null, key)`: the request record of the client of the callee, with an
+/// argument for each parameter, `null` for one not given, and the key.
 fn request_code<'a>(
     fc: &mut FileCtx<'_, 'a>,
     site: &Site<'_, '_, 'a>,
     call: &SagaCall,
     callee: &Endpoint,
     diags: &mut Vec<GenDiagnostic>,
-) -> String {
+) -> (Vec<String>, String) {
     let tree = site.plans.callee(call.service);
     let names = RequestNames::new(tree.ir, &tree.services);
     let svc = tree.ir.service(call.service);
@@ -615,19 +620,25 @@ fn request_code<'a>(
         tree.api_package(svc.package, "client"),
         names.get(svc.id, &callee.name)
     ));
+    let mut locals = Vec::new();
     let mut args = Vec::new();
     for (param, _) in param_idents(callee) {
-        let code = match call.args.iter().find(|a| a.name == param.name) {
-            Some(arg) => value_code(fc, site, (&arg.value, &param.ty), call.service, diags),
-            None => zero(&param.ty, param.optional),
-        };
-        args.push(code);
+        match call.args.iter().find(|a| a.name == param.name) {
+            Some(arg) => {
+                let code = value_code(fc, site, (&arg.value, &param.ty), call.service, diags);
+                let ty = fc.through(tree, |c| java_type(c, &param.ty, param.optional));
+                let local = format!("a{}", locals.len());
+                locals.push(format!("{ty} {local} = {code};"));
+                args.push(local);
+            }
+            None => args.push(zero(&param.ty, param.optional)),
+        }
     }
     if callee.rules.version.is_some() {
         args.push("null".to_string());
     }
     args.push("key".to_string());
-    format!("new {class}({})", args.join(", "))
+    (locals, format!("new {class}({})", args.join(", ")))
 }
 
 /// What stands for a value that was not given: `null`, or the zero of a primitive.
