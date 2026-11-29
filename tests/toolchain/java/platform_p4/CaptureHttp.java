@@ -1,10 +1,10 @@
 package veldtest;
 
-import gen.b.bookings.capture.Booking;
-import gen.b.bookings.capture.Card;
-import gen.b.bookings.capture.Guest;
-import gen.b.bookings.capture.NewStay;
-import gen.b.bookings.capture.User;
+import gen.b.bookings.bookings.Booking;
+import gen.b.bookings.bookings.Card;
+import gen.b.bookings.bookings.Guest;
+import gen.b.bookings.bookings.NewStay;
+import gen.b.bookings.bookings.User;
 import gen.b.bookings.server.BookingsFactLoaders;
 import gen.b.bookings.server.BookingsHandler;
 import gen.b.bookings.server.BookingsHooks;
