@@ -5,7 +5,7 @@
 //
 // Every case runs through the generated handler of the service `Vectors`: a case in request position is
 // posted to `/v/in/<Type>` (step 5), any other case is the result of `GET /v/out/<Type>` (step 8), under
-// the output mode the case names (`"output": "off"`) or `strict`. The driver prints one JSON line per case:
+// the output mode the case names (`"output": "off"` or `"audit"`) or `strict`. The driver prints one JSON line per case:
 // `{ name, status, violations, audited }`, where `violations` are the events with the outcome `rejected`
 // and `audited` those with the outcome `audited`, each the violation object of spec/rules.md section 7 with
 // the path of the value (`$`, `$.rows[1]`). The Rust test compares the lines with the case's `expect` and
@@ -68,6 +68,7 @@ const hooksOf = (extra: Record<string, unknown> = {}): gen.VectorsHooks =>
 
 const strict = gen.createVectorsHandler(impl, hooksOf());
 const off = gen.createVectorsHandler(impl, hooksOf(), { rules: { output: 'off' } });
+const audit = gen.createVectorsHandler(impl, hooksOf(), { rules: { output: 'audit' } });
 // Nothing is rejected here: the handler is reached by every case, and what it received (a request)
 // or what it answered (a result, output mode `off`) shows what the server computed.
 const lax = gen.createVectorsHandler(impl, hooksOf({ validateRequests: false, onRuleViolation: undefined }), { rules: { output: 'off' } });
@@ -120,7 +121,7 @@ async function run(c: Case): Promise<unknown> {
   events.length = 0;
   readings = { on: c.flags ?? [], failed: c.provider === 'failed' };
   const decl = companionOf(c.type);
-  const handler = c.output === 'off' ? off : strict;
+  const handler = c.output === 'off' ? off : c.output === 'audit' ? audit : strict;
   let res: veld.VeldResponse | null;
   if (c.request === true) {
     res = await handler({
@@ -134,7 +135,7 @@ async function run(c: Case): Promise<unknown> {
     res = await handler({ method: 'GET', path: `/v/out/${c.type}`, headers: {} });
   }
   if (res === null) throw new Error('no route');
-  const answer = { name: c.name, status: res.status, violations: reported('rejected'), audited: reported('audited') };
+  const answer = { name: c.name, status: res.status, body: res.body, violations: reported('rejected'), audited: reported('audited') };
   return { ...answer, computed: await computedOf(c, decl) };
 }
 
