@@ -369,8 +369,8 @@ impl RequestContext {
 // @if messages_server
 
 /// What `Accept-Language` says: the headers of that name joined with a comma (a header sent twice).
-fn accept_language(req: &Request) -> Option<String> {
-    let all: Vec<&str> = req.headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("accept-language")).map(|(_, v)| v.as_str()).collect();
+fn accept_language(headers: &[(String, String)]) -> Option<String> {
+    let all: Vec<&str> = headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("accept-language")).map(|(_, v)| v.as_str()).collect();
     (!all.is_empty()).then(|| all.join(","))
 }
 // @end
@@ -1180,6 +1180,9 @@ fn stored_of(resp: &Response) -> super::idempotency::StoredAnswer {
         content_type: find("content-type"),
         etag: find("etag"),
         location: find("location"),
+        // @if messages_server
+        language: find("content-language"),
+        // @end
     }
 }
 
@@ -1191,6 +1194,11 @@ fn replay(answer: super::idempotency::StoredAnswer) -> Response {
             headers.push((name.to_string(), value));
         }
     }
+    // @if messages_server
+    if let Some(language) = answer.language {
+        headers.push(("content-language".to_string(), language));
+    }
+    // @end
     headers.push(("veld-idempotent-replay".to_string(), "true".to_string()));
     let body = if answer.body.is_empty() { Body::Empty } else { Body::Bytes(answer.body) };
     Response { status: answer.status, headers, body }
@@ -1715,7 +1723,7 @@ impl<E: Endpoints> Handler<E> {
     /// Serves a request, with its violations written in the language of its `Accept-Language`
     /// (`spec/platform.md` section 22); `None` when no route matches.
     pub async fn handle(&self, req: Request) -> Option<Response> {
-        let accept = accept_language(&req);
+        let accept = accept_language(&req.headers);
         let resp = self.handle_plain(req).await?;
         Some(self.localized(resp, accept.as_deref()))
     }
@@ -1724,7 +1732,7 @@ impl<E: Endpoints> Handler<E> {
     /// method, with its violations written in the language of its `Accept-Language`; `None` when it
     /// is unknown or the path does not fit it. For frameworks that route themselves.
     pub async fn invoke(&self, name: &str, req: Request) -> Option<Response> {
-        let accept = accept_language(&req);
+        let accept = accept_language(&req.headers);
         let resp = self.invoke_plain(name, req).await?;
         Some(self.localized(resp, accept.as_deref()))
     }
@@ -1738,8 +1746,12 @@ impl<E: Endpoints> Handler<E> {
         let Body::Bytes(bytes) = &resp.body else {
             return resp;
         };
-        // Only a problem document has violations to write: a success value is not touched.
+        // Only a problem document has violations to write: a success value is not touched. A replayed
+        // answer is the one that was stored, as it was sent: it is not written again.
         if !resp.headers.iter().any(|(k, v)| k == "content-type" && v.starts_with("application/problem+json")) {
+            return resp;
+        }
+        if resp.headers.iter().any(|(k, _)| k == "veld-idempotent-replay" || k == "content-language") {
             return resp;
         }
         let Ok(mut doc) = serde_json::from_slice::<Value>(bytes) else {
@@ -2632,7 +2644,12 @@ impl<E: Endpoints> Handler<E> {
         let e = &self.inner.endpoints;
         // Still held while the store is asked: a future dropped here settles it the same way.
         let done = if resp.status < 500 {
+            // @if !messages_server
             let answer = stored_of(&resp);
+            // @end
+            // @if messages_server
+            let answer = self.stored_as_sent(&resp, ctx);
+            // @end
             hold.settle = Settle::Complete(answer.clone());
             e.idem_complete(&scope, &key, answer).await
         } else {
@@ -2644,6 +2661,20 @@ impl<E: Endpoints> Handler<E> {
         }
         resp
     }
+    // @if messages_server
+
+    /// What the store keeps of an answer: the answer as it is sent, in the language of the request that
+    /// stores it (`spec/platform.md` section 22). A replay is the same answer, not a new one: it is
+    /// sent with these bytes and written in no other language.
+    fn stored_as_sent(&self, resp: &Response, ctx: &RequestContext) -> super::idempotency::StoredAnswer {
+        let body = match &resp.body {
+            Body::Bytes(bytes) => Body::Bytes(bytes.clone()),
+            _ => Body::Empty,
+        };
+        let copy = Response { status: resp.status, headers: resp.headers.clone(), body };
+        stored_of(&self.localized(copy, accept_language(&ctx.headers).as_deref()))
+    }
+    // @end
     // @end
     // @if sagas
 
@@ -2722,6 +2753,11 @@ impl<E: Endpoints> Handler<E> {
             },
         };
         if replayed {
+            // The answer of a saga is written again from what the store keeps, in the language of this
+            // request; the replay mark then keeps the wrapper from writing it a second time.
+            // @if messages_server
+            resp = self.localized(resp, accept_language(&ctx.headers).as_deref());
+            // @end
             resp.headers.push(("veld-idempotent-replay".to_string(), "true".to_string()));
         }
         resp
