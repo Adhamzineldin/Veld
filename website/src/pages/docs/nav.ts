@@ -88,6 +88,7 @@ export const nav: NavGroup[] = [
       { id: 'platform-security', label: 'Security and data' },
       { id: 'platform-time', label: 'Time and service levels' },
       { id: 'platform-messages', label: 'Messages and retention' },
+      { id: 'sagas', label: 'Sagas (experimental)' },
     ],
   },
   {
