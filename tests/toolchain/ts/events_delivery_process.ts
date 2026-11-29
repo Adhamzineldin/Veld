@@ -168,7 +168,12 @@ async function aRejectedMessageIsCopiedBeforeItIsAcknowledged(): Promise<void> {
   // A valid message first, to learn the rules digest the consumer expects.
   const seen: Record<string, unknown>[] = [];
   await transport.subscribe(TOPIC, 'probe', (m) => {
-    seen.push(decode(m.bytes));
+    // The probe also gets the message that is not JSON: it keeps only what it can read, and acknowledges both.
+    try {
+      seen.push(decode(m.bytes));
+    } catch {
+      // not JSON
+    }
     return Promise.resolve('done');
   });
   await publisher(transport, 'o-4').orderEvents.orderPlaced({ orderId: ORDER, quantity: 1 });
