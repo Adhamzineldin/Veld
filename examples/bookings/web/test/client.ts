@@ -20,7 +20,7 @@ const CLOSED = '00000000-0000-4000-8000-0000000000a3';
 const stay = { start: '2030-06-10T00:00:00Z', end: '2030-06-12T00:00:00Z' };
 const backwards = { start: '2030-06-12T00:00:00Z', end: '2030-06-10T00:00:00Z' };
 
-const baseUrl = process.env.VELD_BOOKINGS_URL;
+const baseUrl: string = process.env.VELD_BOOKINGS_URL ?? '';
 assert.ok(baseUrl, 'set VELD_BOOKINGS_URL to the running server');
 
 async function failure(promise: Promise<unknown>): Promise<unknown> {
