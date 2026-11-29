@@ -1004,6 +1004,12 @@ impl<E: Endpoints> RuleSink for Inner<E> {
             self.report(ep, v, Position::Output, outcome, watch.micros());
         }
         if mode == RuleOutput::Strict {
+            // The answer is refused here, so `check_output` never runs on it: the invariants that
+            // do not read a field without a value are checked now and reported with the failures
+            // (`spec/rules.md` section 17.2), as the reference evaluator does.
+            for v in &super::rules::check_typed(schema, &value, "$", Mode::Full) {
+                self.report(ep, v, Position::Output, outcome, watch.micros());
+            }
             return Err(format!("{}: {} derived field(s) of the {what} could not be computed", ep.name, found.len()));
         }
         Ok(value)
