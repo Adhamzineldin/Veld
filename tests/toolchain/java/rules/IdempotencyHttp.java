@@ -240,6 +240,7 @@ public final class IdempotencyHttp {
       aDeclaredErrorIsStoredAnd500IsNot(server, store);
       theKeyItself(server);
       aReplayKeepsTheEtagAndStatusOfStep6(server);
+      aStoredAnswerKeepsItsLanguage(server);
       aRequestThatIsNotValidIsNotReplayed(server);
       twoCallersDoNotReplayEachOther(server, store);
       theHeaderAndTheEmptyAnswer(server);
@@ -364,6 +365,26 @@ public final class IdempotencyHttp {
     Answer stored = send(server, "PUT", path, Map.of("Idempotency-Key", "k-stale", "If-Match", "\"4\""), body);
     check(stored.status() == 412 && stored.replayed(), "the 412 was stored: " + stored.status());
     check(stored.text().equals(stale.text()), "with its body");
+  }
+
+  /**
+   * The language of a stored answer (spec/rules.md section 11.12): the 412 is written from the {@code
+   * ar} catalog the fixture is generated with, and its replay says so although the retry asks for no
+   * language.
+   */
+  private static void aStoredAnswerKeepsItsLanguage(HttpServer server) throws Exception {
+    String path = "/bookings/rooms/" + ID;
+    String body = "{\"name\":\"Blue\"}";
+    Answer arabic = send(
+        server, "PUT", path, Map.of("Idempotency-Key", "k-lang", "If-Match", "\"1\"", "Accept-Language", "ar"), body);
+    check(arabic.status() == 412, "a stale tag: " + arabic.status());
+    check("ar".equals(arabic.header("content-language")), "the answer is in ar: " + arabic.header("content-language"));
+    int calls = CALLS.get();
+    Answer again = send(server, "PUT", path, Map.of("Idempotency-Key", "k-lang", "If-Match", "\"4\""), body);
+    check(again.status() == 412 && again.replayed(), "the 412 was stored: " + again.status());
+    check("ar".equals(again.header("content-language")), "the replay is in ar: " + again.header("content-language"));
+    check(again.text().equals(arabic.text()), "with its body");
+    check(CALLS.get() == calls, "the handler did not run");
   }
 
   /** A request that is not valid is refused before the store is asked, so it is never a replay. */

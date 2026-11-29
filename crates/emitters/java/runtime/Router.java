@@ -572,6 +572,8 @@ public final class Router implements VeldHandler {
     }
   }
 
+  // #endif
+  // #if conditional_not_messages
   private static StoredAnswer stored(VeldResponse response) {
     byte[] body = response.body() == null ? new byte[0] : response.body().getBytes(StandardCharsets.UTF_8);
     Map<String, String> headers = response.headers();
@@ -596,6 +598,43 @@ public final class Router implements VeldHandler {
     return new VeldResponse(answer.status(), headers, body);
   }
 
+  // #endif
+  // #if conditional_messages
+  /** The language of the answer: the header when it is set, else the catalog language the request used so far. */
+  private static String language(Map<String, String> headers) {
+    String set = headers.get("content-language");
+    return set != null ? set : Catalogs.used();
+  }
+
+  private static StoredAnswer stored(VeldResponse response) {
+    byte[] body = response.body() == null ? new byte[0] : response.body().getBytes(StandardCharsets.UTF_8);
+    Map<String, String> headers = response.headers();
+    return new StoredAnswer(
+        response.status(), body, headers.get("content-type"), headers.get("etag"), headers.get("location"), language(headers));
+  }
+
+  /** A stored answer sent again, marked with {@code Veld-Idempotent-Replay: true}. */
+  private static VeldResponse replayed(StoredAnswer answer) {
+    Map<String, String> headers = new LinkedHashMap<>();
+    if (answer.contentType() != null) {
+      headers.put("content-type", answer.contentType());
+    }
+    if (answer.etag() != null) {
+      headers.put("etag", answer.etag());
+    }
+    if (answer.location() != null) {
+      headers.put("location", answer.location());
+    }
+    if (answer.contentLanguage() != null) {
+      headers.put("content-language", answer.contentLanguage());
+    }
+    headers.put("veld-idempotent-replay", "true");
+    String body = answer.body().length == 0 ? null : new String(answer.body(), StandardCharsets.UTF_8);
+    return new VeldResponse(answer.status(), headers, body);
+  }
+
+  // #endif
+  // #if conditional
   /** The first 16 hex characters of the SHA-256 of the canonical JSON of the bound parameters. */
   private static String fingerprint(Bound bound) {
     try {

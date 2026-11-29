@@ -139,6 +139,18 @@ fn idempotency_ir() -> Ir {
     compile_path(IDEMPOTENCY, "idemp")
 }
 
+/// The idempotency contract with an `ar` catalog (the text of a refused `If-Match`): a server of a
+/// member with catalogs stores the language of an answer (`spec/rules.md` section 11.12).
+fn idempotency_messages_ir() -> Ir {
+    let mut ir = idempotency_ir();
+    let catalog = std::collections::BTreeMap::from([(
+        "veld/version".to_owned(),
+        "\u{62a}\u{63a}\u{64a}\u{631}\u{62a} \u{627}\u{644}\u{646}\u{633}\u{62e}\u{629}".to_owned(),
+    )]);
+    ir.packages[0].messages.insert("ar".to_owned(), catalog);
+    ir
+}
+
 fn fingerprint_ir() -> Ir {
     compile_source(FINGERPRINTED.to_string(), "fp", "the fingerprint contract")
 }
@@ -615,7 +627,7 @@ fn the_production_handler_stores_and_replays_idempotent_answers() {
         return;
     }
     run_driver(
-        &idempotency_ir(),
+        &idempotency_messages_ir(),
         &["IdempotencyHttp.java"],
         "veldtest.IdempotencyHttp",
     );
