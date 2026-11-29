@@ -147,7 +147,10 @@ fn idempotency_messages_ir() -> Ir {
         "veld/version".to_owned(),
         "\u{62a}\u{63a}\u{64a}\u{631}\u{62a} \u{627}\u{644}\u{646}\u{633}\u{62e}\u{629}".to_owned(),
     )]);
-    ir.packages[0].messages.insert("ar".to_owned(), catalog);
+    let package = ir.services[0].package.index();
+    ir.packages[package]
+        .messages
+        .insert("ar".to_owned(), catalog);
     ir
 }
 
