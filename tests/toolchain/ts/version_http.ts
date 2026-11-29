@@ -233,7 +233,7 @@ async function main(): Promise<void> {
   reset();
   counters.set(ID, { id: ID, total: 7, version: 2 });
   r = await send(url, 'POST', `/rooms/${ID}/tick`, { headers: { 'if-match': '"2"' } });
-  assert.equal(r.status, 200);
+  assert.equal(r.status, 201);
   assert.strictEqual(seen[0]?.version, 2);
   assert.equal(r.etag, '"3"');
   seen.length = 0;
@@ -288,7 +288,7 @@ async function main(): Promise<void> {
   assert.equal(seen.length, 0);
   // Every step passes: the handler gets the version (the wire name `rev` is not its name) and the transition.
   r = await asOrder('staff', '"4"');
-  assert.equal(r.status, 200);
+  assert.equal(r.status, 201);
   assert.equal(seen[0]?.version, '4');
   assert.deepEqual(seen[0]?.transition, { field: 'status', from: 'pending', to: 'paid' });
   assert.deepEqual(seen[0]?.keys, ['body', 'id', 'order', 'transition', 'version']);
