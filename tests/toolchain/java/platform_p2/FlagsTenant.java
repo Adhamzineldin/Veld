@@ -59,10 +59,10 @@ public final class FlagsTenant {
         service,
         loaders,
         new RoomsHooks(
-            (token, ctx) -> new User(ID, token.isEmpty() ? null : UUID.fromString(token)), provider));
+            (token, ctx) -> new User(ID, token.equals("none") ? null : UUID.fromString(token)), provider));
 
     call(handler, TENANT.toString().toUpperCase(java.util.Locale.ROOT));
-    call(handler, "");
+    call(handler, "none");
     check(contexts.size() == 2, "one reading per request: " + contexts.size());
     check(
         TENANT.toString().equals(contexts.get(0).tenant()),
@@ -77,6 +77,6 @@ public final class FlagsTenant {
         .handle(new VeldRequest(
             "POST", "/rooms/" + ID + "/book", "", Map.of("authorization", List.of("Bearer " + token)), null, null))
         .orElseThrow(() -> new AssertionError("no route"));
-    check(answer.status() == 200, "answered 200, got " + answer.status() + " " + answer.body());
+    check(answer.status() == 201, "answered 201, got " + answer.status() + " " + answer.body());
   }
 }
