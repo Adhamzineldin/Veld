@@ -32,3 +32,9 @@ Things known to need attention when the whole suite runs, collected from the age
 - `apps/veld/tests/platform_p4_cli.rs` now expects the default Node and TypeScript targets to generate catalogs and retention; the Java and Rust P4 agents may touch the same tests.
 - Sagas: case 12 of `tests/rules/sagas/orchestrator.json` ("a compensation that answers an error ends the saga stuck") lists `step_statuses` for only 2 of its 3 steps (`confirm` is missing; it should be `pending`, as in case 15). The reference and the Node driver compare the whole map, so it will fail in both: fix the golden, not the orchestrators.
 - Sagas in Node: a resumer in another process can run a saga whose request is still running elsewhere (the in-process "active" registry does not cross processes); keys make a repeated call harmless, but saves can interleave.
+
+## Open after the test run (29 Nov)
+- Cross-language broker test (`crates/emitters/java/tests/cross_brokers.rs`) covers every pair of Node, Java and Rust on Kafka and RabbitMQ (12 rows); its dead-letter check covers the reason `handler` only.
+- Registry e2e tests run against a PostgreSQL container with `VELD_PG_URL` (`registry/README.md`).
+- The Node RabbitMQ broker row hung once (1 h 40 min, 29 Nov, inside a whole-workspace run with brokers): never reproduced in about 20 tries; the broker saw no connection in that window. Every broker program now has a 10-minute kill and per-step limits, so a repeat fails with the step it was in.
+- Rust: audit output mode with a derived field that failed evaluated rules against the stand-in of `from_wire`: fixed (5baa72bc), with audit/off tests in all three targets.
