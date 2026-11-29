@@ -124,6 +124,18 @@ pub fn check_sagas_are_refused(generator: &dyn DynGenerator) -> Result<(), Strin
 /// # Errors
 /// A description of the first role and contract for which the generator does not behave so.
 pub fn check_sagas_are_generated(generator: &dyn DynGenerator) -> Result<(), String> {
+    check_sagas_are_generated_with(generator, &crate::options())
+}
+
+/// Like [`check_sagas_are_generated`], with target options: a generator that needs an option to
+/// opt in (the `node` server's `sagas = "experimental"`) is given it here.
+///
+/// # Errors
+/// A description of the first role and contract for which the generator does not behave so.
+pub fn check_sagas_are_generated_with(
+    generator: &dyn DynGenerator,
+    options: &serde_json::Value,
+) -> Result<(), String> {
     for (ir, line) in compiled_saga_contracts() {
         for role in generator.roles() {
             let caps = generator.capabilities(*role);
@@ -138,7 +150,7 @@ pub fn check_sagas_are_generated(generator: &dyn DynGenerator) -> Result<(), Str
                     role.name()
                 ));
             }
-            match generator.generate_dyn(&req, &crate::options()) {
+            match generator.generate_dyn(&req, options) {
                 Ok(files) if !files.is_empty() => {}
                 other => {
                     return Err(format!(
