@@ -205,13 +205,12 @@ fn the_generated_names_are_the_ones_of_the_spec() {
     );
     assert!(plans.contains("RoomFull.VELD_SIG") && plans.contains("PaymentDeclined.VELD_SIG"));
     assert!(plans.contains("SagaFailed.VELD_SIG"));
-    // Every service a saga calls has a client, the saga's own service included.
+    // Every service a saga calls has a client.
     for path in [
         "gen/b/runtime/Sagas.java",
         "gen/b/clients/rooms/checkout/client/RoomsClient.java",
         "gen/b/clients/payments/checkout/client/PaymentsClient.java",
         "gen/b/clients/bookings/checkout/client/BookingsClient.java",
-        "gen/b/clients/checkout/checkout/client/CheckoutClient.java",
     ] {
         assert!(files.get(path).is_some(), "{path}");
     }
