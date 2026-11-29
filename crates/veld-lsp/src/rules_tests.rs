@@ -10,19 +10,19 @@ use veld_compiler::FileId;
 use crate::workspace::{Analysis, Workspace};
 use crate::{complete, hover, nav, outline, words};
 
-const TOML: &str = "[service]\nname = \"s\"\ncontracts = \"c\"\n";
+pub(crate) const TOML: &str = "[service]\nname = \"s\"\ncontracts = \"c\"\n";
 const BOOKINGS: &str = include_str!("../tests/fixtures/bookings.veld");
 const EXTRAS: &str = include_str!("../tests/fixtures/extras.veld");
-const CARET: char = '§';
+pub(crate) const CARET: char = '§';
 
-struct Fx {
+pub(crate) struct Fx {
     _tmp: tempfile::TempDir,
-    a: Analysis,
-    file: FileId,
-    text: String,
+    pub(crate) a: Analysis,
+    pub(crate) file: FileId,
+    pub(crate) text: String,
 }
 
-fn fx(src: &str) -> Fx {
+pub(crate) fn fx(src: &str) -> Fx {
     let tmp = tempfile::tempdir().unwrap();
     for (p, t) in [("veld.toml", TOML), ("c/m.veld", src)] {
         let path = tmp.path().join(p);
@@ -46,20 +46,20 @@ fn bookings_with(old: &str, new: &str) -> String {
 }
 
 /// The labels of the completion at the caret of `src`, on an analysis of `src` without it.
-fn complete_at(src: &str) -> Vec<CompletionItem> {
+pub(crate) fn complete_at(src: &str) -> Vec<CompletionItem> {
     let at = src.find(CARET).unwrap();
     let text = src.replace(CARET, "");
     let f = fx(&text);
     complete::complete(&f.a, f.file, at)
 }
 
-fn labels(src: &str) -> Vec<String> {
+pub(crate) fn labels(src: &str) -> Vec<String> {
     complete_at(src).into_iter().map(|i| i.label).collect()
 }
 
 impl Fx {
     /// One byte into `word`, the first `word` inside the first `context`.
-    fn at(&self, context: &str, word: &str) -> u32 {
+    pub(crate) fn at(&self, context: &str, word: &str) -> u32 {
         let c = self
             .text
             .find(context)
@@ -70,13 +70,13 @@ impl Fx {
         u32::try_from(c + w + 1).unwrap()
     }
 
-    fn hover(&self, context: &str, word: &str) -> String {
+    pub(crate) fn hover(&self, context: &str, word: &str) -> String {
         hover::hover(&self.a, self.file, self.at(context, word))
             .unwrap_or_else(|| panic!("no hover on `{word}` in `{context}`"))
             .markdown
     }
 
-    fn def_line(&self, context: &str, word: &str) -> u32 {
+    pub(crate) fn def_line(&self, context: &str, word: &str) -> u32 {
         nav::definition(&self.a, self.file, self.at(context, word))
             .unwrap_or_else(|| panic!("no definition for `{word}` in `{context}`"))
             .range
@@ -85,13 +85,13 @@ impl Fx {
     }
 
     /// The line of the first `needle` after the first `anchor`.
-    fn line_after(&self, anchor: &str, needle: &str) -> u32 {
+    pub(crate) fn line_after(&self, anchor: &str, needle: &str) -> u32 {
         let a = self.text.find(anchor).unwrap();
         let i = a + self.text[a..].find(needle).unwrap();
         u32::try_from(self.text[..i].matches('\n').count()).unwrap()
     }
 
-    fn line_of(&self, needle: &str) -> u32 {
+    pub(crate) fn line_of(&self, needle: &str) -> u32 {
         let i = self.text.find(needle).unwrap();
         u32::try_from(self.text[..i].matches('\n').count()).unwrap()
     }
@@ -490,13 +490,13 @@ fn definition_reaches_variants_policies_errors_and_endpoints() {
 
 // ---- completion ------------------------------------------------------------------------------
 
-fn has(l: &[String], names: &[&str]) {
+pub(crate) fn has(l: &[String], names: &[&str]) {
     for n in names {
         assert!(l.iter().any(|x| x == n), "`{n}` is missing from {l:?}");
     }
 }
 
-fn lacks(l: &[String], names: &[&str]) {
+pub(crate) fn lacks(l: &[String], names: &[&str]) {
     for n in names {
         assert!(!l.iter().any(|x| x == n), "`{n}` must not be in {l:?}");
     }
@@ -888,7 +888,7 @@ fn the_outline_of_a_file_with_an_unnamed_example_has_no_empty_names() {
 
 // ---- semantic tokens -------------------------------------------------------------------------
 
-fn absolute(a: &Analysis, file: FileId) -> Vec<(u32, u32, u32, u32, u32)> {
+pub(crate) fn absolute(a: &Analysis, file: FileId) -> Vec<(u32, u32, u32, u32, u32)> {
     let mut out = Vec::new();
     let (mut line, mut col) = (0, 0);
     for t in outline::semantic_tokens(a, file) {

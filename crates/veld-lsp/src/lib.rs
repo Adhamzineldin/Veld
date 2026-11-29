@@ -21,6 +21,8 @@ mod hover_platform;
 mod hover_rules;
 pub mod nav;
 pub mod outline;
+#[cfg(test)]
+mod platform_tests;
 pub mod query;
 pub mod rfind;
 mod rfind_platform;

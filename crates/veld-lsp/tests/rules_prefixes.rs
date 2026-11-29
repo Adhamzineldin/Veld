@@ -14,6 +14,7 @@ use veld_lsp::{complete, hover, nav, outline};
 const TOML: &str = "[service]\nname = \"s\"\ncontracts = \"c\"\n";
 const BOOKINGS: &str = include_str!("fixtures/bookings.veld");
 const EXTRAS: &str = include_str!("fixtures/extras.veld");
+const PLATFORM: &str = include_str!("fixtures/platform.veld");
 
 struct Project {
     _tmp: tempfile::TempDir,
@@ -102,6 +103,29 @@ fn every_prefix_of_bookings_lane_3() {
     prefixes(BOOKINGS, 3, 4);
 }
 
+// The platform contract uses every annotation, derived fields, timed flows, flags, events and
+// sagas, so a prefix ends inside each of them: inside `@retain(`, after `emits`, inside the
+// quotes of `flag("`, in the middle of a step, after `expect compensated`.
+#[test]
+fn every_prefix_of_the_platform_contract_lane_0() {
+    prefixes(PLATFORM, 0, 4);
+}
+
+#[test]
+fn every_prefix_of_the_platform_contract_lane_1() {
+    prefixes(PLATFORM, 1, 4);
+}
+
+#[test]
+fn every_prefix_of_the_platform_contract_lane_2() {
+    prefixes(PLATFORM, 2, 4);
+}
+
+#[test]
+fn every_prefix_of_the_platform_contract_lane_3() {
+    prefixes(PLATFORM, 3, 4);
+}
+
 #[test]
 fn every_prefix_of_the_extras_contract() {
     prefixes(EXTRAS, 0, 1);
@@ -110,7 +134,7 @@ fn every_prefix_of_the_extras_contract() {
 #[test]
 fn every_offset_of_the_whole_contracts() {
     let mut p = project();
-    for text in [BOOKINGS, EXTRAS] {
+    for text in [BOOKINGS, EXTRAS, PLATFORM] {
         p.ws.open(&p.path, text.to_owned());
         let a = p.ws.analyze(None);
         let file = a.file_for(&p.path).unwrap();
@@ -134,6 +158,28 @@ fn every_byte_offset_of_a_contract_with_multibyte_text() {
             "A room of the h\u{f4}tel \u{1f3e8}.",
         )
         .replace("\"staff\"", "\"st\u{e4}ff\"");
+    let mut p = project();
+    p.ws.open(&p.path, text.clone());
+    let a = p.ws.analyze(None);
+    let file = a.file_for(&p.path).unwrap();
+    for at in 0..=text.len() + 2 {
+        let offset = u32::try_from(at).unwrap();
+        let _ = hover::hover(&a, file, offset);
+        let _ = complete::complete(&a, file, at);
+        let _ = nav::definition(&a, file, offset);
+    }
+    p.outline(&text);
+}
+
+#[test]
+fn every_byte_offset_of_the_platform_contract_with_multibyte_text() {
+    let text = PLATFORM
+        .replace(
+            "A guest of the hotel.",
+            "A guest of the h\u{f4}tel \u{1f3e8}.",
+        )
+        .replace("\"support\"", "\"supp\u{f6}rt\"")
+        .replace("\"shortcut\"", "\"short\u{e7}ut\"");
     let mut p = project();
     p.ws.open(&p.path, text.clone());
     let a = p.ws.analyze(None);
