@@ -9,10 +9,6 @@ default-run = "sagas-world-harness"
 name = "sagas-world-harness"
 path = "src/main.rs"
 
-[[bin]]
-name = "sagas-test-handler"
-path = "src/bin/test_handler.rs"
-
 [dependencies]
 checkout-server = { path = "../server" }
 serde_json = "1"

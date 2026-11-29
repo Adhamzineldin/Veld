@@ -497,12 +497,12 @@ fn the_test_handler_does_not_serve_a_saga_endpoint() {
     let ws = saga_workspace(
         "sagas-test-handler-ws",
         &[("server", &files)],
-        "sagas-world-harness",
+        "sagas-testing-harness",
     );
     build_lint_and_run(
         &ws,
         &["checkout-server"],
-        ("sagas-world-harness", "sagas-test-handler"),
+        ("sagas-testing-harness", "sagas-testing-harness"),
         &[],
         "sagas test handler ok",
     );
