@@ -347,7 +347,11 @@ pub(super) fn given_event_line(e: &EventExample) -> String {
 /// `expect S.handler [not] called [once]` or `expect rejected`.
 pub(super) fn expect_line(x: &Expectation) -> String {
     match &x.kind {
-        ExpectKind::Rejected => "expect rejected".to_string(),
+        // `once` after `rejected` is an error (E1010), but the formatter keeps what was written.
+        ExpectKind::Rejected => format!(
+            "expect rejected{}",
+            if x.once.is_some() { " once" } else { "" }
+        ),
         ExpectKind::Called {
             service,
             handler,
