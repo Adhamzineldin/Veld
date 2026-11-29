@@ -19,6 +19,10 @@ pub struct Uses {
     /// A response, a declared error, a stream item or a fact can be tenant-scoped, or an event
     /// the server publishes has a `@tenant` field.
     pub tenancy: bool,
+    /// The flag context has the caller's tenant (`spec/platform.md` section 9.2): the contract has
+    /// flags and the principal of a service has a `@tenant` field. It is not tenancy: nothing is
+    /// enforced, so a `saga` endpoint stays possible.
+    pub flag_tenant: bool,
     /// An event the server publishes has a `@tenant` field (`veldtenant`).
     pub tenant_events: bool,
     /// An endpoint is `@audited`.
@@ -35,7 +39,7 @@ impl Uses {
     /// Whether the server uses any of the four.
     #[must_use]
     pub fn any(self) -> bool {
-        self.visibility || self.tenancy || self.audit || self.limits
+        self.visibility || self.tenancy || self.flag_tenant || self.audit || self.limits
     }
 }
 
@@ -47,6 +51,7 @@ pub fn uses(ir: &Ir, services: &[ServiceId]) -> Uses {
         let one = service_uses_of(ir, ir.service(*sid));
         out.visibility |= one.visibility;
         out.tenancy |= one.tenancy;
+        out.flag_tenant |= one.flag_tenant;
         out.audit |= one.audit;
         out.limits |= one.limits;
     }
@@ -71,8 +76,9 @@ pub fn service_uses_of(ir: &Ir, svc: &Service) -> Uses {
     }
     out.tenancy |= svc.facts.iter().any(|f| ir.type_reaches_tenant(&f.ty));
     // The flag context has the caller's tenant whenever the principal has a `@tenant` field
-    // (`spec/platform.md` section 9.2), so the service then registers the principal's model.
-    out.tenancy |= crate::flags::ir_uses_flags(ir)
+    // (`spec/platform.md` section 9.2), so the service then registers the principal's model. The
+    // contract's flags are read for the whole IR: the statements a service reaches need the tree.
+    out.flag_tenant |= crate::flags::ir_uses_flags(ir)
         && svc
             .principal
             .as_ref()
