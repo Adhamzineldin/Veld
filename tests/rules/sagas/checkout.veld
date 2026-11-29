@@ -8,7 +8,7 @@ model Order {
 }
 
 model HoldRequest { roomId: string }
-model ChargeRequest { amount: int }
+model ChargeRequest { amount: int, note?: string }
 model Hold { id: string, bookingId: string }
 model Charge { id: string }
 model Booking { id: string }

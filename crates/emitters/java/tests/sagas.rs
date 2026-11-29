@@ -219,6 +219,51 @@ fn the_generated_names_are_the_ones_of_the_spec() {
     assert!(test.contains("instanceof SagaPlan"), "{test}");
 }
 
+/// Makes the first expression of an argument a `duration`: no parameter or field of a contract has
+/// that type, so the IR of a contract cannot hold one (the compiler refuses it with `E1201`), but
+/// the generator must still refuse it rather than emit wrong code.
+fn make_a_duration(value: &mut veld_ir::SagaValue) -> bool {
+    match value {
+        veld_ir::SagaValue::Expr(e) => {
+            e.t = veld_ir::ExprType::Duration;
+            true
+        }
+        veld_ir::SagaValue::Object { object } => {
+            object.iter_mut().any(|f| make_a_duration(&mut f.value))
+        }
+    }
+}
+
+/// An argument that is a `duration` is `E0801` (`spec/platform.md` 18.1 item 13).
+#[test]
+fn a_duration_argument_is_e0801() {
+    let mut ir = checkout_ir();
+    let poisoned = ir
+        .services
+        .iter_mut()
+        .flat_map(|s| s.endpoints.iter_mut())
+        .filter_map(|e| e.saga.as_mut())
+        .flat_map(|saga| saga.steps.iter_mut())
+        .flat_map(|step| step.call.args.iter_mut())
+        .any(|a| make_a_duration(&mut a.value));
+    assert!(poisoned);
+    let req = GenRequest {
+        ir: &ir,
+        role: Role::Server,
+        services: vec![service_id(&ir, "Checkout")],
+        consumes: vec![],
+        framework: None,
+    };
+    let err = Java
+        .generate_dyn(&req, &sagas_options("gen.b", "17", false))
+        .unwrap_err();
+    assert!(
+        err.iter()
+            .any(|d| d.code == "E0801" && d.message.contains("duration")),
+        "{err:?}"
+    );
+}
+
 #[test]
 fn a_contract_without_a_saga_gets_no_saga_code() {
     let ir = standard_ir();
