@@ -1,0 +1,29 @@
+// A `@tenant` member of a query object (spec/platform.md section 3 and 9.1): the caller never
+// sends it, a request may lack it, and one that carries it is kept as received and validated like
+// any member. The application sets the tenant from the caller; a value of another tenant is never
+// sent. The contract of the query tests of the Node, Java and Rust servers.
+
+model User {
+  id: uuid
+  tenantId?: uuid @tenant
+}
+
+principal User
+
+// The query object: a required `@tenant` member, and a plain one.
+model Filter {
+  tenantId: uuid @tenant
+  title?: string
+}
+
+model Room {
+  id: uuid
+  tenantId: uuid @tenant
+  title: string
+}
+
+@auth(bearer)
+service Finder at "/finder" {
+  // The handler answers one room whose tenant is the one it was given in the query, else the caller's.
+  get "/" list(query: Filter) -> Room[]
+}
