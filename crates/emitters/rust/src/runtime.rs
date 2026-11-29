@@ -527,6 +527,46 @@ mod tests {
         }
     }
 
+    /// The `sagas` regions resolve with the gate on, and with it off none of their words is left in
+    /// the server core: a crate without a saga has the runtime it had.
+    #[test]
+    fn the_sagas_gate_resolves_and_leaves_no_word_when_off() {
+        let on = Features {
+            server: true,
+            client: true,
+            axum: true,
+            reqwest: true,
+            idempotency: true,
+            conditional: true,
+            sagas: true,
+            ..Features::default()
+        };
+        for (name, src) in [("server", SERVER), ("sagas", SAGAS)] {
+            assert_eq!(
+                lines_with(src, "// @if "),
+                lines_with(src, "// @end"),
+                "{name}: `// @if` and `// @end`"
+            );
+            let kept =
+                gate_regions(src, &|n| on.region(n)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let out = gate(&kept, &on);
+            assert!(
+                !out.lines().any(|l| l.trim().starts_with("// @")),
+                "{name}: a marker is left"
+            );
+        }
+        assert!(
+            gate(&gate_regions(SERVER, &|n| on.region(n)).unwrap(), &on).contains("fn saga_reply")
+        );
+        let off = Features { sagas: false, ..on };
+        let kept = gate_regions(SERVER, &|n| off.region(n)).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!gate(&kept, &off).to_lowercase().contains("saga"));
+        let mut default_mod = mod_rs(&off);
+        default_mod.make_ascii_lowercase();
+        assert!(!default_mod.contains("sagas"));
+        assert!(mod_rs(&on).contains("pub mod sagas;"));
+    }
+
     #[test]
     fn gating_keeps_and_drops_blocks() {
         let src = "a\n// @if sse\nb\n// @if !ws_server\nc\n// @end\n// @end\nd\n";
