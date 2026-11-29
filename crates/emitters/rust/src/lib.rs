@@ -354,10 +354,12 @@ impl Generator for Rust {
         sagas::refusals(req, p1.tenancy)?;
         let sagas = sagas::served(req);
         // The test handler of a service that is only idempotent, or whose only rules are flagged
-        // invariants, runs the steps of the pipeline too: it needs the endpoint rules runtime.
+        // invariants, runs the steps of the pipeline too: it needs the endpoint rules runtime. So
+        // does a server of a platform feature of P1: its clock reading (`rules::clock_ms`) is there.
         let endpoint_rules = server
             && (block::served_has_blocks(req.ir, &req.services)
-                || (testing && (idempotency || flags_http || p1.server())));
+                || p1.server()
+                || (testing && (idempotency || flags_http)));
         let etag = server && conditional::any_version(req.ir, &served_http(req));
         let version = etag
             || conditional::any_guard(req.ir, if server { &req.consumes } else { &req.services });
