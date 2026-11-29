@@ -672,8 +672,8 @@ pub trait Endpoints: Send + Sync + 'static {
 /// # Errors
 /// [`Error::Invalid`] when they do not fit (only possible with `validate_requests` off).
 pub fn decode_args<T: DeserializeOwned>(args: Map<String, Value>) -> Result<T, Error> {
-    serde_json::from_value(Value::Object(args)).map_err(|e| {
-        Error::Invalid(vec![Issue { path: "request".into(), code: "type".into(), message: e.to_string() }])
+    serde_json::from_value(Value::Object(args)).map_err(|_| {
+        Error::Invalid(vec![Issue { path: "request".into(), code: "type".into(), message: "the parameters do not fit the types of the endpoint".into() }])
     })
 }
 // #if guards
@@ -684,8 +684,8 @@ pub fn decode_args<T: DeserializeOwned>(args: Map<String, Value>) -> Result<T, E
 /// [`Error::Invalid`] when it is missing or does not fit.
 pub fn decode_key<T: DeserializeOwned>(args: &Map<String, Value>, key: &str) -> Result<T, Error> {
     let value = args.get(key).cloned().unwrap_or(Value::Null);
-    serde_json::from_value(value).map_err(|e| {
-        Error::Invalid(vec![Issue { path: "request".into(), code: "type".into(), message: format!("{key}: {e}") }])
+    serde_json::from_value(value).map_err(|_| {
+        Error::Invalid(vec![Issue { path: "request".into(), code: "type".into(), message: format!("{key}: the value does not fit its type") }])
     })
 }
 // #endif
@@ -1868,7 +1868,7 @@ impl<E: Endpoints> Handler<E> {
                 let done = e.audit(&sent).await;
                 hold.owed = None;
                 if let Err(err) = done {
-                    e.on_error(&Error::other(format!("veld audit: the hook failed for `{}`: {err}; event {}", ep.name, sent.canonical())), &hold.ctx);
+                    e.on_error(&Error::other(format!("veld audit: the hook failed for `{}`: {err}", ep.name)), &hold.ctx);
                 }
             }
             Err(why) => {
@@ -2668,7 +2668,7 @@ impl<E: Endpoints> Drop for AuditHold<E> {
         let (inner, ctx) = (Arc::clone(&self.inner), self.ctx.clone());
         spawn_audit(async move {
             if let Err(err) = inner.endpoints.audit(&event).await {
-                inner.endpoints.on_error(&Error::other(format!("veld audit: the hook failed: {err}; event {}", event.canonical())), &ctx);
+                inner.endpoints.on_error(&Error::other(format!("veld audit: the hook failed: {err}")), &ctx);
             }
         });
     }
@@ -3016,7 +3016,7 @@ impl<In: DeserializeOwned, Out: Serialize> WsSession<In, Out> {
             // #endif
         }
         // @if !derived
-        Some(serde_json::from_value(schema.from_wire(&wire, true)).map_err(|e| invalid("type", &e.to_string())))
+        Some(serde_json::from_value(schema.from_wire(&wire, true)).map_err(|_| invalid("type", "the message does not fit its type")))
         // @end
         // @if derived
         let mut typed = schema.from_wire(&wire, true);
@@ -3026,7 +3026,7 @@ impl<In: DeserializeOwned, Out: Serialize> WsSession<In, Out> {
             return Some(Err(Error::Problem(self.io.rules.reject_input(self.ep, found, 0))));
         }
         super::rules::fill_derived(schema, &mut typed);
-        Some(serde_json::from_value(typed).map_err(|e| invalid("type", &e.to_string())))
+        Some(serde_json::from_value(typed).map_err(|_| invalid("type", "the message does not fit its type")))
         // @end
     }
 

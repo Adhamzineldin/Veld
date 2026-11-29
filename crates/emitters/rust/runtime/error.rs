@@ -266,7 +266,7 @@ pub trait VeldDecl: Serialize + DeserializeOwned + Sized {
     fn from_wire(wire: &Value) -> Result<Self, Error> {
         let typed = Self::schema().from_wire(wire, false);
         serde_json::from_value(typed)
-            .map_err(|e| Error::Transport(format!("unreadable value of {}: {e}", Self::VELD_SIG)))
+            .map_err(|_| Error::Transport(format!("unreadable value of {}", Self::VELD_SIG)))
     }
 
     /// The issues of `wire` against this declaration (empty when valid).
