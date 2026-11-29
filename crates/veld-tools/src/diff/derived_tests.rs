@@ -214,3 +214,45 @@ fn removing_a_derived_event_field_is_possibly_breaking_not_required() {
         &[(FieldRemoved, P), (EventChanged, P)],
     );
 }
+
+#[test]
+fn an_optional_event_field_that_becomes_derived_or_stops_is_a_note_in_both_directions() {
+    // A subscriber computes a derived field again, so a message that leaves it out is fine: no
+    // `FieldBecameRequired`/`FieldBecameOptional` for a change of derivedness alone.
+    let (optional, derived) = (event("  gross?: int"), event("  gross: int = net + 1"));
+    expect(
+        &optional,
+        &derived,
+        &[(FieldBecameDerived, N), (EventChanged, P)],
+    );
+    expect(
+        &derived,
+        &optional,
+        &[(FieldNoLongerDerived, N), (EventChanged, P)],
+    );
+}
+
+#[test]
+fn a_type_change_with_the_derivedness_of_an_event_field_is_still_breaking() {
+    for plain in ["  gross: int", "  gross?: int"] {
+        expect(
+            &event(plain),
+            &event("  gross: float = net + 1"),
+            &[
+                (FieldTypeChanged, B),
+                (FieldBecameDerived, N),
+                (EventChanged, P),
+            ],
+        );
+    }
+}
+
+#[test]
+fn an_optional_model_field_that_becomes_derived_is_only_that() {
+    // The model path agrees with the event path: derivedness alone is the whole change.
+    expect(
+        &response("  b?: int"),
+        &response("  b: int = a + 1"),
+        &[(FieldBecameDerived, N)],
+    );
+}
