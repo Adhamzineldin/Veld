@@ -14,6 +14,7 @@ use veld_project::output::{WriteOptions, write};
 const EXAMPLES: &str = "tests/rules/endpoints/flags.veld.pending";
 const CONTRACT: &str = "tests/toolchain/contract/platform_p2/flags.veld";
 const RULES: &str = "tests/toolchain/contract/platform_p2/flags_rules.veld";
+const TENANT: &str = "tests/toolchain/contract/platform_p2/flags_tenant.veld";
 const EVENTS: &str = "tests/toolchain/contract/platform_p2/flags_events.veld";
 
 fn examples_run(edition: &str, prefix: &str) {
@@ -265,4 +266,27 @@ fn flags_compile_next_to_the_other_features() {
             build_service(guard.path(), &tsc, &ir, "Rooms", &[], edition);
         }
     }
+}
+
+/// The flag context has the caller's tenant text (`spec/platform.md` section 11), absent without one.
+#[test]
+fn the_flag_context_has_the_tenant_of_the_caller_es2020() {
+    driver_run(
+        TENANT,
+        "Rooms",
+        "flags_tenant.ts",
+        "es2020",
+        "flags-tenant-2020-",
+    );
+}
+
+#[test]
+fn the_flag_context_has_the_tenant_of_the_caller_es2022() {
+    driver_run(
+        TENANT,
+        "Rooms",
+        "flags_tenant.ts",
+        "es2022",
+        "flags-tenant-2022-",
+    );
 }

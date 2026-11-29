@@ -3344,6 +3344,8 @@ async function readFlags(ep: ServerEndpoint, ctx: RequestContext, hooks: Handler
   const readings: Record<string, FlagReading> = {};
   const context: FlagContext = { operation: ep.sig };
   if (ctx.principal !== undefined && ctx.principal !== null) context.principal = ctx.principal;
+  const tenant = flagTenant(ep, ctx);
+  if (tenant !== undefined) context.tenant = tenant;
   for (const name of ep.flags) {
     try {
       readings[name] = (await provider.isOn(name, context)) ? 'on' : 'off';
@@ -3369,6 +3371,20 @@ function flagged<T>(hooks: HandlerHooks, body: () => T): T {
 function statementOn(hooks: HandlerHooks, name: string, whenFailed: boolean): boolean {
   const reading = hooks.flagState?.readings?.[name];
   return reading === undefined ? false : reading === 'failed' ? whenFailed : reading === 'on';
+}
+// #endif
+// #if flags_tenancy
+
+/** The `tenant` of a `FlagContext` (spec/platform.md section 11): the caller's tenant text, the text the tenant check compares; absent without one. */
+function flagTenant(ep: ServerEndpoint, ctx: RequestContext): string | undefined {
+  return ep.tenant === undefined ? undefined : tenantText(ep.tenant.k, callerTenant(ep, ctx));
+}
+// #endif
+// #if flags_not_tenancy
+
+/** The `tenant` of a `FlagContext`: a server without tenancy has none. */
+function flagTenant(_ep: ServerEndpoint, _ctx: RequestContext): string | undefined {
+  return undefined;
 }
 // #endif
 // #if platform

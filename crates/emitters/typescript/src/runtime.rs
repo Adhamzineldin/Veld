@@ -245,6 +245,8 @@ pub fn source_gated(gates: Gates) -> Result<String, GateError> {
         "endpoint_visibility" => g.endpoint_rules && g.visibility,
         "endpoint_not_visibility" => g.endpoint_rules && !g.visibility,
         "tenancy" => g.tenancy,
+        "flags_tenancy" => g.flags && g.tenancy,
+        "flags_not_tenancy" => g.flags && !g.tenancy,
         "tenant_fields" => g.tenant_fields,
         "not_tenant_fields" => !g.tenant_fields,
         "idempotency_tenant" => g.idempotency && g.tenant_fields,
