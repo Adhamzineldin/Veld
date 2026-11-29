@@ -382,7 +382,7 @@ fn reading_a_later_step_or_the_clock_is_e1203() {
     let later = saga_with(
         "    step hold = Rooms.release(id: confirm.id)\n    step confirm = Bookings.confirm(id: body.roomId)",
     );
-    assert_eq!(saga_codes(&later), ["E1203", "W1201"]);
+    assert_eq!(saga_codes(&later), ["W1201", "E1203"]);
     let clock =
         saga_with("    step hold = Rooms.hold(body: { roomId: body.roomId, note: toText(now) })");
     assert!(saga_codes(&clock).contains(&"E1203") || saga_codes(&clock).contains(&"E0906"));

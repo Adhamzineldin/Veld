@@ -145,6 +145,8 @@ impl<'p> Cx<'p, '_, '_> {
     ) -> Option<Vec<RArg>> {
         let mut ok = true;
         let mut given: BTreeMap<&str, RValue> = BTreeMap::new();
+        // An argument that was written but is wrong has its own diagnostic: it is not also missing.
+        let mut written: Vec<&str> = Vec::new();
         for a in &call.args {
             let name = a.name.name.as_str();
             let Some(p) = callee.params.iter().find(|p| p.name == name) else {
@@ -163,21 +165,24 @@ impl<'p> Cx<'p, '_, '_> {
                 ok = false;
                 continue;
             };
-            if given.contains_key(name) {
+            if written.contains(&name) {
                 self.err(
                     "E1201",
                     format!("argument `{name}` is given twice"),
                     a.name.span,
                 );
                 ok = false;
-            } else if let Some(v) = self.value(&a.value, &p.ty, name, later, 0) {
+            } else if let Some(v) = {
+                written.push(name);
+                self.value(&a.value, &p.ty, name, later, 0)
+            } {
                 given.insert(name, v);
             } else {
                 ok = false;
             }
         }
         for p in callee.params.iter().filter(|p| !p.optional) {
-            if !given.contains_key(p.name.as_str()) {
+            if !written.contains(&p.name.as_str()) {
                 self.err(
                     "E1201",
                     format!("`{}` needs the argument `{}`", callee.name, p.name),
