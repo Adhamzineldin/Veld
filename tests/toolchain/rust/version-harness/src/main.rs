@@ -353,7 +353,7 @@ async fn int_optional_and_unguarded() {
     put_counter(&s, 2);
     assert_stale(&send(&s, reqwest::Method::POST, &format!("/rooms/{ID}/tick"), Some("\"1\""), None, None).await, "1", "2");
     let a = send(&s, reqwest::Method::POST, &format!("/rooms/{ID}/tick"), Some("\"2\""), None, None).await;
-    assert_eq!(a.status, 200, "{}", a.doc);
+    assert_eq!(a.status, 201, "{}", a.doc);
     assert_eq!(a.doc["version"], 3, "an int is a number");
     assert_eq!(a.etag.as_deref(), Some("\"3\""));
     assert_eq!(calls(&s), ["tick:Some(2)"]);
@@ -384,7 +384,7 @@ async fn order_of_the_checks() {
     // Staff, the right tag, a legal move: the handler gets the transition and the version.
     put_order(&s, Status::Pending, 3);
     let a = pay(&s, Some("\"3\""), "staff").await;
-    assert_eq!(a.status, 200, "{}", a.doc);
+    assert_eq!(a.status, 201, "{}", a.doc);
     assert_eq!(a.etag.as_deref(), Some("\"4\""));
     assert_eq!(calls(&s), ["pay:Some(3)"]);
 }
