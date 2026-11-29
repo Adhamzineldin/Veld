@@ -421,6 +421,15 @@ public final class MessagesHttp {
       // The violations of the local check have the key, and the text of the contract; the app picks its own language.
       gen.c.bookings.client.IntakeClient local = new gen.c.bookings.client.IntakeClient(
           gen.c.runtime.ClientOptions.builder().baseUrl(url).build());
+      // Before the first response the client does not know the digest of the server's rules, so
+      // the first call is sent and the server decides (java.md section 8); the next one is checked
+      // locally.
+      try {
+        local.intake(new gen.c.bookings.client.IntakeRequest(clientBooking()));
+        throw new AssertionError("the server refuses the first call");
+      } catch (gen.c.runtime.VeldError e) {
+        check(!e.raisedLocally(), "the first call is the server's answer");
+      }
       EVENTS.clear();
       try {
         local.intake(new gen.c.bookings.client.IntakeRequest(clientBooking()));
