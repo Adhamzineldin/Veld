@@ -32,7 +32,11 @@ fn catalog_files() -> Vec<CatalogFile> {
         .filter(|p| p.extension().is_some_and(|x| x == "toml"))
         .map(|p| CatalogFile {
             name: p.file_name().unwrap().to_str().unwrap().to_owned(),
-            text: read(&p),
+            text: if p.file_name().is_some_and(|n| n == "ar.toml") {
+                format!("{}\n{KEYS_AR}", read(&p))
+            } else {
+                read(&p)
+            },
         })
         .collect();
     files.sort_by(|a, b| a.name.cmp(&b.name));
@@ -47,6 +51,44 @@ service Intake at \"/intake\" {
   post \"/\" intake(body: Booking) -> 201 Booking
 }
 ";
+
+/// Added to the contract of the goldens for the alignment checks of the Rust target (they are not
+/// part of the files the three targets share): a policy whose two `forbid`s have the same message,
+/// so that the key of a denial can only come from the clause that denied, and a timed move that is
+/// not due.
+const KEYS: &str = "
+policy Twin(user: User) {
+  permit when true
+  forbid when user.suspended
+    message \"Twin\"
+  forbid when user.banned
+    message \"Twin\"
+}
+
+enum Stage {
+  open, closed
+  flow open -> closed after hours(1)
+  final closed
+}
+
+model Ticket {
+  id: uuid
+  stage: Stage = .open
+  openedAt: datetime
+}
+
+@auth(bearer)
+service Tickets at \"/tickets\" {
+  post \"/{id}/close\" close(id: uuid) -> Ticket {
+    fact ticket: Ticket = id
+    allow Twin(user)
+    transition ticket.stage: open -> closed since ticket.openedAt
+  }
+}
+";
+
+/// What the catalog `ar` says of the second `Twin` clause: the first has no text in it.
+const KEYS_AR: &str = "\"bookings/Twin.forbid2\" = \"the second twin\"\n";
 
 fn compile_member(text: String, package: &str, files: Vec<CatalogFile>) -> Ir {
     let catalogs: Catalogs = if files.is_empty() {
@@ -88,7 +130,7 @@ fn compile_member(text: String, package: &str, files: Vec<CatalogFile>) -> Ir {
 
 fn workspace_ir(with_catalogs: bool) -> Ir {
     let text = format!(
-        "{}{INTAKE}",
+        "{}{INTAKE}{KEYS}",
         read(&workspace().join("contracts/bookings.veld"))
     );
     compile_member(
@@ -185,6 +227,47 @@ fn a_member_with_catalogs_gets_the_data_and_the_runtime() {
     );
     assert!(!text(&client, "src/veld/messages.rs").contains("pub fn localize("));
     assert!(text(&client, "src/veld/rules/mod.rs").contains("pub message_key: Option<String>"));
+}
+
+/// The key of a denial is the key of the clause that denied, carried by the verdict (`spec/platform.md`
+/// section 22): two `forbid`s with one message are two keys, the server does not look a key up by the
+/// text, and a move that is not due has its fixed key set where the refusal is made. Without catalogs the
+/// verdict is a plain `Result<(), String>`.
+#[test]
+fn a_denial_carries_the_clause_that_denied() {
+    let ir = workspace_ir(true);
+    let files = server(&ir);
+    let policies = text(&files, "src/bookings/bookings_policies.rs");
+    for word in [
+        "-> Result<(), veld::rules::Denied>",
+        "return Err(vr::Denied::forbid(1, \"Twin\"));",
+        "return Err(vr::Denied::forbid(2, \"Twin\"));",
+        "return Err(vr::Denied::not_permitted());",
+    ] {
+        assert!(policies.contains(word), "`{word}` is missing:\n{policies}");
+    }
+    let data = text(&files, "src/bookings/veld_messages.rs");
+    assert!(data.contains(", 1, \"bookings/Twin.forbid1\"),"), "{data}");
+    assert!(data.contains(", 2, \"bookings/Twin.forbid2\"),"), "{data}");
+    let tickets = text(&files, "src/bookings/tickets_server.rs");
+    assert!(
+        tickets.contains(".with_key(Some(crate::bookings::veld_messages::CATALOGS.denial_key("),
+        "{tickets}"
+    );
+    assert!(
+        tickets.contains(".with_key(Some(crate::bookings::veld_messages::CATALOGS.fixed[1]))"),
+        "the key of a move that is not due is set at the refusal:\n{tickets}"
+    );
+    let core = text(&files, "src/veld/messages.rs");
+    assert!(
+        !core.contains("denials.iter().find(|(policy, text"),
+        "no key is found again from a text"
+    );
+    // Without catalogs the verdict is what it was.
+    let plain = server(&workspace_ir(false));
+    let policies = text(&plain, "src/bookings/bookings_policies.rs");
+    assert!(policies.contains("-> Result<(), String>"));
+    assert!(!policies.contains("Denied"));
 }
 
 /// A contract without catalogs has none of the words, in any file, and is what it was.

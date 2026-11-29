@@ -2,7 +2,7 @@
 //!
 //! A tree whose services belong to a member with catalogs gets `<package>/veld_messages.rs`: the
 //! catalogs as data, sorted, the `messageKey` of every rule id of the tree (from `Ir::violation_key`),
-//! and in a server the key of each `forbid` that has a message. No key is built from an id in
+//! and in a server the key of each `forbid` that has a message, by policy id and clause number. No key is built from an id in
 //! generated code.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -85,9 +85,10 @@ fn keys(ir: &Ir, tree: &Tree<'_>) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The key of every `forbid` that has a message, by policy id and message: a denial has the text of
-/// the first `forbid` that was true.
-fn denials(ir: &Ir, tree: &Tree<'_>) -> Vec<(String, String, String)> {
+/// The key of every `forbid` that has a message, by policy id and the number of the `forbid`
+/// (counting every `forbid` of the policy from 1): the verdict of a policy says which `forbid`
+/// denied, and the answer takes its key from here.
+fn denials(ir: &Ir, tree: &Tree<'_>) -> Vec<(String, usize, String)> {
     let mut seen: BTreeSet<usize> = BTreeSet::new();
     for sid in &tree.services {
         for ep in &ir.service(*sid).endpoints {
@@ -104,19 +105,16 @@ fn denials(ir: &Ir, tree: &Tree<'_>) -> Vec<(String, String, String)> {
             .iter()
             .filter(|c| c.effect == PolicyEffect::Forbid);
         for (n, c) in forbids.enumerate() {
-            let Some(message) = &c.message else {
+            if c.message.is_none() {
                 continue;
-            };
-            if let Some(key) = ir.violation_key(&p.id, Some(n + 1))
-                && !out
-                    .iter()
-                    .any(|(id, m, _): &(String, String, String)| *id == p.id && m == message)
-            {
-                out.push((p.id.clone(), message.clone(), key));
+            }
+            if let Some(key) = ir.violation_key(&p.id, Some(n + 1)) {
+                out.push((p.id.clone(), n + 1, key));
             }
         }
     }
     out.sort();
+    out.dedup();
     out
 }
 
@@ -147,13 +145,8 @@ fn write_package(w: &mut CodeWriter, ir: &Ir, tree: &Tree<'_>, package: PackageI
     w.line("],");
     w.line("denials: &[");
     if server {
-        for (id, message, key) in denials(ir, tree) {
-            w.line(format!(
-                "    ({}, {}, {}),",
-                lit(&id),
-                lit(&message),
-                lit(&key)
-            ));
+        for (id, n, key) in denials(ir, tree) {
+            w.line(format!("    ({}, {n}, {}),", lit(&id), lit(&key)));
         }
     }
     w.line("],");

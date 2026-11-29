@@ -21,11 +21,14 @@ use bookings_client::bookings::veld_messages::CATALOGS as CLIENT_CATALOGS;
 use bookings_client::veld::client::{ClientOptions, HttpRequest, HttpResponse, Transport};
 use bookings_client::veld::messages as client_messages;
 use bookings_client::veld::Error as ClientError;
-use bookings_server::bookings::bookings::{Booking, Status, User};
+use bookings_server::bookings::bookings::{Booking, Stage, Status, Ticket, User};
 use bookings_server::bookings::bookings_server::{
     BookingsFactLoaders, BookingsHandler, BookingsHooks, BookingsService, PayFacts, PayRequest,
 };
 use bookings_server::bookings::intake_server::{IntakeHandler, IntakeHooks, IntakeRequest, IntakeService};
+use bookings_server::bookings::tickets_server::{
+    CloseFacts, CloseRequest, TicketsFactLoaders, TicketsHandler, TicketsHooks, TicketsService,
+};
 use bookings_server::bookings::veld_messages::CATALOGS;
 use bookings_server::veld::messages as server_messages;
 use bookings_server::veld::rules::{RuleEvent, Transition};
@@ -43,6 +46,8 @@ struct World {
     revision: Mutex<Option<i64>>,
     status: Mutex<Option<Status>>,
     events: Mutex<Vec<RuleEvent>>,
+    /// The ticket the loader of `close` finds.
+    ticket: Mutex<Ticket>,
 }
 
 fn user() -> User {
@@ -58,6 +63,10 @@ fn booking() -> Booking {
         end: "2026-06-12T00:00:00Z".into(),
         total: "10.00".into(),
     }
+}
+
+fn ticket() -> Ticket {
+    Ticket { id: ID.into(), stage: Stage::Open, opened_at: "2000-01-01T00:00:00Z".into() }
 }
 
 struct Impl(Arc<World>);
@@ -94,9 +103,31 @@ impl IntakeService for Impl {
     }
 }
 
+impl TicketsService for Impl {
+    async fn close(&self, _r: CloseRequest, facts: CloseFacts, _t: Transition<Stage>, _c: &RequestContext) -> Result<Ticket, Error> {
+        Ok(Ticket { stage: Stage::Closed, ..facts.ticket })
+    }
+}
+
+impl TicketsFactLoaders for Impl {
+    async fn ticket(&self, _key: String, _ctx: &RequestContext) -> Result<Option<Ticket>, Error> {
+        Ok(Some(self.0.ticket.lock().unwrap().clone()))
+    }
+}
+
 struct Hooks(Arc<World>);
 
 impl BookingsHooks for Hooks {
+    async fn auth_bearer<'a>(&'a self, token: &'a str, _ctx: &'a RequestContext) -> Option<User> {
+        (token == "me").then(|| self.0.user.lock().unwrap().clone())
+    }
+
+    fn on_rule_violation(&self, event: &RuleEvent) {
+        self.0.events.lock().unwrap().push(event.clone());
+    }
+}
+
+impl TicketsHooks for Hooks {
     async fn auth_bearer<'a>(&'a self, token: &'a str, _ctx: &'a RequestContext) -> Option<User> {
         (token == "me").then(|| self.0.user.lock().unwrap().clone())
     }
@@ -115,6 +146,7 @@ impl IntakeHooks for Hooks {
 struct Servers {
     bookings: Handler<bookings_server::bookings::bookings_server::BookingsDispatch<Impl, Hooks, Impl>>,
     intake: Handler<bookings_server::bookings::intake_server::IntakeDispatch<Impl, Hooks>>,
+    tickets: Handler<bookings_server::bookings::tickets_server::TicketsDispatch<Impl, Hooks, Impl>>,
 }
 
 struct Answer {
@@ -136,7 +168,10 @@ impl Servers {
         let req = Request { method: method.into(), path: path.into(), query: String::new(), headers, body: body.to_string().into_bytes() };
         let resp: Response = match self.bookings.handle(req.clone()).await {
             Some(r) => r,
-            None => self.intake.handle(req).await.expect("a route"),
+            None => match self.tickets.handle(req.clone()).await {
+                Some(r) => r,
+                None => self.intake.handle(req).await.expect("a route"),
+            },
         };
         let doc = match &resp.body {
             Body::Bytes(bytes) => serde_json::from_slice(bytes).unwrap_or(Value::Null),
@@ -427,6 +462,38 @@ async fn the_client() {
     }
 }
 
+/// The key of a denial is the clause that denied, not the text it was found by: the two `forbid`s of
+/// `Twin` say the same words and have two keys. A move that is not due has its fixed key.
+async fn keys_of_clauses(s: &Servers, world: &World, ar: &BTreeMap<String, BTreeMap<String, String>>) {
+    let close = |language: Option<&'static str>| async move { s.send("POST", &format!("/tickets/{ID}/close"), json!({}), language, &[]).await };
+    world.user.lock().unwrap().suspended = true;
+    let a = close(Some("ar")).await;
+    assert_eq!(a.status, 403, "{:?}", a.doc);
+    assert_eq!(violation_key(&a.doc, 0), "bookings/Twin.forbid1");
+    assert_eq!(violation_text(&a.doc, 0), "Twin", "the first clause has no text in `ar`");
+    assert_eq!(a.language, None);
+    world.user.lock().unwrap().suspended = false;
+    world.user.lock().unwrap().banned = true;
+    world.events.lock().unwrap().clear();
+    let a = close(Some("ar")).await;
+    assert_eq!(a.status, 403, "{:?}", a.doc);
+    assert_eq!(violation_key(&a.doc, 0), "bookings/Twin.forbid2", "the second clause, though it says the same words");
+    assert_eq!(violation_text(&a.doc, 0), text_of(ar, "ar", "bookings/Twin.forbid2"));
+    assert_eq!(a.language.as_deref(), Some("ar"));
+    let event = only_event(world);
+    assert_eq!(event.violation.message_key.as_deref(), Some("bookings/Twin.forbid2"), "the hook hears the key of the clause");
+    world.user.lock().unwrap().banned = false;
+    // A move that is not due yet: the fixed key, set where the refusal is made.
+    world.ticket.lock().unwrap().opened_at = "2999-01-01T00:00:00Z".into();
+    let a = close(Some("pt-br")).await;
+    assert_eq!(a.status, 409, "{:?}", a.doc);
+    assert_eq!(violation_key(&a.doc, 0), "veld/transition-not-due");
+    // It is due: the move is made.
+    world.ticket.lock().unwrap().opened_at = "2000-01-01T00:00:00Z".into();
+    let a = close(None).await;
+    assert_eq!(a.status, 200, "{:?}", a.doc);
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -439,13 +506,16 @@ async fn main() {
         revision: Mutex::new(None),
         status: Mutex::new(None),
         events: Mutex::new(Vec::new()),
+        ticket: Mutex::new(ticket()),
     });
     let servers = Servers {
         bookings: BookingsHandler::create(Impl(world.clone()), Hooks(world.clone()), Impl(world.clone()), None).unwrap(),
         intake: IntakeHandler::create(Impl(world.clone()), Hooks(world.clone()), None).unwrap(),
+        tickets: TicketsHandler::create(Impl(world.clone()), Hooks(world.clone()), Impl(world.clone()), None).unwrap(),
     };
     invariants(&servers, &world, &catalogs).await;
     statements(&servers, &world, &catalogs).await;
+    keys_of_clauses(&servers, &world, &catalogs).await;
     the_client().await;
     println!("messages http ok");
 }

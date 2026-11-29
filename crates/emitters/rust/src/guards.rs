@@ -151,6 +151,7 @@ pub fn transition_guard(
     ctx: &Ctx<'_, '_>,
     index: usize,
     ep: &Endpoint,
+    catalogs: Option<&str>,
 ) -> Result<(), String> {
     let Some(t) = &ep.rules.transition else {
         return Ok(());
@@ -190,7 +191,7 @@ pub fn transition_guard(
         lit(&t.id)
     ));
     w.close();
-    due_check(w, ctx, index, (t, fact), (machine, &field, &ty))?;
+    due_check(w, ctx, index, (t, fact), (machine, &field, &ty), catalogs)?;
     w.line(format!(
         "let transition = vr::Transition {{ field: {field}.to_string(), from: transition_from, to: {ty}::{} }};",
         variant(&t.to)
@@ -207,6 +208,7 @@ fn due_check(
     index: usize,
     (t, fact): (&EndpointTransition, &veld_ir::EndpointFact),
     (machine, field, ty): (&veld_ir::Enum, &str, &str),
+    catalogs: Option<&str>,
 ) -> Result<(), String> {
     if !t.is_timed() {
         return Ok(());
@@ -226,10 +228,12 @@ fn due_check(
     });
     w.open(format!("if !vr::due(now, &{since}, {after}_i64)"));
     w.line(format!(
-        "return Err(vr::refusal(&ENDPOINTS[{index}], {}, &[(\"field\", {field}), (\"from\", transition_from.wire()), (\"to\", {})], vr::guard_violation({}, &[], \"violates rule transition: not due\")));",
+        "return Err(vr::refusal(&ENDPOINTS[{index}], {}, &[(\"field\", {field}), (\"from\", transition_from.wire()), (\"to\", {})], vr::guard_violation({}, &[], \"violates rule transition: not due\"){}));",
         lit(&prelude_sig(ctx, "InvalidTransition")),
         lit(&variant_wire(machine, &t.to)?),
-        lit(&t.id)
+        lit(&t.id),
+        // The key of a move that is not due is fixed, and set here where the refusal is made.
+        catalogs.map_or(String::new(), |path| format!(".with_key(Some({path}.fixed[1]))"))
     ));
     w.close();
     let _ = ty;
@@ -378,7 +382,7 @@ pub fn allow(
     plan: &Plan,
     (index, ep): (usize, &Endpoint),
     a: &EndpointAllow,
-    sc: &Scope,
+    (sc, catalogs): (&Scope, Option<&str>),
 ) -> Result<(), String> {
     let policy = ctx
         .tree
@@ -402,12 +406,32 @@ pub fn allow(
         .map_or(String::new(), |c| {
             format!("if {c} {{ return Err(vr::Fail::Absent); }} ")
         });
+    let call = verdict_call(ctx, &verdict, &args);
+    if !ctx.tree.messages {
+        w.open(format!(
+            "if let Some(text) = vr::denial((|| -> vr::Res<Result<(), String>> {{ {absent}Ok({call}) }})())"
+        ));
+        w.line(format!(
+            "return Err(vr::refusal(&ENDPOINTS[{index}], {}, &[(\"message\", &text)], vr::guard_violation({}, &[{}], &text)));",
+            lit(&prelude_sig(ctx, "Forbidden")),
+            lit(&policy.id),
+            reads.join(", ")
+        ));
+        w.close();
+        return Ok(());
+    }
+    // The denial says which `forbid` denied; the key of the answer is the key of that clause.
     w.open(format!(
-        "if let Some(text) = vr::denial((|| -> vr::Res<Result<(), String>> {{ {absent}Ok({}) }})())",
-        verdict_call(ctx, &verdict, &args)
+        "if let Some(denied) = vr::denial_of((|| -> vr::Res<Result<(), vr::Denied>> {{ {absent}Ok({call}) }})())"
     ));
+    let key = catalogs.map_or(String::new(), |path| {
+        format!(
+            ".with_key(Some({path}.denial_key({}, denied.forbid)))",
+            lit(&policy.id)
+        )
+    });
     w.line(format!(
-        "return Err(vr::refusal(&ENDPOINTS[{index}], {}, &[(\"message\", &text)], vr::guard_violation({}, &[{}], &text)));",
+        "return Err(vr::refusal(&ENDPOINTS[{index}], {}, &[(\"message\", &denied.message)], vr::guard_violation({}, &[{}], &denied.message){key}));",
         lit(&prelude_sig(ctx, "Forbidden")),
         lit(&policy.id),
         reads.join(", ")

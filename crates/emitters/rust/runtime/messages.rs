@@ -17,8 +17,9 @@ pub struct Catalogs {
     pub languages: &'static [(&'static str, &'static [(&'static str, &'static str)])],
     /// The `messageKey` of every rule of the member, by rule id, sorted by id.
     pub keys: &'static [(&'static str, &'static str)],
-    /// The key of each `forbid` that has a message: the policy id, the message, the key.
-    pub denials: &'static [(&'static str, &'static str, &'static str)],
+    /// The key of each `forbid` that has a message: the policy id, the number of the `forbid`
+    /// (counting every `forbid` of the policy from 1), the key; sorted.
+    pub denials: &'static [(&'static str, usize, &'static str)],
     /// The four fixed keys: `veld/transition`, `veld/transition-not-due`, `veld/version`,
     /// `veld/not-permitted`.
     pub fixed: [&'static str; 4],
@@ -38,21 +39,21 @@ impl Catalogs {
         entries.iter().find(|(k, _)| *k == key).map(|(_, text)| *text)
     }
 
-    /// The `messageKey` of a violation of `rule` with `message`: the key of its rule id; for a move
-    /// that is not due yet `veld/transition-not-due`; for a denial the key of the `forbid` whose
-    /// message it is, or `veld/not-permitted` when no `forbid` message explains it. `None` for a rule
-    /// of another member.
+    /// The `messageKey` of a violation of `rule`: the key of its rule id; `None` for a rule of another
+    /// member. A denial and a move that is not due carry their key from where they are made (see
+    /// [`Catalogs::denial_key`]): the key is never recovered from a message.
     #[must_use]
-    pub fn key_of(&self, rule: &str, message: &str) -> Option<&'static str> {
-        let key = self.keys.binary_search_by(|(id, _)| (*id).cmp(rule)).ok().map(|i| self.keys[i].1)?;
-        if key == self.fixed[0] && message == "violates rule transition: not due" {
-            return Some(self.fixed[1]);
-        }
-        if key == self.fixed[3] {
-            let found = self.denials.iter().find(|(policy, text, _)| *policy == rule && *text == message);
-            return Some(found.map_or(key, |(_, _, k)| *k));
-        }
-        Some(key)
+    pub fn key_of(&self, rule: &str) -> Option<&'static str> {
+        self.keys.binary_search_by(|(id, _)| (*id).cmp(rule)).ok().map(|i| self.keys[i].1)
+    }
+
+    /// The key of a denial by the policy `policy`: that of the `forbid` number `forbid` (from 1) when
+    /// the denial came from a `forbid` with a message, else `veld/not-permitted`.
+    #[must_use]
+    pub fn denial_key(&self, policy: &str, forbid: Option<usize>) -> &'static str {
+        forbid
+            .and_then(|n| self.denials.iter().find(|(id, k, _)| *id == policy && *k == n))
+            .map_or(self.fixed[3], |(_, _, key)| *key)
     }
 }
 
@@ -139,10 +140,13 @@ pub fn localize(catalogs: &Catalogs, accept: Option<&str>, doc: &mut Value) -> O
         };
         let rule = obj.get("rule").and_then(Value::as_str).unwrap_or_default().to_string();
         let message = obj.get("message").and_then(Value::as_str).unwrap_or_default().to_string();
-        let Some(key) = catalogs.key_of(&rule, &message) else {
+        // A violation that was made with its key (a denial, a move that is not due) keeps it.
+        let made = obj.get("messageKey").and_then(Value::as_str).map(str::to_string);
+        let Some(key) = made.or_else(|| catalogs.key_of(&rule).map(str::to_string)) else {
             texts.push(None);
             continue;
         };
+        let key = key.as_str();
         obj.insert("messageKey".to_string(), Value::from(key));
         let translated = if obj.contains_key("error") { None } else { language.as_deref().and_then(|l| catalogs.text(l, key)) };
         if let Some(text) = translated {
