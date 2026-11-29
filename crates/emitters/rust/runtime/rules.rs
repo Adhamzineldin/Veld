@@ -81,6 +81,10 @@ pub struct Violation {
     pub message: String,
     /// `overflow`, `division_by_zero`, `non_finite` (or `invalid_value`), for an evaluation error.
     pub error: Option<String>,
+    // @if messages
+    /// The key of the message in a catalog (`spec/platform.md` section 22); `None` without catalogs.
+    pub message_key: Option<String>,
+    // @end
 }
 
 impl Violation {
@@ -99,6 +103,11 @@ impl Violation {
         if let Some(e) = &self.error {
             out.push_str(&format!(",\"error\":{}", text(e)));
         }
+        // @if messages
+        if let Some(k) = &self.message_key {
+            out.push_str(&format!(",\"messageKey\":{}", text(k)));
+        }
+        // @end
         out.push('}');
         out
     }
@@ -124,6 +133,9 @@ impl Violation {
                 .unwrap_or_default(),
             message: text("message").unwrap_or_default(),
             error: text("error"),
+            // @if messages
+            message_key: text("messageKey"),
+            // @end
         })
     }
 
@@ -285,6 +297,9 @@ pub fn record(out: &mut Vec<Violation>, path: &str, id: &str, name: &str, fields
         fields: fields.iter().map(|f| (*f).to_string()).collect(),
         message,
         error,
+        // @if messages
+        message_key: None,
+        // @end
     });
 }
 
@@ -537,6 +552,9 @@ pub fn guard_violation(rule: &str, fields: &[&str], message: &str) -> Violation 
         fields: fields.iter().map(|f| (*f).to_string()).collect(),
         message: message.to_string(),
         error: None,
+        // @if messages
+        message_key: None,
+        // @end
     }
 }
 
@@ -977,6 +995,9 @@ pub fn derived<T>(out: &mut Vec<Violation>, path: &str, id: &str, name: &str, fi
                 fields: fields.iter().map(|f| (*f).to_string()).collect(),
                 message: format!("field {name} could not be computed"),
                 error: Some(e.as_str().to_string()),
+                // @if messages
+                message_key: None,
+                // @end
             });
             None
         }

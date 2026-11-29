@@ -409,6 +409,12 @@ fn dispatch(w: &mut CodeWriter, tree: &Tree<'_>, svc: &Service, n: &Needs, typed
     w.open("fn on_error(&self, err: &veld::Error, ctx: &veld::server::RequestContext)");
     w.line("self.hooks.on_error(err, ctx);");
     w.close().blank();
+    if let Some(path) = crate::messages::catalogs_path(tree, svc.package) {
+        w.line("fn catalogs(&self) -> Option<&'static veld::messages::Catalogs> {");
+        w.line(format!("    Some(&{path})"));
+        w.line("}");
+        w.blank();
+    }
     if rules {
         rules_forwards(w, tree, svc);
     }

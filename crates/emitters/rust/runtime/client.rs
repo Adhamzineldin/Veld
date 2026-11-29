@@ -386,6 +386,9 @@ pub struct Core<T: Transport> {
     // #if rules
     digest: Option<Arc<Digest>>,
     // #endif
+    // @if messages
+    catalogs: Option<&'static super::messages::Catalogs>,
+    // @end
 }
 // #if rules
 
@@ -427,6 +430,9 @@ impl<T: Transport> Clone for Core<T> {
             // #if rules
             digest: self.digest.clone(),
             // #endif
+            // @if messages
+            catalogs: self.catalogs,
+            // @end
         }
     }
 }
@@ -460,12 +466,27 @@ impl<T: Transport> Core<T> {
             .filter(|b| !b.is_empty())
             .ok_or_else(|| Error::Transport("no base URL: pass `base_url` in the client options".to_string()))?;
         let validate = options.validate.unwrap_or(validate_default);
+        // @if !messages
         // #if !rules
         Ok(Core { transport: Arc::new(transport), base: base.trim_end_matches('/').to_string(), options, std, validate })
         // #endif
         // #if rules
         Ok(Core { transport: Arc::new(transport), base: base.trim_end_matches('/').to_string(), options, std, validate, digest: None })
         // #endif
+        // @end
+        // @if messages
+        Ok(Core {
+            transport: Arc::new(transport),
+            base: base.trim_end_matches('/').to_string(),
+            options,
+            std,
+            validate,
+            // #if rules
+            digest: None,
+            // #endif
+            catalogs: None,
+        })
+        // @end
     }
     // #if rules
 
@@ -520,6 +541,22 @@ impl<T: Transport> Core<T> {
         &self.transport
     }
 
+    // @if messages
+
+    /// The keys of the rules of the client's package (`spec/platform.md` section 22): the violations of
+    /// the local check carry the `messageKey` of their rule.
+    #[must_use]
+    pub fn with_keys(mut self, catalogs: &'static super::messages::Catalogs) -> Self {
+        self.catalogs = Some(catalogs);
+        self
+    }
+
+    /// The message catalogs the client was generated with.
+    #[must_use]
+    pub fn catalogs(&self) -> Option<&'static super::messages::Catalogs> {
+        self.catalogs
+    }
+    // @end
     fn validation_error(&self, ep: &EndpointSpec, issues: &[Issue]) -> Error {
         let spec = ep.errors.iter().find(|e| e.sig == self.std.validation);
         let data = serde_json::json!({ "issues": serde_json::to_value(issues).unwrap_or(Value::Null) });
@@ -539,6 +576,17 @@ impl<T: Transport> Core<T> {
 
     /// The local `ValidationError` of rule violations: one issue each, plus the violations.
     fn rule_error(&self, ep: &EndpointSpec, violations: Vec<super::rules::Violation>) -> Error {
+        // @if messages
+        let violations: Vec<super::rules::Violation> = violations
+            .into_iter()
+            .map(|mut v| {
+                if let Some(catalogs) = self.catalogs {
+                    v.message_key = catalogs.key_of(&v.rule, &v.message).map(str::to_string);
+                }
+                v
+            })
+            .collect();
+        // @end
         let spec = ep.errors.iter().find(|e| e.sig == self.std.validation);
         Error::Problem(Problem {
             sig: self.std.validation.to_string(),

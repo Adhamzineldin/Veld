@@ -14,6 +14,7 @@ pub mod endpoints;
 pub mod events;
 pub mod flags;
 pub mod guards;
+pub mod messages;
 pub mod models;
 pub mod outbox;
 pub mod package;
@@ -118,6 +119,7 @@ fn all_capabilities() -> Capabilities {
         .with(Feature::Tenancy)
         .with(Feature::Audit)
         .with(Feature::Limits)
+        .with(Feature::Messages)
 }
 
 fn precheck(req: &GenRequest<'_>, caps: &Capabilities) -> Result<(), Vec<GenDiagnostic>> {
@@ -369,6 +371,9 @@ impl Generator for Rust {
         // and the marks of the schemas with it.
         let capture = server && serving && rules && opts.capture_violations == Some(true);
         let p1 = if capture { p1.with_capture(req) } else { p1 };
+        // A member with catalogs: the runtime has the language rule and the keys; the server writes
+        // its answers in the language of the request.
+        let catalogs = messages::uses(&main_tree(req));
         let f = Features {
             events: main_tree(req).uses_events(),
             version,
@@ -416,6 +421,8 @@ impl Generator for Rust {
             tenant_events: p1.tenant_events,
             audit_log: serving && (p1.audit || capture),
             capture,
+            messages: catalogs,
+            messages_server: catalogs && serving,
             limits: serving && p1.limits,
             limits_client: p1.limits_client,
             pii: p1.pii,
@@ -458,6 +465,7 @@ impl Generator for Rust {
             };
             mods.entry(*sid).or_default().push(m);
         }
+        messages::emit(&mut files, &main, server, &mut mods)?;
         if server {
             server::emit(&mut files, &main)?;
             for sid in events::emit(&mut files, &main)? {
