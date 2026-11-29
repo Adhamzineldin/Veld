@@ -126,7 +126,7 @@ public final class TimedHttp {
     Instant limit = NOW.minus(Duration.ofHours(24));
     put(id(1), Status.PENDING, limit);
     VeldResponse exact = post(handler, "/bookings/" + id(1) + "/expire");
-    check(exact.status() == 200, "exactly due: " + exact.status() + exact.body());
+    check(exact.status() == 201, "exactly due: " + exact.status() + exact.body());
     check(STORE.get(id(1)).status() == Status.CANCELLED, "and the handler moved it");
 
     put(id(2), Status.PENDING, limit.plusMillis(1));

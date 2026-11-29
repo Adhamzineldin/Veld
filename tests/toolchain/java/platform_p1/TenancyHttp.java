@@ -192,6 +192,7 @@ public final class TenancyHttp {
     check(send(handler, "GET", "/tenants/" + ID, mine.toUpperCase(), null).status() == 200, "a uuid in any case");
 
     // A value of another tenant in a list or a page: 500, nothing sent, one event for the value.
+    events.clear(); // the `seen` request above reported its own rejected `require`
     VeldResponse list = send(handler, "GET", "/tenants", mine, null);
     internal(list, "a list with a value of another tenant");
     check(!list.body().contains("\"b\""), "nothing of the other tenant is sent");
@@ -219,10 +220,13 @@ public final class TenancyHttp {
     String foreign = "{\"copy\":{\"id\":\"" + ID + "\",\"tenantId\":\"" + THEIRS + "\",\"title\":\"c\",\"open\":false}}";
     VeldResponse dup = send(handler, "POST", "/tenants/" + ID + "/copy", mine, own);
     check(dup.status() == 409, "a declared error of the caller's own tenant is sent: " + dup.status() + " " + dup.body());
-    check(events.isEmpty(), "no event for it");
+    // The failed `require` is reported, as for any rejected request; no tenant event comes with it.
+    check(events.stream().allMatch(e -> e.position() == RuleWalk.Position.INPUT), "no output event for it: " + events);
+    events.clear();
     VeldResponse refused = send(handler, "POST", "/tenants/" + ID + "/copy", mine, foreign);
     internal(refused, "a declared error that holds another tenant's value");
-    check(events.size() == 1 && events.get(0).violation().path().equals("error.copy"), "the path in an error: " + events);
+    List<RuleWalk.Event> tenant = events.stream().filter(e -> e.position() == RuleWalk.Position.OUTPUT).toList();
+    check(tenant.size() == 1 && tenant.get(0).violation().path().equals("error.copy"), "the path in an error: " + events);
     events.clear();
     }
 
@@ -235,11 +239,11 @@ public final class TenancyHttp {
     // A request may lack the tenant member, or carry it: the application sets the real one.
     String lacking = "{\"id\":\"" + ID + "\",\"title\":\"t\",\"open\":false}";
     VeldResponse created = send(handler, "POST", "/tenants", mine, lacking);
-    check(created.status() == 200, "a request without the tenant member is accepted: " + created.status() + " " + created.body());
+    check(created.status() == 201, "a request without the tenant member is accepted: " + created.status() + " " + created.body());
     check(mine.equals(body(created).get("tenantId").asString()), "the answer has the caller's tenant");
     String carrying = "{\"id\":\"" + ID + "\",\"tenantId\":\"" + THEIRS + "\",\"title\":\"t\",\"open\":false}";
     VeldResponse kept = send(handler, "POST", "/tenants", mine, carrying);
-    check(kept.status() == 200, "a request that carries the member is accepted: " + kept.status() + " " + kept.body());
+    check(kept.status() == 201, "a request that carries the member is accepted: " + kept.status() + " " + kept.body());
     check(THEIRS.equals(carried), "the member is kept as received: " + carried);
     check(mine.equals(body(kept).get("tenantId").asString()), "and the application still sets the tenant");
 
