@@ -342,6 +342,9 @@ pub struct Flags {
     pub visibility: bool,
     /// Tenancy (`tenancy`, section 3): a server's answers or facts can be tenant-scoped. Needs `rules`.
     pub tenancy: bool,
+    /// The flag context has the caller's tenant (`spec/platform.md` section 9.2) without any
+    /// tenancy being enforced: the tenant of the principal's model is read, nothing is checked.
+    pub flag_tenant: bool,
     /// The audit log (`audit`, section 4): an endpoint of a server is `@audited`.
     pub audit: bool,
     /// The capture of a violation (`capture-violations`, `spec/targets/java.md` section 18.2): the
@@ -371,7 +374,7 @@ impl Flags {
     /// Any platform phase P1 feature of a server: `Platform` and the per-request state.
     #[must_use]
     pub fn platform(&self) -> bool {
-        self.visibility || self.tenancy || self.audit || self.limits_server
+        self.visibility || self.tenancy || self.flag_tenant || self.audit || self.limits_server
     }
 
     /// The answers of a server are shaped (visibility, the tenant check).
@@ -495,9 +498,13 @@ pub fn emit_with(
         "preconditions_limits" => flags.preconditions && flags.limits,
         "preconditions_not_limits" => flags.preconditions && !flags.limits,
         "limits_runtimecfg" => flags.limits && flags.runtime_config,
-        "tenant_support" => flags.tenancy || flags.limits_server,
-        "flags_tenant" => flags.flags && (flags.tenancy || flags.limits_server),
-        "flags_no_tenant" => flags.flags && !(flags.tenancy || flags.limits_server),
+        "tenant_support" => flags.tenancy || flags.limits_server || flags.flag_tenant,
+        "flags_tenant" => {
+            flags.flags && (flags.tenancy || flags.limits_server || flags.flag_tenant)
+        }
+        "flags_no_tenant" => {
+            flags.flags && !(flags.tenancy || flags.limits_server || flags.flag_tenant)
+        }
         "audit" => flags.audit,
         "declared_of" => flags.shapes() || flags.audit,
         "not_audit" => !flags.audit,
@@ -632,7 +639,7 @@ mod tests {
     #[test]
     fn the_regions_of_the_platform_features_pair_up_in_every_combination() {
         for base in older() {
-            for bits in 0..64u32 {
+            for bits in 0..128u32 {
                 let flags = Flags {
                     visibility: bits & 1 != 0,
                     tenancy: bits & 2 != 0,
@@ -640,7 +647,8 @@ mod tests {
                     limits_server: bits & 8 != 0,
                     limits: bits & 16 != 0,
                     tenant_fields: bits & 32 != 0,
-                    rules: base.rules || bits & 2 != 0,
+                    flag_tenant: bits & 64 != 0,
+                    rules: base.rules || bits & 2 != 0 || bits & 64 != 0,
                     ..base
                 };
                 let mut files = FileSet::new();

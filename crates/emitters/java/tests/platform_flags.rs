@@ -274,3 +274,28 @@ fn the_flag_context_has_the_tenant_of_the_caller() {
     }
     run_driver("flags_tenant", "FlagsTenant", Role::Server, "gen.b", false);
 }
+
+/// A flag context with the caller's tenant is not tenancy (`spec/platform.md` section 9.2): the
+/// principal has a `@tenant` field, an endpoint reads a flag, no answer or fact is tenant-scoped,
+/// and a `saga` endpoint exists. It generates, the saga endpoint compiles, and the flag context
+/// still has the tenant (`Router.flagTenant`).
+#[test]
+fn a_flag_tenant_does_not_refuse_a_saga_endpoint() {
+    if !require_javac("a_flag_tenant_does_not_refuse_a_saga_endpoint") {
+        return;
+    }
+    let ir = contract("flags_saga");
+    let mut o = options("gen.b", Some("17"));
+    o["sagas"] = serde_json::json!("experimental");
+    let all = ir.services.iter().map(|s| s.id).collect();
+    let files = run(&ir, Role::Server, all, vec![], None, o);
+    assert!(
+        text(&files, "gen/b/runtime/Router.java").contains("hooks.principal().tenantKind()"),
+        "the flag context has no tenant"
+    );
+    let work = tempfile::tempdir().unwrap();
+    let sources = write_files(work.path(), &files);
+    for release in releases() {
+        javac_ok(work.path(), &sources, release);
+    }
+}
