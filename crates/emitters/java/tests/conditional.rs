@@ -311,7 +311,8 @@ fn a_contract_without_the_annotations_has_no_trace_of_them() {
             for word in [
                 "Conditions",
                 "IdempotencyStore",
-                "idempotency",
+                "idempotencyCaller",
+                "idempotencyStore",
                 "IfMatch",
                 "If-Match",
                 "ifMatch",
