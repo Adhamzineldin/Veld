@@ -339,6 +339,7 @@ impl Generator for Java {
             rules: rules || policies || rollout || output_mode || derived || p1.any(),
             visibility: p1.visibility,
             tenancy: p1.tenancy,
+            flag_tenant: p1.flag_tenant,
             // The capture keeps the parameters and the facts of a request the way the audit log does.
             audit: p1.audit || p1.capture,
             capture: p1.capture,
