@@ -268,7 +268,17 @@ fn the_client_of_a_saga_service_is_an_ordinary_post_with_a_required_key() {
     assert!(
         text(&client, "gen/c/shop/client/ShopClient.java").contains("book(BookRequest request)")
     );
-    assert!(client.paths().all(|p| !p.contains("Saga")));
+    // The prelude of a client has `SagaFailed`, which the endpoint declares; the orchestrator is not there.
+    assert!(
+        client
+            .paths()
+            .all(|p| !p.contains("/Saga") || p.contains("/prelude/"))
+    );
+    assert!(
+        client
+            .paths()
+            .all(|p| !p.ends_with("/Sagas.java") && !p.ends_with("/SagaPlan.java"))
+    );
     for (path, bytes) in client.iter() {
         assert!(
             !String::from_utf8_lossy(bytes).contains("SagaPlan"),
