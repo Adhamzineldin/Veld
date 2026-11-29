@@ -153,7 +153,7 @@ pub fn workspace(ir: &Ir) -> PathBuf {
     // The same library features as the generated crate, so that the C library is built once.
     std::fs::write(
         harness.join("Cargo.toml"),
-        "[package]\nname = \"events-harness\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\nevents-server = { path = \"../server\" }\nserde_json = \"1\"\nrdkafka = { version = \"0.38\", default-features = false, features = [\"cmake-build\", \"tokio\"] }\nlapin = { version = \"4\", default-features = false, features = [\"tokio\"] }\ntokio = { version = \"1\", features = [\"rt-multi-thread\", \"macros\", \"time\", \"sync\"] }\n",
+        "[package]\nname = \"events-harness\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\nevents-server = { path = \"../server\" }\nserde_json = \"1\"\nrdkafka = { version = \"0.38\", default-features = false, features = [\"cmake-build\", \"tokio\"] }\nlapin = { version = \"4\", default-features = false, features = [\"tokio\"] }\ntokio = { version = \"1\", features = [\"rt-multi-thread\", \"macros\", \"time\", \"sync\", \"net\", \"io-util\"] }\n",
     )
     .unwrap();
     std::fs::write(
