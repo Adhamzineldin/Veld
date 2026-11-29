@@ -279,6 +279,25 @@ fn arguments_must_fit_the_endpoint() {
 }
 
 #[test]
+fn a_field_that_is_written_but_wrong_is_one_diagnostic_not_also_missing() {
+    // `roomId` is written with the wrong type: the type error is the only diagnostic for it.
+    let found = saga_codes(&saga_with(
+        "    step hold = Rooms.hold(body: { roomId: \"notauuid\" })",
+    ));
+    let errors: Vec<_> = found.iter().filter(|c| c.starts_with('E')).collect();
+    assert_eq!(errors.len(), 1, "{found:?}");
+    // A field that is really absent is still reported.
+    let missing = saga_codes(&saga_with(
+        "    step hold = Rooms.hold(body: { note: \"x\" })",
+    ));
+    assert_eq!(
+        missing.iter().filter(|c| **c == "E1201").count(),
+        1,
+        "{missing:?}"
+    );
+}
+
+#[test]
 fn a_service_that_is_not_consumed_is_e1201_and_a_consumed_one_is_not() {
     let rooms = "model Hold { id: uuid }\nmodel Req { roomId: uuid }\nservice Rooms at \"/rooms\" {\n  @idempotent\n  post \"/hold\" hold(body: Req) -> Hold\n}\n";
     let checkout = "model Mine { roomId: uuid }\nservice Checkout at \"/checkout\" {\n  saga post \"/\" go(body: Mine) -> 204 {\n    step hold = Rooms.hold(body: { roomId: body.roomId })\n    timeout seconds(30)\n  }\n}\n";
