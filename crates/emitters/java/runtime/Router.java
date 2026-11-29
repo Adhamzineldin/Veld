@@ -669,10 +669,27 @@ public final class Router implements VeldHandler {
     for (EndpointSpec.Declared d : spec.errors()) {
       if (d.sig().equals(sig)) {
         Json data = answer.body() == null ? Json.object().build() : answer.body();
-        return failure(d.factory().create(data, d.status(), spec.sig()), spec, ctx);
+        VeldResponse written = failure(d.factory().create(data, d.status(), spec.sig()), spec, ctx);
+        return withStatus(written, d.sig(), answer.status());
       }
     }
     return problem(std.internal(), "Internal", 500, spec.sig(), Json.object().build());
+  }
+
+  /**
+   * A declared error that a step answered is answered with the status the step answered, not the
+   * one the saga declares for it (spec/platform.md section 18.1, item 9): the status of the response
+   * and the {@code status} member of its problem document.
+   */
+  private static VeldResponse withStatus(VeldResponse written, String sig, int status) {
+    if (written.status() == status || written.body() == null) {
+      return written;
+    }
+    Json parsed = Json.parse(written.body());
+    if (!(parsed instanceof Json.Obj doc) || !(doc.get("type") instanceof Json.Str type) || !type.value().equals(sig)) {
+      return written;
+    }
+    return new VeldResponse(status, written.headers(), doc.with("status", Json.of((long) status)).write());
   }
 
   private static VeldResponse sagaReplayed(VeldResponse response) {
