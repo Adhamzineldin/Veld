@@ -1015,7 +1015,7 @@ tests/rules/<group>/<name>.json      cases for it
 
 ## 17. Lifecycle (Phase 5)
 
-**Status: 17.1 is implemented in the compiler, the tools, the reference evaluator and the four built-in generators (`node`, `typescript`, `java`, `rust`); a generator that does not declare `rules_rollout` refuses it with `E0801`. 17.2 is implemented outside the generators (the compiler, the IR, the reference evaluator, `veld test`, `veld fmt`, `veld diff`, the OpenAPI export and the fuzzer); no generator implements it yet, so each reports `E0801` for `rules_derived`. 17.3 is implemented on the side of the tool (`veld test --from-violation`); the server option that produces a capture is not built. 18 is implemented (`veld check --prove` and `veld diff --prove`).** Sections 17 and 18 were written before their code, as the rest of this document was.
+**Status: 17.1 is implemented in the compiler, the tools, the reference evaluator and the four built-in generators (`node`, `typescript`, `java`, `rust`); a generator that does not declare `rules_rollout` refuses it with `E0801`. 17.2 is implemented outside the generators (the compiler, the IR, the reference evaluator, `veld test`, `veld fmt`, `veld diff`, the OpenAPI export and the fuzzer); no generator implements it yet, so each reports `E0801` for `rules_derived`. 17.3 is implemented on the side of the tool (`veld test --from-violation`); the server option that produces a capture (`capture-violations`) is built in the Node, Java and Rust generators. 18 is implemented (`veld check --prove` and `veld diff --prove`).** Sections 17 and 18 were written before their code, as the rest of this document was.
 
 ### 17.1 Rolling a rule out: `@rollout(audit)`
 
