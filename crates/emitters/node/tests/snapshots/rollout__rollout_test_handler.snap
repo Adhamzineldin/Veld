@@ -67,8 +67,8 @@ function auditedHeader(found: readonly veld.Violation[]): string {
   return veld.base64Encode(JSON.stringify(found.slice(0, 100))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/** What the test handler of `Parties` takes from the hooks: the observers of the production hooks. */
-export type PartiesTestHooks = Omit<PartiesHooks, 'facts' | 'clock' | 'auth' | 'middleware'>;
+/** What the test handler of `Parties` takes from the hooks: the observers of the production hooks, and the output mode of the rules, which a test handler takes here because it has no runtime config. */
+export type PartiesTestHooks = Omit<PartiesHooks, 'facts' | 'clock' | 'auth' | 'middleware'> & { rules?: { output?: veld.RuleOutputMode } };
 
 /** Takes the endpoint apart from authentication and the application's handler. */
 function open(ep: veld.ServerEndpoint): veld.ServerEndpoint {

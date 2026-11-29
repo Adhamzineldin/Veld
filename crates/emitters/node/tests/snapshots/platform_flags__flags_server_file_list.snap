@@ -1,0 +1,17 @@
+---
+source: crates/emitters/node/tests/platform_flags.rs
+expression: "server.paths().collect::<Vec<_>>().join(\"\\n\")"
+---
+README.md
+index.ts
+models/bookings.ts
+package.json
+policies/bookings.ts
+prelude.ts
+runtime.ts
+runtime/flags.ts
+runtime/rules.ts
+runtime/veld.ts
+server/adapters.ts
+server/rooms-test-handler.ts
+server/rooms.ts
