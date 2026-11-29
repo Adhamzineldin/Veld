@@ -108,7 +108,10 @@ fn another_argument_or_none_is_e0602() {
 #[test]
 fn an_argument_after_the_expression_is_a_syntax_error() {
     let src = format!("{USER}model B {{ x?: string @visible(when: true, x: 1) }}\n");
-    assert_eq!(codes(&src), vec!["E0003"]);
+    // spec/platform.md section 2 makes it a syntax error; how many follow-on errors the parser
+    // reports while it recovers is not part of the spec.
+    let found = codes(&src);
+    assert!(!found.is_empty() && found.iter().all(|c| *c == "E0003"), "{found:?}");
 }
 
 #[test]
