@@ -1,0 +1,12 @@
+---
+source: crates/emitters/node/tests/platform_service_levels.rs
+expression: "server.paths().collect::<Vec<_>>().join(\"\\n\")"
+---
+README.md
+index.ts
+models/bookings.ts
+package.json
+prelude.ts
+runtime/veld.ts
+server/adapters.ts
+server/rooms.ts

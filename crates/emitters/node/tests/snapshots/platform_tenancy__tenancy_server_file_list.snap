@@ -1,0 +1,16 @@
+---
+source: crates/emitters/node/tests/platform_tenancy.rs
+expression: "server.paths().collect::<Vec<_>>().join(\"\\n\")"
+---
+README.md
+errors/bookings.ts
+index.ts
+models/bookings.ts
+package.json
+prelude.ts
+runtime.ts
+runtime/rules.ts
+runtime/veld.ts
+server/adapters.ts
+server/tenants-test-handler.ts
+server/tenants.ts

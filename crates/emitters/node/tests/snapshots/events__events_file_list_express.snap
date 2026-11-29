@@ -8,6 +8,7 @@ index.ts
 models/t.ts
 package.json
 prelude.ts
+runtime.ts
 runtime/events.ts
 runtime/rules.ts
 runtime/veld.ts
