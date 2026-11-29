@@ -618,31 +618,33 @@ fn classify(err: Error) -> Tried {
     }
 }
 
-/// The sagas a resumer of this process is running, by the name it claims under and the saga id: a
-/// second `resume` of the same name (an interval that fires while the first still runs) leaves them
-/// alone, which the claim cannot do, because it is granted again to the owner that holds it. The
-/// mark does not depend on the store object: one name is one orchestrator, whatever it runs on.
-static LIVE: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
+/// The sagas a resumer of this process is running, by the name it claims under, the operation and
+/// the saga id: a second `resume` of the same name (an interval that fires while the first still
+/// runs) leaves them alone, which the claim cannot do, because it is granted again to the owner that
+/// holds it. The mark does not depend on the store object. The operation keeps the sagas of two
+/// services apart; two stores of one service in one process under one configured name still share
+/// the marks of their ids.
+static LIVE: Mutex<BTreeSet<(String, String, String)>> = Mutex::new(BTreeSet::new());
 
 /// Marks a saga as run by `owner` in this process until it is dropped. A run whose future is
 /// dropped, or that ends any other way, is no longer marked.
 struct Live {
-    owner: String,
-    id: String,
+    key: (String, String, String),
 }
 
 impl Live {
     /// `None` when `owner` already runs the saga here.
-    fn enter(owner: &str, id: &str) -> Option<Live> {
+    fn enter(owner: &str, operation: &str, id: &str) -> Option<Live> {
+        let key = (owner.to_string(), operation.to_string(), id.to_string());
         let mut set = LIVE.lock().ok()?;
-        set.insert((owner.to_string(), id.to_string())).then(|| Live { owner: owner.to_string(), id: id.to_string() })
+        set.insert(key.clone()).then_some(Live { key })
     }
 }
 
 impl Drop for Live {
     fn drop(&mut self) {
         if let Ok(mut set) = LIVE.lock() {
-            set.remove(&(std::mem::take(&mut self.owner), std::mem::take(&mut self.id)));
+            set.remove(&self.key);
         }
     }
 }
@@ -653,9 +655,19 @@ const DEFAULT_LEASE_MS: i64 = 60_000;
 
 static OWNERS: AtomicU64 = AtomicU64::new(0);
 
-/// A name no other orchestrator of this process has.
+/// A random number that differs from one process to the next (the keys of the standard hasher are
+/// drawn from the system when the process starts), so that the names of two replicas, which may
+/// have one process id and one counter (two containers), do not meet.
+fn process_nonce() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    static NONCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *NONCE.get_or_init(|| std::collections::hash_map::RandomState::new().build_hasher().finish())
+}
+
+/// A name no other orchestrator has, in this process or in another: the name of a claim is how a
+/// store tells orchestrators apart, and it grants a claim again to the name that holds it.
 fn new_owner() -> String {
-    format!("saga-{}-{}", std::process::id(), OWNERS.fetch_add(1, Ordering::Relaxed))
+    format!("saga-{}-{:016x}-{}", std::process::id(), process_nonce(), OWNERS.fetch_add(1, Ordering::Relaxed))
 }
 
 struct Run<'a, H: SagaHost> {
@@ -1039,7 +1051,7 @@ pub async fn resume<H: SagaHost>(host: &H, set: &'static SagaSet, options: &Resu
         };
         let plan = &set.plans[plan_ix];
         // The mark is taken before the first await of this saga, and kept until it is dropped.
-        let Some(_live) = Live::enter(&owner, &listed.id).filter(|_| listed.steps.len() == plan.steps.len()) else {
+        let Some(_live) = Live::enter(&owner, &listed.operation, &listed.id).filter(|_| listed.steps.len() == plan.steps.len()) else {
             report.skipped += 1;
             continue;
         };
