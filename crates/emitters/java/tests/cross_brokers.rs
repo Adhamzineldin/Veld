@@ -811,6 +811,9 @@ fn a_child_that_outlives_its_limit_is_killed_and_its_output_is_in_the_failure() 
     let mut command = Command::new("sh");
     command.args(["-c", "echo started; echo oops >&2; sleep 600"]);
     let mut child = Proc::spawn("a slow child".into(), command);
+    // The shell can take longer than the limit below just to start (Git Bash on a Windows
+    // runner): wait until the child has written, so the failure has something to carry.
+    child.wait_for("started", Duration::from_secs(60));
     let start = Instant::now();
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         child.wait_for("READY", Duration::from_millis(500));
