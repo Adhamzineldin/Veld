@@ -354,7 +354,7 @@ async fn endpoint_statements_and_pages_read_a_missing_derived_field() {
     assert_eq!(a.doc["data"]["message"], json!("not permitted"));
     let a = post(&s, "/shop/checked", &[], Some(json!({}))).await;
     assert_eq!(a.status, 200, "an ensure and an old(...) that read it skip: {}", a.text);
-    let page = json!({ "page": { "items": [{}, {}], "total": 2, "page": 0, "size": 2 } });
+    let page = json!({ "page": { "items": [{}, {}], "total": "2", "page": 0, "size": 2 } });
     let a = post(&s, "/shop/shelves", &[], Some(page)).await;
     assert_eq!(a.status, 204, "a derived field in the items of a page is skipped: {}", a.text);
     assert_eq!(heard(&s), Vec::<String>::new());
