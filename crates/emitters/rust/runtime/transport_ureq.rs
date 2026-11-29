@@ -57,7 +57,7 @@ impl UreqTransport {
         };
         match result {
             Ok(resp) | Err(ureq::Error::Status(_, resp)) => Ok(resp),
-            Err(ureq::Error::Transport(t)) => Err(Error::Transport(t.to_string())),
+            Err(ureq::Error::Transport(t)) => Err(Error::Transport(format!("the request failed: {}", t.kind()))),
         }
     }
 }

@@ -122,7 +122,7 @@ fn envelope(bytes: &[u8]) -> Result<Map<String, Json>, ConsumeError> {
     if let Some(Json::String(ct)) = m.get("datacontenttype")
         && ct != DATA_CONTENT_TYPE
     {
-        return malformed(format!("`datacontenttype` is `{ct}`"));
+        return malformed("`datacontenttype` is not `application/json`");
     }
     if m.contains_key("data_base64") {
         return malformed("`data_base64` is not allowed");
