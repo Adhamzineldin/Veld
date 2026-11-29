@@ -1,6 +1,6 @@
 //! `@version` and `@idempotent` through the real binary (`spec/rules.md` sections 11.7 to 11.9):
 //! `veld test` runs the pending vector contracts offline, `veld check` accepts them, `veld fmt`
-//! leaves them alone once formatted, and `veld generate` refuses a contract that uses either.
+//! leaves them alone once formatted, and `veld generate` generates a contract that uses either.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
@@ -81,20 +81,26 @@ fn check_accepts_the_contracts_and_fmt_is_stable() {
     }
 }
 
+/// The default generators implement `@version` and `@idempotent` (spec/rules.md 11): generation
+/// succeeds and the generated code carries the `If-Match` / `Idempotency-Key` handling.
 #[test]
-fn a_generator_that_does_not_implement_the_features_refuses_with_e0801() {
-    let tmp = project_with(&vectors("version.veld.pending"));
-    veld(tmp.path())
-        .arg("generate")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("E0801"))
-        .stderr(predicate::str::contains("rules_version"));
-    let tmp = project_with(&vectors("idempotency.veld.pending"));
-    veld(tmp.path())
-        .arg("generate")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("E0801"))
-        .stderr(predicate::str::contains("idempotency"));
+fn the_default_generators_implement_version_and_idempotency() {
+    for (name, header) in [
+        ("version.veld.pending", "If-Match"),
+        ("idempotency.veld.pending", "Idempotency-Key"),
+    ] {
+        let tmp = project_with(&vectors(name));
+        veld(tmp.path()).arg("generate").assert().success();
+        let all = [
+            "generated/server/runtime/veld.ts",
+            "generated/client/demo/client.ts",
+        ]
+        .iter()
+        .map(|f| fs::read_to_string(tmp.path().join(f)).unwrap())
+        .collect::<String>();
+        assert!(
+            all.contains(header),
+            "{name}: no {header} in the generated code"
+        );
+    }
 }

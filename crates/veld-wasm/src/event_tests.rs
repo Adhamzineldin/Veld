@@ -1,5 +1,5 @@
 //! The playground engine on a contract with events (`spec/events.md`): it compiles, formats and
-//! exports it, a client ignores the events and a server says `E0801`.
+//! exports it, a client ignores the events and a server generates them (spec/events.md).
 
 use crate::api::{ProjectIn, SourceIn, TargetIn, compile, export_openapi, format, generate};
 
@@ -54,15 +54,12 @@ fn a_contract_with_events_compiles() {
 }
 
 #[test]
-fn a_server_refuses_events_and_a_client_ignores_them() {
+fn a_server_generates_events_and_a_client_ignores_them() {
     let p = ProjectIn::default();
     for (emitter, framework) in [("java", Some("jdk")), ("rust", Some("axum"))] {
         let r = generate(&files(), &target(emitter, "server", framework), &p);
-        assert!(!r.ok && r.files.is_empty(), "{emitter}");
         assert!(
-            r.diagnostics
-                .iter()
-                .any(|d| d.code == "E0801" && d.message.contains("events")),
+            r.ok && !r.files.is_empty(),
             "{emitter}: {:?}",
             r.diagnostics
         );
