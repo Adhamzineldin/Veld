@@ -7,7 +7,7 @@ error[E0601]: unknown annotation `@bogus`
   |
 1 | @bogus
   |  ^^^^^
-  = help: known annotations: @auth, @middleware, @deprecated, @min, @max, @length, @pattern, @format, @readonly, @wire, @example, @discriminator, @query, @header, @version
+  = help: known annotations: @auth, @middleware, @deprecated, @min, @max, @length, @pattern, @format, @readonly, @wire, @example, @discriminator, @query, @header
 
 error[E0601]: unknown annotation `@nope`
  --> app/app.veld:3:11
