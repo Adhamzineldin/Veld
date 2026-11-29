@@ -125,6 +125,27 @@ fn every_timed_example_passes_through_the_generated_test_handler_on_the_jdk_serv
     assert_eq!(passed, 8, "every example of the timed contract");
 }
 
+/// The same 8 examples through the generated test handler inside a Spring Boot application: the
+/// Spring adapter serves the same handler (`spec/targets/java.md` section 5).
+#[test]
+fn every_timed_example_passes_through_the_generated_test_handler_on_spring() {
+    let name = "every_timed_example_passes_on_spring";
+    if !require_javac(name) || !spring_available(name) {
+        return;
+    }
+    let ir = examples_ir();
+    let files = generate(&ir, Role::Server, Some("spring"), true);
+    let app = start_spring(
+        "spring-timed",
+        &files,
+        &["platform_p2/spring-timed/App.java"],
+        "/__veld/test",
+        &[],
+    );
+    let passed = run_every_example(&ir, &format!("http://127.0.0.1:{}", app.port));
+    assert_eq!(passed, 8, "every example of the timed contract");
+}
+
 /// The boundary of the due check, `timedMoves()` and the runner, over the production handler.
 #[test]
 fn the_due_check_and_the_runner_over_the_real_entry_point() {
