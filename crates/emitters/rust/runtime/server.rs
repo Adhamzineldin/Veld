@@ -625,6 +625,23 @@ pub trait Endpoints: Send + Sync + 'static {
     fn idem_release<'a>(&'a self, _scope: &'a str, _key: &'a str) -> impl Future<Output = Result<(), Error>> + Send + 'a {
         async { Ok(()) }
     }
+    // @if sagas
+
+    /// Whether `endpoint` is a `saga`: after step 5 the saga store is asked, not the idempotency store.
+    fn saga_endpoint(&self, _endpoint: usize) -> bool {
+        false
+    }
+
+    /// Starts the saga of `endpoint` and runs it to its end, or answers a request whose id names a
+    /// saga that exists.
+    fn saga_start<'a>(
+        &'a self,
+        _endpoint: usize,
+        _new: super::sagas::NewSaga,
+    ) -> impl Future<Output = Result<super::sagas::Reply, Error>> + Send + 'a {
+        async { Err(Error::other("the service has no sagas")) }
+    }
+    // @end
     // @end
     // @end
 
@@ -2063,6 +2080,21 @@ impl<E: Endpoints> Handler<E> {
         };
         // @end
         // @if split
+        // @if sagas
+        if e.saga_endpoint(index) {
+            // @if !timeouts
+            return self.saga_reply(index, ep, args, &ctx).await;
+            // @end
+            // @if timeouts
+            // The deadline of the request does not stop the saga: its task goes on, and the same key
+            // answers `409 Conflict` or the saved answer.
+            return match within(at, self.saga_reply(index, ep, args, &ctx)).await {
+                Some(resp) => resp,
+                None => self.deadline_exceeded(ep, limit.unwrap_or(0)),
+            };
+            // @end
+        }
+        // @end
         // @if idempotency
         let started = match self.idem_start(index, ep, &args, &ctx).await {
             Ok(started) => started,
@@ -2506,6 +2538,88 @@ impl<E: Endpoints> Handler<E> {
         hold.started = None;
         if let Err(err) = done {
             e.on_error(&err, ctx);
+        }
+        resp
+    }
+    // @end
+    // @if sagas
+
+    /// After step 5, for a `saga` endpoint: the saga store, and not the idempotency store, is the
+    /// record of the key (`spec/platform.md` section 18). The saga runs in a task of its own that
+    /// the request waits for: a request that is dropped (a client that went away, the `@timeout` of
+    /// the endpoint) leaves the saga running, and the same key then answers `409 Conflict` or the
+    /// saved answer.
+    async fn saga_reply(&self, index: usize, ep: &EndpointSpec, args: Map<String, Value>, ctx: &RequestContext) -> Response {
+        let e = &self.inner.endpoints;
+        let key = ctx.conditional.idempotency.and_then(|idem| ctx.header(idem.header).map(|k| (idem, k.to_string())));
+        let Some((idem, key)) = key else {
+            return self.failure(&Error::other(format!("{}: a saga request without its key reached the orchestrator", ep.name)), ep, ctx);
+        };
+        let mut fingerprinted = Map::new();
+        let mut parameters = BTreeMap::new();
+        for p in ep.params.iter().filter(|p| !p.stream) {
+            if let Some(typed) = args.get(p.name) {
+                fingerprinted.insert(p.name.to_string(), p.schema.to_wire_fingerprint(typed));
+                parameters.insert(p.name.to_string(), p.schema.to_wire(typed, false, false));
+            }
+        }
+        let scope = if idem.caller { Some(e.idem_caller(ctx)) } else { None };
+        let new = super::sagas::NewSaga {
+            id: super::sagas::saga_id(scope.as_deref(), &key),
+            scope,
+            fingerprint: super::idempotency::fingerprint(&fingerprinted),
+            parameters,
+        };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return self.failure(&Error::other(format!("{}: a saga needs a tokio runtime", ep.name)), ep, ctx);
+        };
+        let inner = Arc::clone(&self.inner);
+        let task = runtime.spawn(async move { inner.endpoints.saga_start(index, new).await });
+        match task.await {
+            Ok(Ok(reply)) => self.saga_response(reply, ep, ctx),
+            Ok(Err(err)) => self.failure(&Error::other(format!("{}: the saga stopped: {err}", ep.name)), ep, ctx),
+            Err(err) => self.failure(&Error::other(format!("{}: the saga task failed: {err}", ep.name)), ep, ctx),
+        }
+    }
+
+    /// The answer of a saga, written from what the store keeps by the core's own `success` and
+    /// `failure`, so that a first answer and a replay are the same bytes.
+    fn saga_response(&self, reply: super::sagas::Reply, ep: &EndpointSpec, ctx: &RequestContext) -> Response {
+        use super::idempotency::{OTHER_MESSAGE, RUNNING_MESSAGE};
+        use super::sagas::{Conflict, Reply};
+        let (answer, replayed) = match reply {
+            Reply::Conflict(Conflict::Other) => return self.conflict(ep, OTHER_MESSAGE, ctx),
+            Reply::Conflict(Conflict::Running) => return self.conflict(ep, RUNNING_MESSAGE, ctx),
+            Reply::Answer { answer, replayed } => (answer, replayed),
+        };
+        let mut resp = match answer.error.as_deref() {
+            None => {
+                let value = match (ep.success, &answer.body) {
+                    (Some(schema), Some(body)) => schema.from_wire(body, false),
+                    _ => Value::Null,
+                };
+                self.success(ep, &value, ctx)
+            }
+            Some(name) => match ep.errors.iter().find(|d| d.name == name) {
+                Some(d) => {
+                    let problem = Problem {
+                        sig: d.sig.to_string(),
+                        title: d.name.to_string(),
+                        status: answer.status,
+                        op: None,
+                        data: answer.body.clone().unwrap_or_else(|| serde_json::json!({})),
+                        schema: Some(d.schema),
+                        // #if rules
+                        rulings: None,
+                        // #endif
+                    };
+                    self.failure(&Error::Problem(problem), ep, ctx)
+                }
+                None => self.failure(&Error::other(format!("{}: the saga answered `{name}`, which the endpoint does not declare", ep.name)), ep, ctx),
+            },
+        };
+        if replayed {
+            resp.headers.push(("veld-idempotent-replay".to_string(), "true".to_string()));
         }
         resp
     }
