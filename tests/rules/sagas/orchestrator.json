@@ -1637,7 +1637,8 @@
       ],
       "step_statuses": {
         "hold": "done",
-        "charge": "failed"
+        "charge": "failed",
+        "confirm": "pending"
       }
     }
   },
