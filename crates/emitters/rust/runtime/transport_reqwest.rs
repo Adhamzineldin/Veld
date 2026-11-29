@@ -47,8 +47,21 @@ impl ReqwestTransport {
     }
 }
 
+/// The failure as a fixed text: the library's own text names the address of the request, with the
+/// values of its path and query (`spec/rules.md` section 19.3).
 fn failure(e: &reqwest::Error) -> Error {
-    Error::Transport(e.to_string())
+    let what = if e.is_timeout() {
+        "the request timed out"
+    } else if e.is_connect() {
+        "the connection could not be made"
+    } else if e.is_body() || e.is_decode() {
+        "the body could not be read"
+    } else if e.is_builder() {
+        "the request could not be built"
+    } else {
+        "the request failed"
+    };
+    Error::Transport(what.to_string())
 }
 
 fn headers(resp: &reqwest::Response) -> Vec<(String, String)> {
