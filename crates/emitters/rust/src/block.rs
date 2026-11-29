@@ -464,6 +464,8 @@ fn state_struct(w: &mut CodeWriter, ctx: &Ctx<'_, '_>, svc: &Service, ep: &Endpo
     }
     w.line("now: i64,");
     if ctx.tree.derived {
+        // Only an `ensure` that reads an optional derived field looks at it.
+        w.line("#[allow(dead_code)]");
         w.line("absent: std::collections::BTreeMap<String, Vec<String>>,");
     }
     if has_flagged_ensure(ep) {
