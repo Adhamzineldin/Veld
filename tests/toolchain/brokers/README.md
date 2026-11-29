@@ -87,23 +87,35 @@ takes about 50 seconds: one row keeps a delivery running for nine seconds with
 
 | | |
 |---|---|
-| Programs | `tests/toolchain/cross/node/cross.ts` (`kafkajs`, `amqplib`) and `tests/toolchain/cross/java/Cross.java` (`kafka-clients`, `amqp-client`); each has a `sender` and a `receiver` role |
+| Programs | `tests/toolchain/cross/node/cross.ts` (`kafkajs`, `amqplib`), `tests/toolchain/cross/java/Cross.java` (`kafka-clients`, `amqp-client`) and `tests/toolchain/cross/rust/cross.rs` (`rdkafka`, `lapin`); each has a `sender` and a `receiver` role |
 | Contract | `tests/toolchain/cross/cross.veld`, compiled as the package `bookings`, file `t.veld`; `@@RUN@@` in its topics and groups is replaced by a name of the run |
-| Runner | `cargo test -p veld-emit-java --test cross_brokers` |
-| Needs | the Java and Node tool chains of the two other broker tests (`javac`, the client jars, `node`, `npm ci` in `tests/toolchain/ts`) and the brokers named by `VELD_KAFKA` and `VELD_RABBITMQ` |
+| Runner | `cargo test -p veld-emit-java --test cross_brokers` (the Java crate has `veld-emit-rust` as a dev-dependency to generate the Rust side) |
+| Needs | the Java, Node and Rust tool chains of the other broker tests (`javac`, the client jars, `node`, `npm ci` in `tests/toolchain/ts`, `cargo` with `cmake` and a C/C++ compiler for librdkafka) and the brokers named by `VELD_KAFKA` and `VELD_RABBITMQ` |
 
 Every other test above publishes and consumes with one language. This one generates the publisher
-for one language and the subscriber for the other, from the same contract, and puts a real broker
-between them, for both directions (Node publishes and Java subscribes; Java publishes and Node
-subscribes) and both brokers. The two directions of a broker run side by side, on the channels
-`CrossA` and `CrossB`; the two brokers run side by side too. The test starts the receiver, waits for
-its `READY`, runs the sender, and compares:
+for one language and the subscriber for another, from the same contract, and puts a real broker
+between them, for every ordered pair of the three languages and both brokers:
+
+| Wave | Channel `CrossA` | Channel `CrossB` |
+|---|---|---|
+| 1 | Node -> Java | Java -> Node |
+| 2 | Node -> Rust | Rust -> Node |
+| 3 | Java -> Rust | Rust -> Java |
+
+That is six rows on Kafka and six on RabbitMQ. A wave has a run name (and so topics and groups) of
+its own and builds only its two languages, because a group that has read a topic once would start
+after its committed offsets in the next row. The two directions of a wave run side by side, and so
+do the two brokers; the waves run one after the other. The Rust side is a generated crate and a
+harness crate built with `cargo build` into `VELD_RUST_TARGET` (the folder of the other Rust tests,
+so librdkafka is built once); its binary is copied away and run directly, so a kill reaches it. The
+test starts the receiver, waits for its `READY`, runs the sender, and compares:
 
 - every event the receiver decoded, as canonical JSON (RFC 8785), with the value that was sent: a
   decimal, a datetime with milliseconds, a `long` above 2^53, an enum, an optional field present,
   empty and absent, a nested list and non-ASCII strings;
 - the metadata `id`, `source`, `type`, `time` and the key (`subject`) with what the sender's
-  publisher returned, and `attempt` 1;
+  publisher returned, and `attempt` 1; no message with another signature or rules digest than the
+  receiver's own (no contract mismatch); and the same `type` in every row;
 - the dead-letter copy of an event whose handler throws (`@retry(max: 1)`, so two runs): `veldreason`
   `handler`, `veldattempts` 2, `veldgroup`, the key and the original envelope members and data;
 - on Kafka, the partition of every key (twelve keys, six partitions, read back by a plain consumer),
@@ -111,6 +123,6 @@ its `READY`, runs the sender, and compares:
   language published.
 
 Every wait has a limit: a program that is not ready, or not finished, after two minutes is killed
-and the test fails with its output. About 25 seconds with both brokers. Without `VELD_KAFKA` or
+and the test fails with its output (the Rust build has 45 minutes, for the first librdkafka build).
+About 75 seconds with both brokers once the Rust side is built. Without `VELD_KAFKA` or
 `VELD_RABBITMQ` the part of that broker is skipped; with `VELD_REQUIRE_BROKERS=1` it fails instead.
-The Rust target is not in this test.
