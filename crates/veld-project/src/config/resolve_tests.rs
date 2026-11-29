@@ -205,7 +205,7 @@ fn the_messages_key_names_another_directory_and_a_library_has_none() {
 
 #[test]
 fn a_messages_key_that_is_empty_or_absolute_is_refused() {
-    for bad in ["", "/etc/messages"] {
+    for bad in ["", "/etc/messages", "\\\\texts", "C:/texts", "c:texts"] {
         let text = format!("[service]\nname = \"s\"\nmessages = \"{bad}\"\n");
         assert!(load(&text, &[]).is_err(), "{bad:?}");
     }
