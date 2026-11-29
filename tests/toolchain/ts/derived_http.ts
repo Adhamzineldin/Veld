@@ -186,7 +186,7 @@ async function main(): Promise<void> {
   // --- a fact and a require: the derived value of the request and of the fact -------------------
   reset();
   r = await post(`/shop/pay/${WALLET}`, { items: [{ price: 30, qty: 2 }] });
-  assert.equal(r.status, 200, r.text);
+  assert.equal(r.status, 201, r.text);
   assert.equal(payGiven?.wallet.available, 80, 'the fact is given its derived field');
   assert.equal(payGiven?.wallet.share, 5);
   assert.equal(payGiven?.body.payable, 60);
@@ -221,7 +221,7 @@ async function main(): Promise<void> {
   // --- the principal: its derived field is computed before the policy reads it ------------------
   reset();
   r = await post(`/shop/pay/${WALLET}`, { items: [{ price: 30, qty: 2 }] }, 'alice');
-  assert.equal(r.status, 200, 'tag is the name: the policy permits');
+  assert.equal(r.status, 201, 'tag is the name: the policy permits');
   r = await post(`/shop/pay/${WALLET}`, { items: [{ price: 30, qty: 2 }] }, 'nobody');
   assert.equal(r.status, 403, 'the empty name makes an empty tag: the policy does not permit');
 
