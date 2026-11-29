@@ -2,7 +2,37 @@
 
 An `example` states what one call does. It is documentation that runs: `veld test` checks it.
 
+**Status.** `veld test` offline runs against the reference evaluator. The live mode, the event, outbox and flag examples and the fuzzer are written for the Node, Java and Rust test handlers, and the live runs against those generated handlers have not been run yet.
+
 ```veld
+model Room {
+  id: uuid
+  capacity: int
+  closed: bool
+}
+
+model NewBooking {
+  roomId: uuid
+  guests: int
+}
+
+model Booking {
+  id: uuid
+}
+
+error RoomFull 409 {
+  capacity: int
+}
+
+@auth(none)
+service Bookings at "/bookings" {
+  /// Books a room.
+  post "/" createBooking(body: NewBooking) -> 201 Booking | RoomFull {
+    fact room: Room = body.roomId
+    require body.guests <= room.capacity else RoomFull { capacity: room.capacity }
+  }
+}
+
 example "a full room is rejected" {
   given room = { capacity: 2, closed: false }
   createBooking(body: { roomId: room.id, guests: 3 }) -> RoomFull { capacity: 2 }
@@ -13,6 +43,17 @@ example "a full room is rejected" {
 - The call names an endpoint and its arguments. `at "..."` sets the clock, `as value` the principal.
 - `-> ok` or `-> ErrorName` is the outcome. A value after it is a **pattern**: every field it names must match, fields it does not name are ignored.
 - `returns value` states what the handler returns, so the rules about the result (`ensure`) can run.
+
+Other lines stand before the call and are covered where the feature is:
+
+| Line | Says | Guide |
+|---|---|---|
+| `ifMatch 3` or `ifMatch any` | the `If-Match` of the request | [rules](rules.md#stale-writes-and-retries-version-and-idempotent) |
+| `key "k-1"`, `key "k-1" stored ok`, `other`, `running` | the idempotency key, and what the store holds for it | [rules](rules.md#stale-writes-and-retries-version-and-idempotent) |
+| `given flag "name"` (`... off`) | a flag is on for the example; one it does not name is off | [platform](platform.md) |
+| `given event E { ... }`, `expect S.handler called once` | an event reaches the subscribers | [events](events.md) |
+| `expect emitted E`, `expect not emitted` | what a move wrote to the outbox (live only) | [events](events.md#10-sending-an-event-from-a-state-change-emits-and-the-outbox) |
+| `given step s = ...`, `expect compensated a, b`, `expect stuck` | what each call of a saga answers, and what was undone | [sagas](sagas.md) |
 
 The full language is in [`spec/rules.md`](../../spec/rules.md) section 12.
 
@@ -46,6 +87,12 @@ An example writes down only part of an answer: `-> RoomFull { capacity: 2 }` say
 An example without `returns` runs the application's real handler, so `-> ok { ... }` checks what it answered. With `--dry-run` such an example stops before the handler: the test handler answers `204` with `Veld-Test-Passed: 1` when every check passed. That makes a live run check exactly what an offline run checks.
 
 Before the first example, `veld test` asks `GET /__veld/test`. A test handler answers that it is one and names the services it serves; a server that does not is refused, so a production server is never sent test headers. Examples and fuzz requests of a service the handler does not name are reported as skipped, not sent: in a project with several services, run `veld test --live` once per test handler.
+
+More of the request travels in headers the test handler reads: `Veld-Test-Flags` (the flags that are on), `Veld-Test-Idempotency` (what the store holds for the key) and, for an endpoint that emits, the handler answers with `Veld-Test-Emitted` (the events written to its memory outbox). The test handler has no limits and no deadlines: an example cannot be "the eleventh call".
+
+**Event examples.** A test handler of a server that subscribes to a channel also answers `POST /__veld/test/event`, and its probe at `GET /__veld/test` lists the topics it serves. For each `given event` example, `veld test --live` builds the message with the reference encoder, sends it to every test handler that subscribes to that channel (twice, when the example says `called once`), and compares what happened with what the reference evaluator expects: whether the event was handled, ignored or rejected and why, which handlers ran, and the rule violations. The handlers of your application are not called; the test handler only counts. A handler that has no `on` line for the event is expected to ignore it. A live run is also where an example that expects `rejected` only because of a constraint (`@min`, `@pattern`) is exercised: offline it is reported as `skip ... (live only)`.
+
+**An example that cannot run live.** A saga example is skipped (`veld test --live` says so), and so is an endpoint that has no test handler. A `limit` and a deadline are not part of an example.
 
 **The test handler must never be mounted in production.** It lets any caller choose the facts, the principal and the clock of a request, which switches authorization off. It is generated only for a target with `testing = true`, in a file of its own, and says so at its top. Run it in CI or on a developer machine, never on a server that real users can reach.
 
@@ -121,10 +168,28 @@ coverage: 5 of 12 rules held and violated (41%)
 
 ## `veld test --from-violation`
 
-A server can be told to put a **capture** (the request it was handling: parameters, facts, principal, clock) in the event it reports to `onRuleViolation`. `veld test --from-violation event.json` turns such an event into an `example` block, the outcome included, to paste into your contract:
+A server can be told to put a **capture** (the request it was handling: parameters, facts, principal, clock) in the event it reports to `onRuleViolation`. The option is off by default and compiled in with the server target:
+
+```toml
+[server.options]
+capture-violations = true
+```
+
+A handler can still turn it off with the hook `captureViolations` (`captureViolations(false)` in Java, `capture_violations()` in Rust). The event is plain data: write it to a file from your `onRuleViolation` hook (`JSON.stringify(event)` in Node, `event.toJson()` in Java, `event.to_json()` in Rust). A WebSocket message and an event of the events runtime carry no capture. Values of `@pii` and `@secret` fields are left out of it, and their paths are listed in `redacted`. `veld test --from-violation event.json` turns such an event into an `example` block, the outcome included, to paste into your contract:
 
 ```bash
 veld test --from-violation event.json >> contracts/bookings.veld
 ```
 
-Standard output holds the block only. Notes go to standard error: the values the server left out of the capture because they are `@pii` or `@secret` are filled in as examples are, each one named, and when the example does not end in the violation of the event (for instance because a filled-in value mattered, or because the rule is one of the server's own output, which needs a `returns` line) the tool says so. An event without a capture, an endpoint the contract does not have and a capture that does not fit the contract's types each exit with code 1. The JSON of the event is in [`spec/rules.md`](../../spec/rules.md) section 17.3. A capture contains whatever the caller sent: handle the file like a request log.
+Standard output holds the block only. Notes go to standard error: the values the server left out of the capture because they are `@pii` or `@secret` are filled in as examples are, each one named, and when the example does not end in the violation of the event (for instance because a filled-in value mattered, or because the rule is one of the server's own output, which needs a `returns` line) the tool says so. An event without a capture, an endpoint the contract does not have and a capture that does not fit the contract's types each exit with code 1. The JSON of the event is in [`spec/rules.md`](../../spec/rules.md) section 17.3. **A capture contains whatever the caller sent**, in every field that is not `@pii` or `@secret`: handle the file like a request log, and turn the option on where you mean to.
+
+## The shared vectors, for people who write a generator
+
+Every built-in generator, and any emitter you write, must give the same answer as the reference evaluator. The checks are shared files, not tests of one language:
+
+- **`tests/rules/`** holds contracts and cases for the rules: a `<name>.veld` with a `<name>.json` of cases, each a value in wire form and the violations it must give, compared as a set of rule name, path, fields and error. `core/` has the cases of one value (numbers, decimals, strings, lists, optionals, calendar, `@rollout`), `endpoints/` the examples of endpoint rules, state machines, policies, `@version`, `@idempotent`, derived fields, tenancy, visibility, flags and timed moves, and `sagas/` the orchestrator scripts. A vector that a generator does not implement yet waits under a `.pending` suffix, so a new feature is held to its vectors from the day the generator declares it.
+- **`tests/wire/`** holds byte goldens: the canonical JSON, the event envelopes, the dead-letter copy, the outbox, the idempotency fingerprints, the audit event, redaction, visibility, rate-limit windows, message catalogs and the runtime config. A generator's test reproduces the bytes exactly. Each folder has a README that says how a test uses it.
+
+`veld test --live` and `--fuzz` are the same idea pointed at a running server: the reference evaluator says what the answer must be, and the server has to give it. A new emitter that cannot pass a vector reports `E0801` for that feature and never generates code that ignores it ([writing an emitter](../emitter-guide.md)).
+
+None of these has been run against the three server generators yet; they run once, at the end.
