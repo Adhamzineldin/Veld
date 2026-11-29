@@ -119,7 +119,7 @@ class View implements srv.veldSagas.SagaStore {
   }
 
   claim(id: string, owner: string, untilMs: number): Promise<boolean> {
-    return this.world.mem.claim(id, owner, untilMs);
+    return Promise.resolve(this.world.claim(id, owner, untilMs));
   }
 }
 
@@ -140,6 +140,8 @@ export class World {
   readonly options: srv.veldSagas.SagaOptions;
   readonly clients: srv.CheckoutSagaClients;
   private readonly attempts = new Map<string, number>();
+  /** The claims of the process that is alive: a process that dies takes its claims with it (they lapse), so a restart forgets them without moving the clock. */
+  private readonly claims = new Map<string, { owner: string; until: number }>();
   private readonly stopsSave: Stop[];
   private readonly stopsCall: Stop[];
   private readonly steps: string[];
@@ -188,6 +190,14 @@ export class World {
     return { sagas } as unknown as srv.CheckoutHooks;
   }
 
+  /** `claim` of the store: one orchestrator holds a saga until its lease ends, the same orchestrator renews it. */
+  claim(id: string, owner: string, untilMs: number): boolean {
+    const held = this.claims.get(id);
+    if (held !== undefined && held.owner !== owner && held.until > this.now) return false;
+    this.claims.set(id, { owner, until: untilMs });
+    return true;
+  }
+
   /** The process dies: whoever called goes on never. */
   private crash(downMs: number): Promise<never> {
     this.down = downMs;
@@ -199,6 +209,7 @@ export class World {
   restart(): void {
     this.now += this.down;
     this.restarts += 1;
+    this.claims.clear();
     this.view = new View(this);
     this.crashed = new Promise<void>((resolve) => {
       this.fire = resolve;

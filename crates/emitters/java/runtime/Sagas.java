@@ -117,14 +117,34 @@ public final class Sagas {
     }
   }
 
-  private record Time(LongSupplier clock, SagaOptions.Sleeper sleeper, SagaOptions.Limit limit) {
+  private record Time(
+      LongSupplier clock, SagaOptions.Sleeper sleeper, SagaOptions.Limit limit, String owner, long leaseMs) {
     long now() {
       return clock.getAsLong();
     }
 
+    /** The time and the claim of one orchestrator: the owner is the configured one, or a name of its own. */
     static Time of(SagaOptions options) {
-      return new Time(options.clock(), options.sleeper(), options.limit());
+      String owner = options.owner() != null ? options.owner() : "saga-" + UUID.randomUUID();
+      return new Time(options.clock(), options.sleeper(), options.limit(), owner, options.leaseMs());
     }
+  }
+
+  /**
+   * Thrown inside the orchestrator when the store refuses to renew the claim: another orchestrator
+   * runs the saga, so this one stops and saves nothing more.
+   */
+  private static final class Lost extends Exception {
+    private static final long serialVersionUID = 1L;
+
+    Lost() {
+      super("the claim on the saga was lost", null, false, false);
+    }
+  }
+
+  /** Takes or renews the claim of the saga for one lease. False when another orchestrator holds it. */
+  private static <C, P, F> boolean claimed(Run<C, P, F> run) throws Exception {
+    return run.hooks.store().claim(run.state.id, run.time.owner(), run.time.now() + run.time.leaseMs());
   }
 
   // -- the run -----------------------------------------------------------------------------------
@@ -221,6 +241,10 @@ public final class Sagas {
     long delay = BACKOFF_START_MS;
     boolean attempted = false;
     while (run.time.now() < windowEnd) {
+      // The claim is renewed before every call; when it is refused, another orchestrator has the saga.
+      if (!claimed(run)) {
+        throw new Lost();
+      }
       attempted = true;
       Got got = tryCall(run, send, key, windowEnd - run.time.now());
       if (got instanceof Late) {
@@ -407,17 +431,19 @@ public final class Sagas {
     }
   }
 
-  /** Runs {@code run} while its id is marked as being run by this process, so a {@link #resume} here leaves it alone. */
-  private static <C, P, F> void exclusive(Run<C, P, F> run) throws Exception {
+  /** Marks the id as being run by this process, so a {@link #resume} here leaves it alone. False when it already is. */
+  private static boolean enter(SagaStore store, String id) {
     Set<String> ids;
     synchronized (ACTIVE) {
-      ids = ACTIVE.computeIfAbsent(run.hooks.store(), k -> Collections.synchronizedSet(new HashSet<>()));
+      ids = ACTIVE.computeIfAbsent(store, k -> Collections.synchronizedSet(new HashSet<>()));
     }
-    ids.add(run.state.id);
-    try {
-      drive(run);
-    } finally {
-      ids.remove(run.state.id);
+    return ids.add(id);
+  }
+
+  private static void leave(SagaStore store, String id) {
+    Set<String> ids = ACTIVE.get(store);
+    if (ids != null) {
+      ids.remove(id);
     }
   }
 
@@ -446,27 +472,48 @@ public final class Sagas {
       throws Exception {
     SagaOptions merged = SagaOptions.defaults().over(hooks.options()).over(options);
     Time time = Time.of(merged);
-    String owner = merged.owner() != null ? merged.owner() : "saga-" + UUID.randomUUID();
     List<String> resumed = new ArrayList<>();
     int skipped = 0;
-    for (SagaState state : hooks.store().unfinished(merged.batch())) {
-      SagaPlan<?, ?, ?> plan = plans.get(state.operation);
-      Set<String> running = ACTIVE.get(hooks.store());
-      boolean busy = running != null && running.contains(state.id);
-      if (plan == null || busy || !hooks.store().claim(state.id, owner, time.now() + merged.leaseMs())) {
+    for (SagaState listed : hooks.store().unfinished(merged.batch())) {
+      SagaPlan<?, ?, ?> plan = plans.get(listed.operation);
+      if (plan == null || !enter(hooks.store(), listed.id)) {
         skipped += 1;
         continue;
       }
-      goOn(plan, hooks, time, state.copy());
-      resumed.add(state.id);
+      try {
+        if (goOn(plan, hooks, time, listed)) {
+          resumed.add(listed.id);
+        } else {
+          skipped += 1;
+        }
+      } finally {
+        leave(hooks.store(), listed.id);
+      }
     }
     return new Report(resumed, skipped);
   }
 
+  /**
+   * Claims the saga, reads it again (the listing may be old: one that has ended is left alone) and
+   * runs it. False when it was left alone: another orchestrator holds it or runs it, or it has ended.
+   */
   @SuppressWarnings("unchecked")
-  private static <C, P, F> void goOn(SagaPlan<C, P, F> plan, SagaHooks<?> hooks, Time time, SagaState state)
+  private static <C, P, F> boolean goOn(SagaPlan<C, P, F> plan, SagaHooks<?> hooks, Time time, SagaState listed)
       throws Exception {
-    exclusive(new Run<>(plan, (SagaHooks<C>) hooks, time, state, true));
+    Run<C, P, F> probe = new Run<>(plan, (SagaHooks<C>) hooks, time, listed.copy(), true);
+    if (!claimed(probe)) {
+      return false;
+    }
+    SagaState state = hooks.store().load(listed.id);
+    if (state == null || state.status.ended()) {
+      return false;
+    }
+    try {
+      drive(new Run<>(plan, (SagaHooks<C>) hooks, time, state.copy(), true));
+    } catch (Lost lost) {
+      return false;
+    }
+    return true;
   }
 
   // -- the saga endpoint -------------------------------------------------------------------------
@@ -545,24 +592,53 @@ public final class Sagas {
       return new Start.Replay(held.answer);
     }
     Run<C, P, F> run = new Run<>(plan, hooks, time, state, false);
-    runDetached(run);
+    // The mark is set before the saga's thread starts: no resumer of this process can take the saga in between.
+    enter(hooks.store(), state.id);
+    boolean handedOver = false;
+    try {
+      if (!claimed(run)) {
+        return new Start.Conflict(true);
+      }
+      handedOver = true;
+      if (!runDetached(run)) {
+        return new Start.Conflict(true);
+      }
+    } finally {
+      if (!handedOver) {
+        leave(hooks.store(), state.id);
+      }
+    }
     if (run.state.answer == null) {
       throw new IllegalStateException(request.operation() + ": the saga ended without an answer");
     }
     return new Start.Ended(run.state.answer);
   }
 
-  /** Runs the saga on a thread of its own and waits for it. */
-  private static <C, P, F> void runDetached(Run<C, P, F> run) throws Exception {
-    FutureTask<Void> task = new FutureTask<>(() -> {
-      exclusive(run);
-      return null;
+  /**
+   * Runs the saga on a thread of its own and waits for it. The thread takes the mark of the saga
+   * off when it ends. False when the saga was lost to another orchestrator on the way.
+   */
+  private static <C, P, F> boolean runDetached(Run<C, P, F> run) throws Exception {
+    FutureTask<Boolean> task = new FutureTask<>(() -> {
+      try {
+        drive(run);
+        return true;
+      } catch (Lost lost) {
+        return false;
+      } finally {
+        leave(run.hooks.store(), run.state.id);
+      }
     });
     Thread thread = new Thread(task, "veld-saga-" + run.state.id);
     thread.setDaemon(true);
-    thread.start();
     try {
-      task.get();
+      thread.start();
+    } catch (RuntimeException | Error e) {
+      leave(run.hooks.store(), run.state.id);
+      throw e;
+    }
+    try {
+      return task.get();
     } catch (ExecutionException e) {
       Throwable cause = e.getCause();
       if (cause instanceof Exception exception) {
