@@ -46,6 +46,9 @@ pub struct Tree<'a> {
     pub slo: bool,
     /// True when the crate has a flagged statement (`spec/platform.md` section 11).
     pub flags: bool,
+    /// True when the crate has the message-catalog runtime (`spec/platform.md` section 22): the
+    /// verdict of a policy then says which `forbid` denied, and a refusal carries its key.
+    pub messages: bool,
     /// The runtime config of the target (`spec/runtime-config.md`), when it has settings: the
     /// server entry of every served service takes it.
     pub runtime: Option<crate::config::RuntimeCfg>,
@@ -92,6 +95,7 @@ impl<'a> Tree<'a> {
             timeouts: false,
             slo: false,
             flags: false,
+            messages: false,
             runtime: None,
             p1: crate::platform::Flags::default(),
             events: false,
@@ -181,6 +185,13 @@ impl<'a> Tree<'a> {
     #[must_use]
     pub fn with_flags(mut self, flags: bool) -> Self {
         self.flags = flags;
+        self
+    }
+
+    /// Sets whether the crate has the message-catalog runtime.
+    #[must_use]
+    pub fn with_messages(mut self, messages: bool) -> Self {
+        self.messages = messages;
         self
     }
 

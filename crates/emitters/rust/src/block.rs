@@ -532,11 +532,13 @@ fn step6(
     // The policies and the transition guard run whether or not requests are validated: who may
     // call an endpoint and which move is legal must not depend on a validation option.
     let plan = Plan::new(ctx.tree);
+    // The catalogs of the service's member: its refusals carry the key of their message.
+    let catalogs = crate::messages::catalogs_path(ctx.tree, svc.package);
     for a in &ep.rules.allows {
-        guards::allow(w, ctx, &plan, (index, ep), a, &sc)?;
+        guards::allow(w, ctx, &plan, (index, ep), a, (&sc, catalogs.as_deref()))?;
     }
     crate::conditional::version_guard(w, ctx, index, ep)?;
-    guards::transition_guard(w, ctx, index, ep)?;
+    guards::transition_guard(w, ctx, index, ep, catalogs.as_deref())?;
     w.open("if enforce");
     for r in &ep.rules.requires {
         require(w, ctx, index, ep, r, &sc)?;

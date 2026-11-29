@@ -581,7 +581,7 @@ impl<T: Transport> Core<T> {
             .into_iter()
             .map(|mut v| {
                 if let Some(catalogs) = self.catalogs {
-                    v.message_key = catalogs.key_of(&v.rule, &v.message).map(str::to_string);
+                    v.message_key = catalogs.key_of(&v.rule).map(str::to_string);
                 }
                 v
             })

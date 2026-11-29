@@ -461,6 +461,7 @@ impl Generator for Rust {
             .with_timeouts(timeouts)
             .with_slo(slo)
             .with_flags(flags)
+            .with_messages(catalogs)
             .with_p1(p1_of(p1, serving))
             .with_runtime(runtime);
         if let Some(model) = &model {

@@ -915,7 +915,9 @@ impl<E: Endpoints> Inner<E> {
     fn keyed(&self, v: &super::rules::Violation) -> super::rules::Violation {
         let mut keyed = v.clone();
         if let Some(catalogs) = self.endpoints.catalogs() {
-            keyed.message_key = catalogs.key_of(&v.rule, &v.message).map(str::to_string);
+            if keyed.message_key.is_none() {
+                keyed.message_key = catalogs.key_of(&v.rule).map(str::to_string);
+            }
         }
         keyed
     }
