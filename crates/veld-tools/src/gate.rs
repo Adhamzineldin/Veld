@@ -261,8 +261,10 @@ mod tests {
 
     #[test]
     fn a_changed_event_stops_generate() {
-        let old = "event Paid { id: uuid }\nchannel C { carries Paid }\n";
-        let new = "event Paid { id: uuid\n note?: string }\nchannel C { carries Paid }\n";
+        // An optional field added is compatible (spec/events.md section 16); one removed is
+        // possibly breaking.
+        let old = "event Paid { id: uuid\n note?: string }\nchannel C { carries Paid }\n";
+        let new = "event Paid { id: uuid }\nchannel C { carries Paid }\n";
         let g = breaking_gate(&ir(old), &ir(new));
         assert_eq!(g.possibly_breaking().len(), 1, "{:?}", g.changes);
         assert_eq!(g.decide(GatePolicy::default()), GateDecision::Block);
