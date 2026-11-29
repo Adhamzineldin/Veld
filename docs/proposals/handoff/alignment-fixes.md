@@ -177,3 +177,30 @@ On a wrong instruction of the main session, the Java target was changed to write
 - **A server's clients of consumed services** embed those services' catalogs.
 - The problem document's member order differs from Node and Java (`serde_json` key order); make it the order the other two write if the localisation re-parse allows, else note it.
 - Stale text in `spec/targets/rust.md` about Node and `old()` of a flag-off `ensure`.
+
+# Sagas compared (29 Nov; `spec/platform.md` 18.1 items 9 and 13 now say the rule)
+
+## All three (Node, Java, Rust)
+- **An argument that cannot be built fails the step at once**, no call, and the saga is compensated (`SagaFailed`); today all three retry it as "no answer" until the saga ends `stuck`, leaving the earlier steps' effects in place. Build the arguments before the call.
+- **Every orchestrator holds a claim while it runs**: the starter claims right after `create`, a resumer before it runs, each renews before every call and stops at once (saving nothing) when the renewal is refused. Today a live request does not claim and nothing renews a lease.
+- Remove the stale notes about case 12 of the vectors (`java.md` 19.6, `rust.md` 20.6): the file is fixed.
+
+## Node
+- **Store step values in wire form** (today source form, `sagas.ts` `valuesOf`), decoding when a value is read for a call.
+- **Reload after claiming** in `resumeSagas` and skip a saga that has ended.
+- **A passed declared error** is answered with the status the step answered (`answer.status`), not the saga's own declaration of it (`answerOf` uses `spec.status`).
+- A `duration` argument is `E0801` (today emitted raw, `node/src/sagas.rs` near line 520).
+
+## Java
+- **Reload after claiming** in the resumer and skip a saga that has ended.
+- **A passed declared error** is answered with the status the step answered (`Router.sagaAnswer` uses `d.status()`).
+- **The live mark** is set before the saga thread starts (`Sagas.runDetached`, `exclusive`), so there is no window in which a resumer can take a saga that has just been created.
+- A field of a model argument that the step does not give is left out of the request, not sent as `null`: check the codec.
+
+## Rust
+- **The test handler does not serve a saga endpoint** (today it answers `500 Internal`).
+- A `duration` argument is `E0801`: check what the generator does today.
+- The live mark is keyed by the store's address: a zero-sized store type shares one address. With the claim rule above the live mark may become unnecessary; if it stays, key it so that two stores cannot collide.
+
+## The reference and the vectors
+- Add vectors to `tests/rules/sagas/orchestrator.json` for an argument that cannot be built (the reference already fails the step and compensates) and for a learning call that finds a declared error in `passes` (the reference answers that error).
