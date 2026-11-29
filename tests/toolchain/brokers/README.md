@@ -82,3 +82,35 @@ generated crate), even when no broker is named; the first build compiles librdka
 the variable it prints `SKIPPED`, and with `VELD_REQUIRE_BROKERS=1` it fails. The Kafka program
 takes about 50 seconds: one row keeps a delivery running for nine seconds with
 `max.poll.interval.ms` at six, then waits ten seconds for the commit.
+
+## Across languages (`crates/emitters/java/tests/cross_brokers.rs`)
+
+| | |
+|---|---|
+| Programs | `tests/toolchain/cross/node/cross.ts` (`kafkajs`, `amqplib`) and `tests/toolchain/cross/java/Cross.java` (`kafka-clients`, `amqp-client`); each has a `sender` and a `receiver` role |
+| Contract | `tests/toolchain/cross/cross.veld`, compiled as the package `bookings`, file `t.veld`; `@@RUN@@` in its topics and groups is replaced by a name of the run |
+| Runner | `cargo test -p veld-emit-java --test cross_brokers` |
+| Needs | the Java and Node tool chains of the two other broker tests (`javac`, the client jars, `node`, `npm ci` in `tests/toolchain/ts`) and the brokers named by `VELD_KAFKA` and `VELD_RABBITMQ` |
+
+Every other test above publishes and consumes with one language. This one generates the publisher
+for one language and the subscriber for the other, from the same contract, and puts a real broker
+between them, for both directions (Node publishes and Java subscribes; Java publishes and Node
+subscribes) and both brokers. The two directions of a broker run side by side, on the channels
+`CrossA` and `CrossB`; the two brokers run side by side too. The test starts the receiver, waits for
+its `READY`, runs the sender, and compares:
+
+- every event the receiver decoded, as canonical JSON (RFC 8785), with the value that was sent: a
+  decimal, a datetime with milliseconds, a `long` above 2^53, an enum, an optional field present,
+  empty and absent, a nested list and non-ASCII strings;
+- the metadata `id`, `source`, `type`, `time` and the key (`subject`) with what the sender's
+  publisher returned, and `attempt` 1;
+- the dead-letter copy of an event whose handler throws (`@retry(max: 1)`, so two runs): `veldreason`
+  `handler`, `veldattempts` 2, `veldgroup`, the key and the original envelope members and data;
+- on Kafka, the partition of every key (twelve keys, six partitions, read back by a plain consumer),
+  which must be the one of the Java client's `murmur2` partitioner, computed in the test, whichever
+  language published.
+
+Every wait has a limit: a program that is not ready, or not finished, after two minutes is killed
+and the test fails with its output. About 25 seconds with both brokers. Without `VELD_KAFKA` or
+`VELD_RABBITMQ` the part of that broker is skipped; with `VELD_REQUIRE_BROKERS=1` it fails instead.
+The Rust target is not in this test.
