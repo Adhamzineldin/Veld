@@ -116,6 +116,32 @@ fn every_flag_example_passes_through_the_generated_test_handler_on_the_jdk_serve
     assert_eq!(passed, 14, "every example of the flag contract");
 }
 
+/// The same 14 examples through the generated test handler inside a Spring Boot application: the
+/// Spring adapter serves the same handler (`spec/targets/java.md` section 5).
+#[test]
+fn every_flag_example_passes_through_the_generated_test_handler_on_spring() {
+    let name = "every_flag_example_passes_on_spring";
+    if !require_javac(name) || !spring_available(name) {
+        return;
+    }
+    let ir = compile_path(EXAMPLES, "flags");
+    let files = {
+        let mut o = options("gen.b", Some("17"));
+        o["testing"] = serde_json::json!(true);
+        let all = ir.services.iter().map(|s| s.id).collect();
+        run(&ir, Role::Server, all, vec![], Some("spring"), o)
+    };
+    let app = start_spring(
+        "spring-flags",
+        &files,
+        &["platform_p2/spring-flags/App.java"],
+        "/__veld/test",
+        &[],
+    );
+    let passed = run_every_example(&ir, &format!("http://127.0.0.1:{}", app.port));
+    assert_eq!(passed, 14, "every example of the flag contract");
+}
+
 /// A flagged invariant on a message the client sends over a WebSocket is evaluated on the socket's
 /// thread with the flags the upgrade request read. The `jdk` framework has no WebSocket server, so
 /// the contract is generated for `spring` and the driver compiles everything but the adapters (the

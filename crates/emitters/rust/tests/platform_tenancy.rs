@@ -220,10 +220,19 @@ fn a_tenant_member_of_a_query_object_is_kept_as_received() {
     let ir = compile_path(QUERY, "bookings");
     let server = server(&ir, false);
     let client = gen_client(&ir, "bookings-client", None);
-    let ws = harness_workspace("tenancy-query-ws", &server, &client, "tenancy-query-harness");
+    let ws = harness_workspace(
+        "tenancy-query-ws",
+        &server,
+        &client,
+        "tenancy-query-harness",
+    );
     build_lint_and_run(
         &ws,
-        ("bookings-server", "bookings-client", "tenancy-query-harness"),
+        (
+            "bookings-server",
+            "bookings-client",
+            "tenancy-query-harness",
+        ),
         &[],
         "tenancy query ok",
     );
