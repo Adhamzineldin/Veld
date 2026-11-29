@@ -168,6 +168,64 @@ pub(super) fn run_saga_example(
     })
 }
 
+/// The script case a saga example stands for, in the shape of `tests/rules/sagas/*.json`
+/// (`crate::saga::vectors`): the endpoint, the id, the parameters and the script the example
+/// states, and what the reference orchestrator did with it as the expectation. A generated
+/// orchestrator is held to it with fake services that answer by the script. `None` when the
+/// example is not a saga example.
+///
+/// # Errors
+/// [`ExampleError`] when the example cannot be filled in or does not fit the IR.
+pub fn saga_example_case(ir: &Ir, ex: &veld_ir::Example) -> Result<Option<Json>, ExampleError> {
+    let (service, endpoint) = super::locate(ir, ex)?;
+    if endpoint.saga.is_none() {
+        return Ok(None);
+    }
+    let (filled, script) = fill_all(ir, ex)?;
+    let mut script = script.unwrap_or_default();
+    if let Some(key) = &filled.request.key {
+        script.existing = existing_of(&key.store, &filled.request.params);
+    }
+    let key = filled
+        .request
+        .key
+        .as_ref()
+        .map_or(FIXED_ID, |k| k.value.as_str());
+    let caller = filled.request.caller.as_deref();
+    let input = SagaInput {
+        ir,
+        service,
+        endpoint,
+        params: filled.request.params.clone(),
+        id: saga_id(caller, key),
+        scope: caller.map(str::to_owned),
+        fingerprint: crate::idempotency::fingerprint(&filled.request.params),
+        start_ms: filled.request.now,
+    };
+    let run = run_saga(&input, &script).map_err(|e| ExampleError::WrongForm {
+        example: ex.name.clone(),
+        reason: e.to_string(),
+    })?;
+    Ok(Some(serde_json::json!({
+        "name": ex.name,
+        "endpoint": format!("{}.{}", service.name, endpoint.name),
+        "id": input.id,
+        "scope": input.scope,
+        "start_ms": input.start_ms,
+        "params": input.params,
+        "script": script,
+        "expect": {
+            "status": run.state.status,
+            "answer": run.reply,
+            "calls": run.calls,
+            "compensated": run.compensated,
+            "stuck_hook": run.stuck_hook,
+            "replayed": run.replayed,
+            "restarts": run.restarts,
+        },
+    })))
+}
+
 /// What the `key` line says the store holds, as a saga that exists.
 fn existing_of(
     store: &crate::idempotency::StoreState,

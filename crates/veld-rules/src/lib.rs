@@ -51,7 +51,7 @@ pub use example::{
     Completed, Completer, DEFAULT_CLOCK, Delivery, Difference, ExampleError, ExampleReport,
     Expected, FilledEvent, FilledExample, Mismatch, RejectReason, Verdict, deliver,
     describe_actual, describe_delivery, describe_expectation, describe_expected, diff_pattern,
-    fill_event_example, fill_example, run_event_example, run_example,
+    fill_event_example, fill_example, run_event_example, run_example, saga_example_case,
 };
 pub use flags::{FlagState, flag_names};
 pub use helpers::num::EvalError;
