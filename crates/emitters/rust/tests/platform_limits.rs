@@ -13,6 +13,10 @@ use serde_json::json;
 use veld_codegen::{FileSet, Role};
 use veld_ir::Ir;
 
+/// Both programs build crates with the same names in one target folder, and cargo gives such
+/// crates one output name: the two tests must not build at the same time.
+static BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 const LIMITS: &str = "tests/toolchain/contract/platform_p1/limits.veld";
 const GOLDEN_CONTRACT: &str = "tests/wire/limits/contract.veld";
 const GOLDEN_CASES: &str = "tests/wire/limits/cases.json";
@@ -160,6 +164,7 @@ fn a_contract_without_it_has_none_of_the_words() {
 /// clock the program controls, and the 7 keys through the production handlers.
 #[test]
 fn the_goldens_hold_through_the_generated_limiter_and_handlers() {
+    let _build = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if !cargo_or_skip() {
         return;
     }
@@ -190,6 +195,7 @@ fn the_goldens_hold_through_the_generated_limiter_and_handlers() {
 /// `429`, a `429` without `retryAfter`, a wait that does not fit).
 #[test]
 fn the_production_handler_and_the_client_behave() {
+    let _build = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if !cargo_or_skip() {
         return;
     }
