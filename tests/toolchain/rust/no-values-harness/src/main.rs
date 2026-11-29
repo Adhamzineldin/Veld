@@ -55,6 +55,8 @@ struct World {
     texts: Texts,
     /// What the fact loader answers: the total of the booking.
     total: Mutex<String>,
+    /// The rules digest the server sent (`Veld-Rules`).
+    digest: Mutex<Option<String>>,
 }
 
 struct Impl(Arc<World>);
@@ -139,6 +141,9 @@ async fn send(world: &World, server: &Server, label: &str, req: Request) -> u16 
         return 404;
     };
     for (name, value) in &response.headers {
+        if name == "veld-rules" {
+            *world.digest.lock().unwrap() = Some(value.clone());
+        }
         world.texts.note(&format!("{label}: header {name}"), value);
     }
     if let Body::Bytes(bytes) = &response.body {
@@ -234,12 +239,15 @@ fn the_runtime_config(texts: &Texts) {
 
 /// A transport that answers from a script.
 #[derive(Clone, Default)]
-struct Scripted(Arc<Mutex<VecDeque<Result<(u16, String), CError>>>>);
+struct Scripted(Arc<Mutex<VecDeque<Result<(u16, String), CError>>>>, Arc<Mutex<Option<String>>>);
 
 impl Transport for Scripted {
     async fn send(&self, _req: HttpRequest) -> Result<HttpResponse, CError> {
         match self.0.lock().unwrap().pop_front().expect("a scripted reply") {
-            Ok((status, body)) => Ok(HttpResponse { status, headers: Vec::new(), body: body.into_bytes() }),
+            Ok((status, body)) => {
+                let headers = self.1.lock().unwrap().iter().map(|d| ("veld-rules".to_string(), d.clone())).collect();
+                Ok(HttpResponse { status, headers, body: body.into_bytes() })
+            }
             Err(e) => Err(e),
         }
     }
@@ -276,10 +284,17 @@ fn client_shape(over: impl FnOnce(&mut ClientShape)) -> ClientShape {
     s
 }
 
-async fn the_client(texts: &Texts) {
+async fn the_client(world: &World) {
+    let texts = &world.texts;
     let transport = Scripted::default();
     let client = ProbeClient::new(transport.clone(), ClientOptions::new().base_url("http://probe.test")).unwrap();
     let unchecked = ProbeClient::new(transport.clone(), ClientOptions::new().base_url("http://probe.test").validate(false)).unwrap();
+    // A client rejects locally only after a response carried its rules digest (spec/rules.md 9.7):
+    // one call first, answered with the digest the server sent.
+    *transport.1.lock().unwrap() = Some(world.digest.lock().unwrap().clone().expect("the server sent its rules digest"));
+    transport.0.lock().unwrap().push_back(Ok((200, "{}".to_string())));
+    let _ = client.by_id(CById { id: ID.into(), size: 1, trace: ID.into() }).await;
+    *transport.1.lock().unwrap() = None;
     // The local check of a request.
     let bad = client_shape(|s| {
         s.id = MARKER.into();
@@ -330,10 +345,10 @@ async fn the_client(texts: &Texts) {
 
 #[tokio::main]
 async fn main() {
-    let world = Arc::new(World { texts: Texts::default(), total: Mutex::new("10.00".into()) });
+    let world = Arc::new(World { texts: Texts::default(), total: Mutex::new("10.00".into()), digest: Mutex::new(None) });
     the_server(&world).await;
     the_runtime_config(&world.texts);
-    the_client(&world.texts).await;
+    the_client(&world).await;
     let texts = world.texts.0.lock().unwrap();
     assert!(texts.len() > 60, "texts were collected ({})", texts.len());
     for (where_, text) in texts.iter() {
