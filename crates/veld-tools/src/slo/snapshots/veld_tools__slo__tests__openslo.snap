@@ -1,0 +1,195 @@
+---
+source: crates/veld-tools/src/slo/tests.rs
+expression: text
+---
+apiVersion: "openslo/v1"
+kind: "SLO"
+metadata:
+  name: "app-bookings-get-booking-p99"
+  displayName: "app/Bookings.getBooking p99"
+spec:
+  description: "99% of the requests of getBooking answer within 300 ms."
+  service: "app-bookings"
+  indicator:
+    metadata:
+      name: "app-bookings-get-booking-p99-sli"
+    spec:
+      ratioMetric:
+        counted: true
+        good:
+          metricSource:
+            type: "Prometheus"
+            spec:
+              query: "sum(http_server_request_duration_seconds_bucket{veld_operation=\"veld:app/Bookings.getBooking@ece8c67556b3abf4\",le=\"0.3\"})"
+        total:
+          metricSource:
+            type: "Prometheus"
+            spec:
+              query: "sum(http_server_request_duration_seconds_count{veld_operation=\"veld:app/Bookings.getBooking@ece8c67556b3abf4\"})"
+  timeWindow:
+    - duration: "28d"
+      isRolling: true
+  budgetingMethod: "Occurrences"
+  objectives:
+    - displayName: "p99 under 300 ms"
+      target: 0.99
+---
+apiVersion: "openslo/v1"
+kind: "SLO"
+metadata:
+  name: "app-bookings-get-booking-errors"
+  displayName: "app/Bookings.getBooking errors"
+spec:
+  description: "At most 0.1 percent of the requests of getBooking end in a 5xx."
+  service: "app-bookings"
+  indicator:
+    metadata:
+      name: "app-bookings-get-booking-errors-sli"
+    spec:
+      ratioMetric:
+        counted: true
+        good:
+          metricSource:
+            type: "Prometheus"
+            spec:
+              query: "sum(http_server_request_duration_seconds_count{veld_operation=\"veld:app/Bookings.getBooking@ece8c67556b3abf4\",http_response_status_code!~\"5..\"})"
+        total:
+          metricSource:
+            type: "Prometheus"
+            spec:
+              query: "sum(http_server_request_duration_seconds_count{veld_operation=\"veld:app/Bookings.getBooking@ece8c67556b3abf4\"})"
+  timeWindow:
+    - duration: "28d"
+      isRolling: true
+  budgetingMethod: "Occurrences"
+  objectives:
+    - displayName: "at most 0.1 percent of requests end in a 5xx"
+      target: 0.999
+---
+apiVersion: "openslo/v1"
+kind: "SLO"
+metadata:
+  name: "app-bookings-create-booking-p50"
+  displayName: "app/Bookings.createBooking p50"
+spec:
+  description: "50% of the requests of createBooking answer within 80 ms."
+  service: "app-bookings"
+  indicator:
+    metadata:
+      name: "app-bookings-create-booking-p50-sli"
+    spec:
+      ratioMetric:
+        counted: true
+        good:
+          metricSource:
+            type: "Prometheus"
+            spec:
+              query: "sum(http_server_request_duration_seconds_bucket{veld_operation=\"veld:app/Bookings.createBooking@44ec6880646a5a6f\",le=\"0.08\"})"
+        total:
+          metricSource:
+            type: "Prometheus"
+            spec:
+              query: "sum(http_server_request_duration_seconds_count{veld_operation=\"veld:app/Bookings.createBooking@44ec6880646a5a6f\"})"
+  timeWindow:
+    - duration: "28d"
+      isRolling: true
+  budgetingMethod: "Occurrences"
+  objectives:
+    - displayName: "p50 under 80 ms"
+      target: 0.5
+---
+apiVersion: "openslo/v1"
+kind: "SLO"
+metadata:
+  name: "app-bookings-create-booking-p90"
+  displayName: "app/Bookings.createBooking p90"
+spec:
+  description: "90% of the requests of createBooking answer within 200 ms."
+  service: "app-bookings"
+  indicator:
+    metadata:
+      name: "app-bookings-create-booking-p90-sli"
+    spec:
+      ratioMetric:
+        counted: true
+        good:
+          metricSource:
+            type: "Prometheus"
+            spec:
+              query: "sum(http_server_request_duration_seconds_bucket{veld_operation=\"veld:app/Bookings.createBooking@44ec6880646a5a6f\",le=\"0.2\"})"
+        total:
+          metricSource:
+            type: "Prometheus"
+            spec:
+              query: "sum(http_server_request_duration_seconds_count{veld_operation=\"veld:app/Bookings.createBooking@44ec6880646a5a6f\"})"
+  timeWindow:
+    - duration: "28d"
+      isRolling: true
+  budgetingMethod: "Occurrences"
+  objectives:
+    - displayName: "p90 under 200 ms"
+      target: 0.9
+---
+apiVersion: "openslo/v1"
+kind: "SLO"
+metadata:
+  name: "app-bookings-create-booking-p95"
+  displayName: "app/Bookings.createBooking p95"
+spec:
+  description: "95% of the requests of createBooking answer within 1500 ms."
+  service: "app-bookings"
+  indicator:
+    metadata:
+      name: "app-bookings-create-booking-p95-sli"
+    spec:
+      ratioMetric:
+        counted: true
+        good:
+          metricSource:
+            type: "Prometheus"
+            spec:
+              query: "sum(http_server_request_duration_seconds_bucket{veld_operation=\"veld:app/Bookings.createBooking@44ec6880646a5a6f\",le=\"1.5\"})"
+        total:
+          metricSource:
+            type: "Prometheus"
+            spec:
+              query: "sum(http_server_request_duration_seconds_count{veld_operation=\"veld:app/Bookings.createBooking@44ec6880646a5a6f\"})"
+  timeWindow:
+    - duration: "28d"
+      isRolling: true
+  budgetingMethod: "Occurrences"
+  objectives:
+    - displayName: "p95 under 1500 ms"
+      target: 0.95
+---
+apiVersion: "openslo/v1"
+kind: "SLO"
+metadata:
+  name: "app-pings-ping-errors"
+  displayName: "app/Pings.ping errors"
+spec:
+  description: "At most 5 percent of the requests of ping end in a 5xx."
+  service: "app-pings"
+  indicator:
+    metadata:
+      name: "app-pings-ping-errors-sli"
+    spec:
+      ratioMetric:
+        counted: true
+        good:
+          metricSource:
+            type: "Prometheus"
+            spec:
+              query: "sum(http_server_request_duration_seconds_count{veld_operation=\"veld:app/Pings.ping@e79dba9fc0d08c68\",http_response_status_code!~\"5..\"})"
+        total:
+          metricSource:
+            type: "Prometheus"
+            spec:
+              query: "sum(http_server_request_duration_seconds_count{veld_operation=\"veld:app/Pings.ping@e79dba9fc0d08c68\"})"
+  timeWindow:
+    - duration: "28d"
+      isRolling: true
+  budgetingMethod: "Occurrences"
+  objectives:
+    - displayName: "at most 5 percent of requests end in a 5xx"
+      target: 0.95
