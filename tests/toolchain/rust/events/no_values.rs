@@ -26,6 +26,8 @@ fn main() {
     let texts: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let transport = Arc::new(MemoryTransport::new());
     let (rejected, violated) = (texts.clone(), texts.clone());
+    let heard = Arc::new(Mutex::new(0usize));
+    let counted = heard.clone();
     block_on(async {
         let t: Arc<dyn Transport> = transport.clone();
         subscribe_reader_events(
@@ -38,7 +40,10 @@ fn main() {
                     all.extend(e.issues.iter().map(|i| i.message.clone()));
                     all.extend(e.violations.iter().map(|v| v.message.clone()));
                 })
-                .on_rule_violation(move |e| violated.lock().unwrap().push(e.violation.message.clone())),
+                .on_rule_violation(move |e| {
+                    *counted.lock().unwrap() += 1;
+                    violated.lock().unwrap().push(e.violation.message.clone());
+                }),
         )
         .await
         .unwrap();
@@ -46,6 +51,7 @@ fn main() {
         let writer = create_writer_publisher(t.clone(), PublisherOptions::new());
         for event in [
             Noted { id: MARKER.into(), text: MARKER.into(), count: 4 },
+            Noted { id: ID.into(), text: "ab".into(), count: 3 },
             Noted { id: ID.into(), text: MARKER.into(), count: 3 },
             Noted { id: ID.into(), text: "ab".into(), count: 99 },
         ] {
@@ -70,7 +76,7 @@ fn main() {
             format!("{{\"{MARKER}\": "),
             message(&format!(",\"datacontenttype\":\"{MARKER}\""), "{}"),
             message("", &wrong_shape),
-            message("", &violated_rule),
+            message(",\"veldrules\":\"261f220ef575a3d9\"", &violated_rule),
             format!("{{\"specversion\":\"{MARKER}\"}}"),
             message(&format!(",\"time\":\"{MARKER}\",\"subject\":7"), "{}"),
         ];
@@ -80,6 +86,8 @@ fn main() {
         transport.idle().await;
     });
     let texts = texts.lock().unwrap();
+    // The invariant is reached by the consumer too, with the digest of the event (`veldrules`).
+    assert!(*heard.lock().unwrap() >= 1, "a violated rule was reported");
     assert!(texts.len() >= 8, "texts were collected ({})", texts.len());
     for text in texts.iter() {
         assert!(!text.contains(MARKER), "a message repeats the value: {text}");
