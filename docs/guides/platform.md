@@ -9,7 +9,7 @@ The normative text is [`spec/platform.md`](../../spec/platform.md); the generate
 ## What they share
 
 - **Each is an annotation or a small piece of syntax, and optional.** A contract that uses none of them generates the bytes it generated before.
-- **No setting turns the first four off.** Visibility, the tenant check, the audit log and rate limits are not output checks in the sense of the [output mode](rules.md#how-strict-the-server-is-about-its-own-answers): `audit` and `off`, `validate = false` and the test handler do not switch them off.
+- **No setting turns the first four off.** Visibility, the tenant check, the audit log and rate limits are not output checks in the sense of the [output mode](rules.md#how-strict-the-server-is-about-its-own-answers): `audit` and `off` and `validate = false` do not switch them off. (The test handler is a different server: it has no limits and no deadlines, and it must never run in production.)
 - **They need to know the caller.** Declare a `principal` ([policies](rules.md#policies-who-may-call)); your auth hook returns it with the generated type.
 - **A generator that cannot enforce one refuses the contract** with `E0801`. It never ignores it.
 - **What fails closed, and what does not**, is said under each feature. The two that fail open on purpose are the limiter and the audit hook: a limiter that is down must not take the service down with it, and a `500` after the handler has done its work would make the caller repeat it.
@@ -178,7 +178,7 @@ example "a booking that is not due yet is refused" {
 
 A rule behind a flag exists only while the flag is on. The suffix goes at the end of an invariant, a `require`, an `ensure`, a `permit`, a `forbid` or a one-edge `flow`. A flag name is 1 to 64 characters, `A-Z a-z 0-9 _ . -`, starting with a letter.
 
-- **The hook** is a flag provider with one operation, `isOn(name, context)`, where the context has the principal, the caller's tenant text and the operation signature. A server whose contract uses flags requires it: `hooks.flags` in TypeScript, `FlagProvider` in Rust, a flag provider in Java. A memory provider is generated for tests (`MemoryFlagProvider`).
+- **The hook** is a flag provider with one operation, `isOn(name, context)`, where the context has the principal, the caller's tenant text and the operation signature. A server whose contract uses flags requires it: `hooks.flags` in TypeScript, `FlagProvider` in Rust, a flag provider in Java. A memory provider is generated for tests (`MemoryFlagProvider`, `Flags.Memory` in Java).
 - **One reading per request**: the server asks for each flag at most once per request and uses that answer until the response is sent.
 - **Off** means the statement is not there: not evaluated, not reported.
 - **When the provider fails, the statement that restricts applies and the one that grants does not**: an invariant, a `require`, an `ensure` and a `forbid` count as on; a `permit` and a `flow` count as off. The failure goes to `onError`.

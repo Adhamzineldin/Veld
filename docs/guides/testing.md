@@ -2,7 +2,7 @@
 
 An `example` states what one call does. It is documentation that runs: `veld test` checks it.
 
-**Status.** `veld test` offline runs against the reference evaluator. The live mode, the event, outbox and flag examples and the fuzzer are written for the Node, Java and Rust test handlers, and the live runs against those generated handlers have not been run yet.
+**Status.** Offline examples, `--live`, `--dry-run` and `--fuzz` for endpoint rules, state machines and policies were run against the Node, Java and Rust test handlers. What is newer has **not been run**: the live event, outbox, flag, `@version`, `@idempotent`, capture and coverage examples below, and the test handlers that serve them.
 
 ```veld
 model Room {
@@ -192,4 +192,4 @@ Every built-in generator, and any emitter you write, must give the same answer a
 
 `veld test --live` and `--fuzz` are the same idea pointed at a running server: the reference evaluator says what the answer must be, and the server has to give it. A new emitter that cannot pass a vector reports `E0801` for that feature and never generates code that ignores it ([writing an emitter](../emitter-guide.md)).
 
-None of these has been run against the three server generators yet; they run once, at the end.
+The vectors of the features that are newer than the first rules work (the ones that wait under `.pending`, the events, the platform and the sagas) have not been run against the three server generators; they run once, at the end.

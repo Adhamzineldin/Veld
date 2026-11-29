@@ -4,7 +4,7 @@ A service can publish events and subscribe to them. You declare the events and t
 
 **What is built.** The language, `veld check`, `veld test`, `veld fmt`, `veld diff`, `veld export asyncapi` and the editor support know events. The three server generators, **Node, Java and Rust**, generate a typed publisher and subscriber with a memory transport that needs no broker, and, behind the option `messaging`, adapters for **Kafka** and **RabbitMQ**. Channels can carry `@retry`, `@deadLetter` and `@ordered`, a state change can send an event through an outbox (`emits`), and `veld test --live` runs event examples against a generated test handler.
 
-**What has not happened.** None of it has been run yet: the tests are written and compile, and no broker was ever started for them. Read the broker and outbox sections as the design the generated code follows. The normative text is [`spec/events.md`](../../spec/events.md); the generated names per language are in [`spec/targets/typescript.md`](../../spec/targets/typescript.md) section 5f, [`spec/targets/java.md`](../../spec/targets/java.md) section 12 and [`spec/targets/rust.md`](../../spec/targets/rust.md) section 13.
+**What has not happened.** The memory-transport part (sections 1 to 7, in Node) was run with the binary and with `tsc` when it was written. Everything else here, the Java and Rust servers, retries and the dead-letter copy, the inbox, the broker adapters and the outbox, has **not been run**: the tests are written and compile, and no broker was ever started for them. Read those sections as the design the generated code follows. The normative text is [`spec/events.md`](../../spec/events.md); the generated names per language are in [`spec/targets/typescript.md`](../../spec/targets/typescript.md) section 5f, [`spec/targets/java.md`](../../spec/targets/java.md) section 12 and [`spec/targets/rust.md`](../../spec/targets/rust.md) section 13.
 
 ## 1. Declare events, a channel and who uses it
 
@@ -484,8 +484,7 @@ It writes an AsyncAPI 3.0.0 document as JSON, like `veld export openapi`: the ch
 
 ## What is not done
 
-- A run of the broker adapters against real brokers, including the cross-language run of section 9.
-- A counter for ignored messages (the spec says they are counted).
-- The Spring variant of the Java event files was not compiled; it uses the same files as the JDK server.
+- A run of the broker adapters against real brokers, including the cross-language run of section 9: `tests/toolchain/brokers` has a program per language and broker, and none that mixes two languages.
+- A counter for ignored messages: the spec says they are counted, and the generated consumer has no hook for them.
 - The test handler tells you the outcome, not the dead-letter copy: `deadLetters` is read and not compared.
 - `examples/microservices` has no events yet.

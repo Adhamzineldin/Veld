@@ -152,8 +152,8 @@ unfinished(limit) -> [state]             claim(id, owner, untilMs) -> bool
 
 | | TypeScript | Java | Rust |
 |---|---|---|---|
-| The store | `store` of `sagas` in `<Service>SagaHooks` | `SagaHooks<<Target>Clients>(store, clients, onSagaStuck, options)` | `type SagaStore` and `saga_store()` |
-| The clients | the clients of the consumed services | `<Target>Clients`, from [the runtime config](runtime-config.md) | `saga_clients()`, `runtime_config::clients(...)` |
+| The store | `hooks.sagas.store` (`<Service>SagaHooks`: `store`, `clients`, `onSagaStuck?`, `options?`) | `SagaHooks<<Target>Clients>(store, clients, onSagaStuck, options)` | `type SagaStore` and `saga_store()` |
+| The clients | `hooks.sagas.clients`, the `Clients` that `createClients` builds | `<Target>Clients`, from [the runtime config](runtime-config.md) | `saga_clients()`, `runtime_config::clients(...)` |
 | Stuck | `onSagaStuck` | `onSagaStuck` | `on_saga_stuck` |
 | Resume | `resume<Service>Sagas` | `<Service>Sagas.resume` | `resume_<service>_sagas` |
 
