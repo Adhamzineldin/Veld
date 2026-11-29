@@ -122,7 +122,7 @@ public final class FlagsHttp {
 
     // A flagged require: off is not evaluated, on is an ordinary statement, a failing provider counts as on.
     room = new Room(ID, false, 3, Phase.DRAFT);
-    check(post(handler, "book", "staff").status() == 200, "a flagged require that is off is not evaluated");
+    check(post(handler, "book", "staff").status() == 201, "a flagged require that is off is not evaluated");
     provider.on.add("openOnly");
     VeldResponse refused = post(handler, "book", "staff");
     check(refused.status() == 422, "the same room is refused once the flag is on: " + refused.status() + refused.body());
@@ -136,14 +136,14 @@ public final class FlagsHttp {
     // A flagged permit grants only while its flag is on, and counts as off when the provider fails.
     check(post(handler, "book", "beta").status() == 403, "a flagged permit that is off does not grant");
     provider.on.add("betaDesk");
-    check(post(handler, "book", "beta").status() == 200, "and grants once the flag is on");
+    check(post(handler, "book", "beta").status() == 201, "and grants once the flag is on");
     provider.on.clear();
     provider.failing = true;
     check(post(handler, "book", "beta").status() == 403, "a failing provider: a permit counts as off");
     provider.failing = false;
 
     // A flagged forbid restricts while its flag is on, and counts as on when the provider fails.
-    check(post(handler, "book", "staff,suspended").status() == 200, "a flagged forbid that is off does not restrict");
+    check(post(handler, "book", "staff,suspended").status() == 201, "a flagged forbid that is off does not restrict");
     provider.on.add("lockSuspended");
     check(post(handler, "book", "staff,suspended").status() == 403, "and restricts once the flag is on");
     provider.on.clear();
@@ -156,7 +156,7 @@ public final class FlagsHttp {
     room = new Room(ID, true, 3, Phase.LIVE);
     check(post(handler, "archive", "staff").status() == 409, "a flagged flow edge that is off is not an edge");
     provider.on.add("archiving");
-    check(post(handler, "archive", "staff").status() == 200, "and is one once the flag is on");
+    check(post(handler, "archive", "staff").status() == 201, "and is one once the flag is on");
     provider.on.clear();
     provider.failing = true;
     check(post(handler, "archive", "staff").status() == 409, "a failing provider: a flow counts as off");
