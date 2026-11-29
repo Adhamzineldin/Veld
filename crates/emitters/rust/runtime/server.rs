@@ -366,6 +366,14 @@ impl RequestContext {
 }
 // @end
 
+// @if messages_server
+
+/// What `Accept-Language` says: the headers of that name joined with a comma (a header sent twice).
+fn accept_language(req: &Request) -> Option<String> {
+    let all: Vec<&str> = req.headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("accept-language")).map(|(_, v)| v.as_str()).collect();
+    (!all.is_empty()).then(|| all.join(","))
+}
+// @end
 fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
     headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
 }
@@ -567,6 +575,14 @@ pub trait Endpoints: Send + Sync + 'static {
     }
     // @end
 
+    // @if messages_server
+
+    /// The message catalogs of the service's member (`spec/platform.md` section 22); `None` for a
+    /// member without any.
+    fn catalogs(&self) -> Option<&'static super::messages::Catalogs> {
+        None
+    }
+    // @end
     /// Observes every error that becomes `Internal`. It cannot change the response.
     fn on_error(&self, _err: &Error, _ctx: &RequestContext) {}
     // @if conditional
@@ -863,13 +879,30 @@ impl<E: Endpoints> Inner<E> {
             operation: ep.sig.to_string(),
             position,
             outcome,
+            // @if !messages_server
             violation: v.clone(),
+            // @end
+            // @if messages_server
+            violation: self.keyed(v),
+            // @end
             elapsed_micros: micros,
             // @if capture
             capture: self.capture_for(ep),
             // @end
         });
     }
+    // @if messages_server
+
+    /// The violation with the key of its message, for the hook (`spec/platform.md` section 22):
+    /// the text stays the contract's.
+    fn keyed(&self, v: &super::rules::Violation) -> super::rules::Violation {
+        let mut keyed = v.clone();
+        if let Some(catalogs) = self.endpoints.catalogs() {
+            keyed.message_key = catalogs.key_of(&v.rule, &v.message).map(str::to_string);
+        }
+        keyed
+    }
+    // @end
     // @if capture
 
     /// The capture of the request that is being served on this task, when the server captures: what
@@ -1606,8 +1639,56 @@ impl<E: Endpoints> Handler<E> {
         &self.inner.endpoints
     }
 
-    /// Serves a request; `None` when no route matches.
+    // @if messages_server
+
+    /// Serves a request, with its violations written in the language of its `Accept-Language`
+    /// (`spec/platform.md` section 22); `None` when no route matches.
     pub async fn handle(&self, req: Request) -> Option<Response> {
+        let accept = accept_language(&req);
+        let resp = self.handle_plain(req).await?;
+        Some(self.localized(resp, accept.as_deref()))
+    }
+
+    /// Runs the endpoint named `name` through the same pipeline without choosing it from the
+    /// method, with its violations written in the language of its `Accept-Language`; `None` when it
+    /// is unknown or the path does not fit it. For frameworks that route themselves.
+    pub async fn invoke(&self, name: &str, req: Request) -> Option<Response> {
+        let accept = accept_language(&req);
+        let resp = self.invoke_plain(name, req).await?;
+        Some(self.localized(resp, accept.as_deref()))
+    }
+
+    /// An answer with the `messageKey` of each violation and its message in the catalog of the
+    /// chosen language; `Content-Language` says which language a message came from.
+    fn localized(&self, mut resp: Response, accept: Option<&str>) -> Response {
+        let Some(catalogs) = self.inner.endpoints.catalogs() else {
+            return resp;
+        };
+        let Body::Bytes(bytes) = &resp.body else {
+            return resp;
+        };
+        let Ok(mut doc) = serde_json::from_slice::<Value>(bytes) else {
+            return resp;
+        };
+        let Some(used) = super::messages::localize(catalogs, accept, &mut doc) else {
+            return resp;
+        };
+        if let Ok(text) = serde_json::to_vec(&doc) {
+            resp.body = Body::Bytes(text);
+        }
+        if let Some(language) = used {
+            resp.headers.push(("content-language".into(), language));
+        }
+        resp
+    }
+    // @end
+    /// Serves a request; `None` when no route matches.
+    // @if !messages_server
+    pub async fn handle(&self, req: Request) -> Option<Response> {
+    // @end
+    // @if messages_server
+    async fn handle_plain(&self, req: Request) -> Option<Response> {
+    // @end
         let method = req.method.to_ascii_uppercase();
         let (route, caps) = self
             .inner
@@ -1636,7 +1717,12 @@ impl<E: Endpoints> Handler<E> {
     /// Runs the endpoint named `name` through the same pipeline without choosing it from the
     /// method; `None` when it is unknown or the path does not fit it. For frameworks that route
     /// themselves.
+    // @if !messages_server
     pub async fn invoke(&self, name: &str, req: Request) -> Option<Response> {
+    // @end
+    // @if messages_server
+    async fn invoke_plain(&self, name: &str, req: Request) -> Option<Response> {
+    // @end
         let route = self.inner.routes.iter().find(|r| self.inner.endpoints.endpoints()[r.index].name == name)?;
         let caps = matches(route, &req.path)?;
         // @if !slo

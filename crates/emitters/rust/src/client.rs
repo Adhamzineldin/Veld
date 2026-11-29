@@ -69,7 +69,7 @@ fn service_file(
     let name = format!("{}Client", type_name(&svc.name));
     client_type(w, svc, &name);
     w.open(format!("impl<T: veld::client::Transport> {name}<T>"));
-    constructor(w, svc, ctx.tree.validate);
+    constructor(w, svc, ctx.tree.validate, keys(ctx.tree, svc));
     for (i, ep) in svc.endpoints.iter().enumerate() {
         match endpoints::kind(ep) {
             Kind::Http => http_method(w, ctx, ep, i),
@@ -103,7 +103,17 @@ fn client_type(w: &mut CodeWriter, svc: &Service, name: &str) {
     w.close().close().blank();
 }
 
-fn constructor(w: &mut CodeWriter, svc: &Service, validate: bool) {
+/// The catalogs of the service's member, for the keys of the local check: only the crate's own
+/// clients have them.
+fn keys(tree: &Tree<'_>, svc: &Service) -> String {
+    if !tree.owns_prelude {
+        return String::new();
+    }
+    crate::messages::catalogs_path(tree, svc.package)
+        .map_or(String::new(), |path| format!(".with_keys(&{path})"))
+}
+
+fn constructor(w: &mut CodeWriter, svc: &Service, validate: bool, keys: String) {
     w.line("/// A client over `transport`.");
     w.line("///");
     w.line("/// The base URL is `options.base_url`: there is no other source. Build the clients of a target");
@@ -118,7 +128,7 @@ fn constructor(w: &mut CodeWriter, svc: &Service, validate: bool) {
         format!(".with_digest({}, {})", lit(&svc.name), lit(d))
     });
     w.line(format!(
-        "Ok(Self {{ core: veld::client::Core::new(transport, STD, {validate}, options)?{digest} }})"
+        "Ok(Self {{ core: veld::client::Core::new(transport, STD, {validate}, options)?{digest}{keys} }})"
     ));
     w.close().blank();
 }

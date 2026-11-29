@@ -300,6 +300,9 @@ fn foreign_node(schema: &Schema, v: &Value, caller: Option<&Tenant>, path: &str,
                         fields: vec![mark.wire.to_string()],
                         message: "violates rule tenant".to_string(),
                         error: None,
+                        // @if messages
+                        message_key: None,
+                        // @end
                     });
                 }
             }
