@@ -16,6 +16,21 @@ fn ir_with_policies(allows: Vec<EndpointAllow>) -> Ir {
     });
     let mut ir = ir_with(vec![service], vec![]);
     ir.policies = sample_policies();
+    // The principal and the parameters of the sample policies are declarations 0 to 3.
+    ir.decls = (0..4)
+        .map(|i| {
+            let mut d = enum_decl(machine(vec![], vec![]));
+            d.id = DeclId(i);
+            d.name = format!("Principal{i}");
+            d.kind = DeclKind::Model(Model {
+                parent: None,
+                fields: vec![],
+                rules: vec![],
+                retain: None,
+            });
+            d
+        })
+        .collect();
     ir
 }
 
@@ -97,6 +112,7 @@ fn the_exact_json_text_of_a_policy_a_principal_and_an_allow() {
         vec![step("suspended")],
         bool_ty(),
     );
+    policy.clauses[0].flag = None;
     policy.docs = None;
     assert_eq!(
         serde_json::to_string(&policy).unwrap(),

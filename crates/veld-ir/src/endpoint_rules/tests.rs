@@ -429,7 +429,13 @@ fn service_with(endpoints: Vec<Endpoint>) -> Service {
 fn ir_with(services: Vec<Service>, examples: Vec<Example>) -> Ir {
     Ir {
         ir_version: IR_VERSION.into(),
-        packages: vec![],
+        packages: vec![Package {
+            id: PackageId(0),
+            name: "bookings".into(),
+            kind: PackageKind::Service,
+            messages: Default::default(),
+            messages_dir: None,
+        }],
         decls: vec![],
         services,
         consumes: Default::default(),
@@ -547,6 +553,7 @@ fn an_example_has_the_keys_of_the_spec() {
             "args",
             "docs",
             "endpoint",
+            "flags",
             "givens",
             "name",
             "now",

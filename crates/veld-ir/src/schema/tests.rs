@@ -333,7 +333,11 @@ fn decls() -> Vec<Decl> {
             "E",
             DeclKind::Error(ErrorDecl {
                 default_status: Some(404),
-                fields: model,
+                // `@retain` belongs to models; an error never carries it.
+                fields: Model {
+                    retain: None,
+                    ..model
+                },
             }),
         ),
         decl(
