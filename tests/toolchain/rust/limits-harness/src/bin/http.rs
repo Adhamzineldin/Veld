@@ -317,7 +317,22 @@ fn no_limiter() {
     assert_eq!(call(&rooms, "GET", &path, Some("t1")).status, 429);
 }
 
+/// `notice none` / `notice given`: only creates the server and exits, so that the test reads what
+/// the process wrote to stderr (platform.md 5: one notice at start-up when the application gives no
+/// limiter, none when it does).
+fn notice(mode: &str) {
+    let world = World::new(false, mode == "none");
+    let _rooms = rooms(&world);
+    println!("limits notice ok");
+}
+
 fn main() {
+    if let [_, word, mode] = std::env::args().collect::<Vec<_>>().as_slice() {
+        if word == "notice" {
+            notice(mode);
+            return;
+        }
+    }
     by_user(&World::new(false, false));
     by_tenant(&World::new(false, false));
     by_ip(&World::new(false, false));
