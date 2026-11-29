@@ -101,8 +101,9 @@ fn the_default_generators_implement_derived_fields() {
     let tmp = project_with(&vectors("endpoints", "derived.veld"));
     veld(tmp.path()).arg("generate").assert().success();
     let models = fs::read_to_string(tmp.path().join("generated/server/models/rules.ts")).unwrap();
+    // `deriveCartDerived` computes the derived fields of `Cart`, in dependency order.
     assert!(
-        models.contains("derived"),
-        "no derived field in the generated models"
+        models.contains("function deriveCartDerived("),
+        "the generated models do not compute the derived fields of Cart"
     );
 }

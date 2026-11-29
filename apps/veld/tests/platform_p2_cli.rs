@@ -160,13 +160,13 @@ fn generated_text(dir: &std::path::Path) -> String {
 
 /// The default generators implement timed edges, flags, `@timeout` and `@slo` (spec/platform.md
 /// 10 to 13): generation succeeds and the code carries each feature (a token no plain project has):
-/// the due moves, the flag set, the `504` answer and the metrics hook (section 13: `@slo`
+/// the due moves, the flag provider hook, the `504` answer and the metrics hook (section 13: `@slo`
 /// generates the hook, not more).
 #[test]
 fn the_default_generators_implement_the_features() {
     for (contract, token) in [
         (vectors("timed.veld"), "DueMoves"),
-        (vectors("flags.veld"), "Flags"),
+        (vectors("flags.veld"), "interface FlagProvider"),
         (
             SLO.replace("@slo(p99: ms(300), errors: 0.1)\n  ", ""),
             "DeadlineExceeded",
