@@ -130,13 +130,26 @@ impl State {
             Tok::Ident(w) => {
                 if matches!(
                     w.as_str(),
-                    "model" | "enum" | "error" | "union" | "service" | "const"
+                    "model"
+                        | "enum"
+                        | "error"
+                        | "union"
+                        | "service"
+                        | "const"
+                        | "event"
+                        | "channel"
                 ) {
                     self.use_stmt = None;
                 }
                 self.pending = body_kind(w).or(self.pending);
                 if let Some(u) = &mut self.use_stmt {
                     u.push(t.clone());
+                }
+            }
+            Tok::Punct('(') => {
+                // The arguments of an annotation before a declaration: `@retain(`.
+                if let [.., Tok::Punct('@'), Tok::Ident(n)] = self.prev.as_slice() {
+                    self.stack.push(Block::AnnotationArgs(n.clone()));
                 }
             }
             Tok::Punct('{') => {
@@ -194,7 +207,8 @@ impl State {
 
 fn body_kind(w: &str) -> Option<BodyKind> {
     Some(match w {
-        "model" => BodyKind::Model,
+        // An event is a record: its fields take types and annotations like those of a model.
+        "model" | "event" => BodyKind::Model,
         "error" => BodyKind::Error,
         "enum" => BodyKind::Enum,
         "union" => BodyKind::Union,

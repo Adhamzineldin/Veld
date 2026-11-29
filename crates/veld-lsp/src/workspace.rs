@@ -142,6 +142,9 @@ pub struct Analysis {
     /// The `veld.toml` that was used, if any, and why it could not be loaded.
     pub config_path: Option<PathBuf>,
     pub config_error: Option<String>,
+    /// The packages each service package consumes (`consumes` of `veld.toml`): the services a
+    /// saga may call.
+    pub consumes: BTreeMap<String, Vec<String>>,
 }
 
 impl Analysis {
@@ -212,6 +215,7 @@ impl Workspace {
         }
         let (input, paths) = builder.finish(project.as_ref());
         let prefixes = project.as_ref().map(Project::prefixes).unwrap_or_default();
+        let consumes = input.consumes.clone();
         let index = index::index_prefixed(&input, &prefixes);
         let (sigs, stale) = match &index.ir {
             Some(ir) => (Sigs::from_ir(ir), false),
@@ -242,6 +246,7 @@ impl Workspace {
             sigs_stale: stale,
             config_path,
             config_error,
+            consumes,
         }
     }
 
