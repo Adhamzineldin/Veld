@@ -15,7 +15,7 @@ fn kinds(old: &str, new: &str) -> Vec<(ChangeKind, Severity)> {
 }
 
 const BASE: &str = "model Req { id: uuid }\nmodel Pay { id: uuid }\nmodel Out { id: uuid }\n\
-service Pays at \"/pays\" {\n  @idempotent\n  post \"/charge\" charge(body: Req) -> Pay\n  @idempotent\n  post \"/refund/{id}\" refund(id: uuid) -> 204\n  @idempotent\n  post \"/other\" other(body: Req) -> Pay\n  @idempotent\n  post \"/fin\" fin(id: uuid) -> Out\n}\n";
+service Pays at \"/pays\" {\n  @idempotent\n  post \"/charge\" charge(body: Req) -> Pay\n  @idempotent\n  post \"/refund/{id}\" refund(id: uuid) -> 204\n  @idempotent\n  post \"/other\" other(body: Req) -> Pay\n  @idempotent\n  post \"/fin/{id}\" fin(id: uuid) -> Out\n}\n";
 
 fn saga(body: &str) -> String {
     format!(
