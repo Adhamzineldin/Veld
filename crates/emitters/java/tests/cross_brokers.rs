@@ -5,8 +5,9 @@
 //! Every other broker test publishes and consumes with one language. Here the publisher is
 //! generated for one language and the subscriber for another, from the same contract
 //! (`tests/toolchain/cross/cross.veld`, the package `bookings`, the file `t.veld`), and a real
-//! Kafka and a real RabbitMQ sit between them. Two programs, `tests/toolchain/cross/node/cross.ts`
-//! and `tests/toolchain/cross/java/Cross.java`, each have a `sender` and a `receiver` role; this
+//! Kafka and a real RabbitMQ sit between them, for every ordered pair of Node, Java and Rust. Three
+//! programs, `tests/toolchain/cross/node/cross.ts`, `tests/toolchain/cross/java/Cross.java` and
+//! `tests/toolchain/cross/rust/cross.rs`, each have a `sender` and a `receiver` role; this
 //! test starts the receiver, waits for `READY`, runs the sender, and compares what the receiver
 //! decoded with what was sent: the canonical text of every event, the metadata (`id`, `source`,
 //! `type`, `time`, key), the dead-letter copy of an event whose handler throws, and (Kafka) the
@@ -14,7 +15,8 @@
 //!
 //! It runs when `VELD_KAFKA` (bootstrap servers) or `VELD_RABBITMQ` (an AMQP URL) name a broker,
 //! the broker named; `VELD_REQUIRE_BROKERS=1` turns a missing variable into a failure. It needs
-//! `javac`, the client jars, `node` and `tests/toolchain/ts/node_modules`. Every wait has a limit:
+//! `javac`, the client jars, `node`, `tests/toolchain/ts/node_modules` and `cargo` (the Rust side is
+//! a generated crate with a harness binary, built into the target folder of the Rust tests). Every wait has a limit:
 //! a child that outlives it is killed and the test fails with what it printed.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
@@ -32,6 +34,7 @@ use common::*;
 use serde_json::{Value, json};
 use veld_codegen::{DynGenerator, GenRequest, Role};
 use veld_emit_node::Node;
+use veld_emit_rust::Rust;
 use veld_project::output::{WriteOptions, write};
 
 const CONTRACT: &str = "tests/toolchain/cross/cross.veld";
@@ -125,10 +128,14 @@ fn murmur2_gives_the_values_of_the_java_client() {
 
 // -- building both sides ----------------------------------------------------------------------
 
+/// What one wave of the test builds: a name of the run (so the topics and groups are new, and the
+/// two directions of a wave are the only ones that use them) and the two languages it needs.
 struct Build {
     dir: PathBuf,
     run: String,
     class_path: String,
+    /// The direction on channel `a` and the one on channel `b`: (sender, receiver).
+    rows: [(Lang, Lang); 2],
 }
 
 impl Drop for Build {
@@ -242,8 +249,100 @@ fn build_java(ir: &veld_ir::Ir, dir: &Path, class_path: &str) {
     must(&out, "javac of the Java side");
 }
 
-/// Builds both sides once, or `None` when a tool is missing and the test is skipped.
-fn build() -> Option<Build> {
+/// The waves of the test. Every pair of languages needs both directions, and a direction of one
+/// pair on a channel must not meet the group of another (a group that has read before would start
+/// after its committed offsets), so each wave has a run name of its own and two languages: Node
+/// and Java, Node and Rust, Java and Rust. In a wave the first language sends on channel `a` and
+/// the second on channel `b`.
+const WAVES: [[(Lang, Lang); 2]; 3] = [
+    [(Lang::Node, Lang::Java), (Lang::Java, Lang::Node)],
+    [(Lang::Node, Lang::Rust), (Lang::Rust, Lang::Node)],
+    [(Lang::Java, Lang::Rust), (Lang::Rust, Lang::Java)],
+];
+
+fn uses(rows: &[(Lang, Lang); 2], lang: Lang) -> bool {
+    rows.iter().any(|(a, b)| *a == lang || *b == lang)
+}
+
+/// The cargo of the Rust side: the target folder and the scratch folder of the Rust tests
+/// (`VELD_RUST_TARGET`, `VELD_RUST_WORK`), so that the C library of the Kafka adapter is built once.
+fn rust_target() -> PathBuf {
+    std::env::var("VELD_RUST_TARGET").map_or_else(|_| rust_work().join("target"), PathBuf::from)
+}
+
+fn rust_work() -> PathBuf {
+    std::env::var("VELD_RUST_WORK").map_or_else(
+        |_| repo_root().join("tests/toolchain/rust/.work"),
+        PathBuf::from,
+    )
+}
+
+/// The generated crate `cross-server` and the harness crate with the binary `cross`, built; the
+/// binary is copied to `dir/cross`, so that another wave's build cannot replace it while it runs.
+fn build_rust(ir: &veld_ir::Ir, dir: &Path) {
+    let ids = ir.services.iter().map(|s| s.id).collect();
+    let req = GenRequest {
+        ir,
+        role: Role::Server,
+        services: ids,
+        consumes: vec![],
+        framework: None,
+    };
+    let options = veld_codegen::with_target_name(
+        &json!({ "crate-name": "cross-server", "messaging": ["kafka", "rabbitmq"] }),
+        "cross-server",
+    );
+    let files = Rust.generate_dyn(&req, &options).unwrap();
+    write(&dir.join("server"), &files, &WriteOptions::default()).unwrap();
+    let harness = dir.join("harness");
+    std::fs::create_dir_all(harness.join("src/bin")).unwrap();
+    // The same library features as the generated crate, so that the C library is built once.
+    std::fs::write(
+        harness.join("Cargo.toml"),
+        "[package]\nname = \"cross-harness\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\ncross-server = { path = \"../server\" }\nserde_json = \"1\"\nrdkafka = { version = \"0.38\", default-features = false, features = [\"cmake-build\", \"tokio\"] }\nlapin = { version = \"4\", default-features = false, features = [\"tokio\"] }\ntokio = { version = \"1\", features = [\"rt-multi-thread\", \"macros\", \"time\", \"sync\"] }\n",
+    )
+    .unwrap();
+    std::fs::copy(
+        repo_root().join("tests/toolchain/cross/rust/cross.rs"),
+        harness.join("src/bin/cross.rs"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\nresolver = \"2\"\nmembers = [\"server\", \"harness\"]\n",
+    )
+    .unwrap();
+    let lock = repo_root().join("tests/toolchain/rust/Cargo.lock");
+    if lock.exists() {
+        std::fs::copy(&lock, dir.join("Cargo.lock")).unwrap();
+    }
+    let mut command = Command::new("cargo");
+    command
+        .args(["build", "--bins", "-p", "cross-harness"])
+        .current_dir(dir)
+        .env("CARGO_TARGET_DIR", rust_target())
+        .env("CARGO_TERM_COLOR", "never");
+    // The first build compiles librdkafka: a generous limit, but a limit.
+    let mut build = Proc::spawn("cargo build of the Rust side".into(), command);
+    build.finish(Duration::from_secs(45 * 60));
+    std::fs::copy(
+        rust_target()
+            .join("debug")
+            .join(format!("cross{}", std::env::consts::EXE_SUFFIX)),
+        dir.join(format!("cross{}", std::env::consts::EXE_SUFFIX)),
+    )
+    .unwrap();
+}
+
+fn have_cargo() -> bool {
+    Command::new("cargo")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+/// Builds the sides of every wave, or `None` when a tool is missing and the test is skipped.
+fn build() -> Option<Vec<Build>> {
     let test = "the cross-language broker test";
     if !require_javac(test) {
         return None;
@@ -259,26 +358,48 @@ fn build() -> Option<Build> {
         eprintln!("SKIPPED {test}: run `npm ci` in tests/toolchain/ts");
         return None;
     }
-    let run = run_name();
-    let dir = ts_dir().join(format!(".work/cross-{run}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("node")).unwrap();
-    std::fs::create_dir_all(dir.join("java")).unwrap();
-    let build = Build {
-        dir,
-        run,
-        class_path,
-    };
-    let ir = contract(&build.run);
-    build_node(&ir, &build.dir.join("node"), &tsc);
-    build_java(&ir, &build.dir.join("java"), &build.class_path);
+    if !have_cargo() {
+        assert!(
+            std::env::var("VELD_REQUIRE_TOOLCHAINS").as_deref() != Ok("1"),
+            "toolchain required but `cargo` is unavailable"
+        );
+        eprintln!("SKIPPED {test}: `cargo` is not on PATH");
+        return None;
+    }
     let wire: Vec<Value> = events();
-    std::fs::write(
-        build.dir.join("events.json"),
-        serde_json::to_string(&wire).unwrap(),
-    )
-    .unwrap();
-    Some(build)
+    let mut waves = Vec::new();
+    for (n, rows) in WAVES.iter().enumerate() {
+        let run = format!("{}w{n}", run_name());
+        let dir = ts_dir().join(format!(".work/cross-{run}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        for lang in ["node", "java", "rust"] {
+            std::fs::create_dir_all(dir.join(lang)).unwrap();
+        }
+        // Pushed first, so that a failed build still removes the folder.
+        waves.push(Build {
+            dir,
+            run,
+            class_path: class_path.clone(),
+            rows: *rows,
+        });
+        let build = &waves[n];
+        let ir = contract(&build.run);
+        if uses(rows, Lang::Node) {
+            build_node(&ir, &build.dir.join("node"), &tsc);
+        }
+        if uses(rows, Lang::Java) {
+            build_java(&ir, &build.dir.join("java"), &build.class_path);
+        }
+        if uses(rows, Lang::Rust) {
+            build_rust(&ir, &build.dir.join("rust"));
+        }
+        std::fs::write(
+            build.dir.join("events.json"),
+            serde_json::to_string(&wire).unwrap(),
+        )
+        .unwrap();
+    }
+    Some(waves)
 }
 
 // -- children ---------------------------------------------------------------------------------
@@ -410,10 +531,11 @@ impl Proc {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Lang {
     Node,
     Java,
+    Rust,
 }
 
 impl Lang {
@@ -421,6 +543,7 @@ impl Lang {
         match self {
             Lang::Node => "Node",
             Lang::Java => "Java",
+            Lang::Rust => "Rust",
         }
     }
 }
@@ -442,6 +565,14 @@ fn start(b: &Build, lang: Lang, role: &str, broker: &str, channel: &str) -> Proc
                 "veldtest.Cross",
             ])
             .current_dir(b.dir.join("java"));
+            c
+        }
+        Lang::Rust => {
+            let mut c = Command::new(
+                b.dir
+                    .join(format!("rust/cross{}", std::env::consts::EXE_SUFFIX)),
+            );
+            c.current_dir(b.dir.join("rust"));
             c
         }
     };
@@ -600,8 +731,9 @@ fn check_dead_letter(
 /// Both directions of one broker run side by side (they use different channels).
 fn broker_matrix(b: &Build, broker: &str) -> [(Partitions, Types); 2] {
     std::thread::scope(|s| {
-        let a = s.spawn(|| direction(b, broker, Lang::Node, Lang::Java, "a"));
-        let c = s.spawn(|| direction(b, broker, Lang::Java, Lang::Node, "b"));
+        let [(from_a, to_a), (from_b, to_b)] = b.rows;
+        let a = s.spawn(move || direction(b, broker, from_a, to_a, "a"));
+        let c = s.spawn(move || direction(b, broker, from_b, to_b, "b"));
         [
             a.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
             c.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
@@ -623,37 +755,46 @@ fn broker(variable: &str) -> bool {
 }
 
 #[test]
-fn node_and_java_exchange_events_over_kafka_and_rabbitmq() {
-    // Both sides are always built, as in the other broker tests, so the adapters and the programs
+fn every_pair_of_node_java_and_rust_exchanges_events_over_kafka_and_rabbitmq() {
+    // Every side is always built, as in the other broker tests, so the adapters and the programs
     // are compiled even where no broker runs.
     let built = build();
     let kafka = broker("VELD_KAFKA");
     let rabbit = broker("VELD_RABBITMQ");
-    let Some(b) = built else {
+    let Some(waves) = built else {
         return;
     };
-    let (kafka_runs, rabbit_runs) = std::thread::scope(|s| {
-        let k = s.spawn(|| kafka.then(|| broker_matrix(&b, "kafka")));
-        let r = s.spawn(|| rabbit.then(|| broker_matrix(&b, "rabbitmq")));
-        let joined = |h: std::thread::ScopedJoinHandle<'_, _>| {
-            h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
-        };
-        (joined(k), joined(r))
-    });
-    if let Some([(node_to_java, _), (java_to_node, _)]) = &kafka_runs {
-        check_partitions(node_to_java, java_to_node);
+    let mut runs: Vec<(String, Types)> = Vec::new();
+    for b in &waves {
+        let (kafka_runs, rabbit_runs) = std::thread::scope(|s| {
+            let k = s.spawn(|| kafka.then(|| broker_matrix(b, "kafka")));
+            let r = s.spawn(|| rabbit.then(|| broker_matrix(b, "rabbitmq")));
+            let joined = |h: std::thread::ScopedJoinHandle<'_, _>| {
+                h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
+            };
+            (joined(k), joined(r))
+        });
+        for (broker, result) in [("kafka", kafka_runs), ("rabbitmq", rabbit_runs)] {
+            for (n, (parts, types)) in result.into_iter().flatten().enumerate() {
+                let (from, to) = b.rows[n];
+                let label = format!("{} -> {} on {broker}", from.name(), to.name());
+                if broker == "kafka" {
+                    check_partitions(&label, &parts);
+                }
+                eprintln!(
+                    "cross-language row compared: {label} ({} events)",
+                    types.len()
+                );
+                runs.push((label, types));
+            }
+        }
     }
-    // Two languages, two brokers: the publishers wrote one `type` (the signature of the event),
+    // Three languages, two brokers: the publishers wrote one `type` (the signature of the event),
     // which a consumer does not check (`spec/events.md` section 8), so only this compares them.
-    let runs: Vec<&(Partitions, Types)> = kafka_runs
-        .iter()
-        .chain(rabbit_runs.iter())
-        .flatten()
-        .collect();
-    for run in &runs {
+    for (label, types) in &runs {
         assert_eq!(
-            run.1, runs[0].1,
-            "the `type` of the events differs between runs"
+            types, &runs[0].1,
+            "the `type` of the events differs between runs ({label})"
         );
     }
 }
@@ -680,7 +821,7 @@ fn a_child_that_outlives_its_limit_is_killed_and_its_output_is_in_the_failure() 
 }
 
 /// One key goes to one partition, whichever language published it (`spec/events.md` section 10.1).
-fn check_partitions(node_to_java: &Partitions, java_to_node: &Partitions) {
+fn check_partitions(label: &str, got: &Partitions) {
     let want: Partitions = events()
         .iter()
         .map(|e| {
@@ -690,12 +831,8 @@ fn check_partitions(node_to_java: &Partitions, java_to_node: &Partitions) {
         })
         .collect();
     assert_eq!(
-        &want, node_to_java,
-        "Node's partitions are the murmur2 ones"
-    );
-    assert_eq!(
-        &want, java_to_node,
-        "Java's partitions are the murmur2 ones"
+        &want, got,
+        "{label}: the partitions are not the murmur2 ones"
     );
     assert!(
         want.values()
