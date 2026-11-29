@@ -290,6 +290,7 @@ struct Proc {
     lines: Receiver<String>,
     seen: Vec<String>,
     stderr: Arc<Mutex<String>>,
+    stderr_reader: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Drop for Proc {
@@ -318,7 +319,7 @@ impl Proc {
         });
         let stderr = Arc::new(Mutex::new(String::new()));
         let sink = Arc::clone(&stderr);
-        std::thread::spawn(move || {
+        let stderr_reader = std::thread::spawn(move || {
             let mut text = String::new();
             let _ = err.read_to_string(&mut text);
             if let Ok(mut s) = sink.lock() {
@@ -331,10 +332,18 @@ impl Proc {
             lines,
             seen: Vec::new(),
             stderr,
+            stderr_reader: Some(stderr_reader),
         }
     }
 
-    fn fail(&self, why: &str) -> ! {
+    /// Kills the child, collects what it wrote and fails with it.
+    fn fail(&mut self, why: &str) -> ! {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(reader) = self.stderr_reader.take() {
+            let _ = reader.join();
+        }
+        self.seen.extend(self.lines.try_iter());
         let err = self.stderr.lock().map(|s| s.clone()).unwrap_or_default();
         panic!(
             "{}: {why}\nstdout:\n{}\nstderr:\n{err}",
@@ -343,9 +352,9 @@ impl Proc {
         );
     }
 
-    /// Reads until a line starts with `tag` (or the output ends, which is a failure).
-    fn wait_for(&mut self, tag: &str) {
-        let end = Instant::now() + LIMIT;
+    /// Reads until a line starts with `tag`; the output ending, or `limit` passing, is a failure.
+    fn wait_for(&mut self, tag: &str, limit: Duration) {
+        let end = Instant::now() + limit;
         loop {
             let left = end.saturating_duration_since(Instant::now());
             match self.lines.recv_timeout(left) {
@@ -357,7 +366,7 @@ impl Proc {
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    self.fail(&format!("no `{tag}` within {LIMIT:?}"))
+                    self.fail(&format!("no `{tag}` within {limit:?}"))
                 }
                 Err(RecvTimeoutError::Disconnected) => self.fail(&format!("ended before `{tag}`")),
             }
@@ -365,14 +374,14 @@ impl Proc {
     }
 
     /// Reads to the end of the output and requires a clean exit; the lines are in `seen`.
-    fn finish(&mut self) {
-        let end = Instant::now() + LIMIT;
+    fn finish(&mut self, limit: Duration) {
+        let end = Instant::now() + limit;
         loop {
             let left = end.saturating_duration_since(Instant::now());
             match self.lines.recv_timeout(left) {
                 Ok(line) => self.seen.push(line),
                 Err(RecvTimeoutError::Timeout) => {
-                    self.fail(&format!("still running after {LIMIT:?}"))
+                    self.fail(&format!("still running after {limit:?}"))
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
             }
@@ -384,15 +393,20 @@ impl Proc {
     }
 
     /// The JSON after `tag` on every line that starts with it.
-    fn tagged(&self, tag: &str) -> Vec<Value> {
-        self.seen
-            .iter()
-            .filter_map(|l| l.strip_prefix(&format!("{tag} ")))
-            .map(|j| {
-                serde_json::from_str(j)
-                    .unwrap_or_else(|e| self.fail(&format!("bad JSON `{j}`: {e}")))
-            })
-            .collect()
+    fn tagged(&mut self, tag: &str) -> Vec<Value> {
+        let mut out = Vec::new();
+        for line in &self.seen {
+            if let Some(json) = line.strip_prefix(&format!("{tag} ")) {
+                match serde_json::from_str(json) {
+                    Ok(v) => out.push(v),
+                    Err(e) => {
+                        let why = format!("bad JSON `{json}`: {e}");
+                        self.fail(&why)
+                    }
+                }
+            }
+        }
+        out
     }
 }
 
@@ -446,16 +460,24 @@ fn start(b: &Build, lang: Lang, role: &str, broker: &str, channel: &str) -> Proc
 /// What one direction of one broker found: the partition of every key (Kafka).
 type Partitions = BTreeMap<String, u32>;
 
-fn direction(b: &Build, broker: &str, from: Lang, to: Lang, channel: &str) -> Partitions {
+/// The `type` of every event of a direction, by key.
+type Types = BTreeMap<String, String>;
+
+fn direction(b: &Build, broker: &str, from: Lang, to: Lang, channel: &str) -> (Partitions, Types) {
     let mut receiver = start(b, to, "receiver", broker, channel);
-    receiver.wait_for("READY");
+    receiver.wait_for("READY", LIMIT);
     let mut sender = start(b, from, "sender", broker, channel);
-    sender.finish();
-    receiver.finish();
+    sender.finish(LIMIT);
+    receiver.finish(LIMIT);
     let label = format!("{} -> {} on {broker}", from.name(), to.name());
     let wire = events();
     let sent = sender.tagged("SENT");
     assert_eq!(sent.len(), wire.len(), "{label}: events sent");
+    let mismatches = receiver.tagged("MISMATCH");
+    assert!(
+        mismatches.is_empty(),
+        "{label}: the receiver saw another signature or rules digest than its own: {mismatches:?}"
+    );
     check_events(&label, &wire, &sent, &receiver.tagged("EVENT"));
     check_dead_letter(&label, b, channel, &wire, &sent, &receiver.tagged("DEAD"));
     let mut parts = Partitions::new();
@@ -464,7 +486,16 @@ fn direction(b: &Build, broker: &str, from: Lang, to: Lang, channel: &str) -> Pa
             parts.insert(k.clone(), u32::try_from(v.as_u64().unwrap()).unwrap());
         }
     }
-    parts
+    let types = sent
+        .iter()
+        .map(|s| {
+            (
+                field(s, "subject").unwrap().to_string(),
+                field(s, "type").unwrap().to_string(),
+            )
+        })
+        .collect();
+    (parts, types)
 }
 
 fn field<'a>(v: &'a Value, name: &str) -> Option<&'a str> {
@@ -492,6 +523,10 @@ fn check_events(label: &str, wire: &[Value], sent: &[Value], got: &[Value]) {
             "{label}: the decoded value of {invoice}"
         );
         for name in ["id", "source", "type", "subject", "time"] {
+            assert!(
+                sent.get(name).is_some(),
+                "{label}: the sender reported no `{name}`"
+            );
             assert_eq!(
                 got["meta"].get(name),
                 sent.get(name),
@@ -563,7 +598,7 @@ fn check_dead_letter(
 }
 
 /// Both directions of one broker run side by side (they use different channels).
-fn broker_matrix(b: &Build, broker: &str) -> [Partitions; 2] {
+fn broker_matrix(b: &Build, broker: &str) -> [(Partitions, Types); 2] {
     std::thread::scope(|s| {
         let a = s.spawn(|| direction(b, broker, Lang::Node, Lang::Java, "a"));
         let c = s.spawn(|| direction(b, broker, Lang::Java, Lang::Node, "b"));
@@ -589,25 +624,59 @@ fn broker(variable: &str) -> bool {
 
 #[test]
 fn node_and_java_exchange_events_over_kafka_and_rabbitmq() {
+    // Both sides are always built, as in the other broker tests, so the adapters and the programs
+    // are compiled even where no broker runs.
+    let built = build();
     let kafka = broker("VELD_KAFKA");
     let rabbit = broker("VELD_RABBITMQ");
-    if !kafka && !rabbit {
-        return;
-    }
-    let Some(b) = build() else {
+    let Some(b) = built else {
         return;
     };
-    std::thread::scope(|s| {
+    let (kafka_runs, rabbit_runs) = std::thread::scope(|s| {
         let k = s.spawn(|| kafka.then(|| broker_matrix(&b, "kafka")));
         let r = s.spawn(|| rabbit.then(|| broker_matrix(&b, "rabbitmq")));
         let joined = |h: std::thread::ScopedJoinHandle<'_, _>| {
             h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
         };
-        let (k, _r): (Option<[Partitions; 2]>, Option<[Partitions; 2]>) = (joined(k), joined(r));
-        if let Some([node_to_java, java_to_node]) = k {
-            check_partitions(&node_to_java, &java_to_node);
-        }
+        (joined(k), joined(r))
     });
+    if let Some([(node_to_java, _), (java_to_node, _)]) = &kafka_runs {
+        check_partitions(node_to_java, java_to_node);
+    }
+    // Two languages, two brokers: the publishers wrote one `type` (the signature of the event),
+    // which a consumer does not check (`spec/events.md` section 8), so only this compares them.
+    let runs: Vec<&(Partitions, Types)> = kafka_runs
+        .iter()
+        .chain(rabbit_runs.iter())
+        .flatten()
+        .collect();
+    for run in &runs {
+        assert_eq!(
+            run.1, runs[0].1,
+            "the `type` of the events differs between runs"
+        );
+    }
+}
+
+/// A child that does not say what it should is killed after the limit, and the failure carries
+/// what it wrote on both streams.
+#[test]
+fn a_child_that_outlives_its_limit_is_killed_and_its_output_is_in_the_failure() {
+    let mut command = Command::new("sh");
+    command.args(["-c", "echo started; echo oops >&2; sleep 600"]);
+    let mut child = Proc::spawn("a slow child".into(), command);
+    let start = Instant::now();
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        child.wait_for("READY", Duration::from_millis(500));
+    }));
+    let message = *caught.unwrap_err().downcast::<String>().unwrap();
+    assert!(
+        start.elapsed() < Duration::from_secs(20),
+        "the wait is bounded"
+    );
+    for want in ["no `READY` within", "started", "oops"] {
+        assert!(message.contains(want), "{message}");
+    }
 }
 
 /// One key goes to one partition, whichever language published it (`spec/events.md` section 10.1).

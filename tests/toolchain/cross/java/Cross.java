@@ -47,7 +47,8 @@ import org.apache.kafka.common.serialization.StringDeserializer;
  * broker adapter, one line {@code SENT {..}} for each (what the publisher returned). The receiver
  * subscribes with the generated {@code ReceiverSubscriber}, prints {@code READY}, then one line
  * {@code EVENT {..}} for each event it decodes (the metadata and the canonical text of the decoded
- * value), one line {@code DEAD {..}} for the copy on the dead-letter destination and, on Kafka,
+ * value), one line {@code MISMATCH {..}} for a message whose signature or rules digest is not its
+ * own, one line {@code DEAD {..}} for the copy on the dead-letter destination and, on Kafka,
  * {@code PARTITIONS {..}} (the partition of every key, read back with a consumer of its own); then
  * {@code DONE}. The environment has {@code VELD_CROSS_RUN}, the name the test put into the topics.
  */
@@ -221,6 +222,7 @@ public final class Cross {
           lines.add(Json.object().put("meta", m.with("attempt", Json.of(meta.attempt()))).put("canonical", text(event.veldCanonical())).build());
           handled.incrementAndGet();
         };
+    List<Json> mismatches = new CopyOnWriteArrayList<>();
     List<Json> copies = new CopyOnWriteArrayList<>();
     Transport.Subscription dead =
         broker.transport().subscribe(
@@ -231,14 +233,21 @@ public final class Cross {
               copies.add(m.key() == null ? copy : copy.with("key", text(m.key())));
               return Transport.Outcome.DONE;
             });
+    // A consumer calls this when the signature or the rules digest of a message is not its own:
+    // the other language's publisher is built from the same contract, so there are none.
+    Events.ConsumerOptions consumer =
+        new Events.ConsumerOptions().onContractMismatch(m -> mismatches.add(Json.object().put("what", text(m.toString())).build()));
     Transport.Subscription sub =
         channel.equals("a")
-            ? ReceiverASubscriber.subscribe(broker.transport(), (ReceiverAEventHandlers) handler::handle)
-            : ReceiverBSubscriber.subscribe(broker.transport(), (ReceiverBEventHandlers) handler::handle);
+            ? ReceiverASubscriber.subscribe(broker.transport(), (ReceiverAEventHandlers) handler::handle, consumer)
+            : ReceiverBSubscriber.subscribe(broker.transport(), (ReceiverBEventHandlers) handler::handle, consumer);
     say("READY", null);
     await(expected + " events and " + wantCopies + " dead letters", () -> handled.get() >= expected && copies.size() >= wantCopies);
     for (Json line : lines) {
       say("EVENT", line);
+    }
+    for (Json m : mismatches) {
+      say("MISMATCH", m);
     }
     for (Json copy : copies) {
       say("DEAD", copy);
