@@ -155,7 +155,7 @@ public final class Sagas {
   }
 
   /** What one attempt, or all the attempts of a call, came to. */
-  private sealed interface Got permits Ok, Declared, Gave, None, Late {}
+  private sealed interface Got permits Ok, Declared, Gave, None, Late, Unbuildable {}
 
   private record Ok(Json value) implements Got {}
 
@@ -165,6 +165,9 @@ public final class Sagas {
   private record Gave(boolean attempted) implements Got {}
 
   private record None() implements Got {}
+
+  /** An argument of the call cannot be built: no call was made. */
+  private record Unbuildable() implements Got {}
 
   private record Late() implements Got {}
 
@@ -180,12 +183,10 @@ public final class Sagas {
    * One attempt: an answer, a declared error below 500 (the step failed for good), or no answer (a
    * {@code 5xx}, a failure of the connection, a call that ran out of time).
    */
-  private static <C, P, F> Got tryCall(
-      Run<C, P, F> run, SagaPlan.Call<C, P, F> call, String key, long left) throws Exception {
-    P params = run.plan.parametersOf(run.state.parameters);
-    F steps = run.plan.valuesOf(run.state.values());
+  private static <C, P, F> Got tryCall(Run<C, P, F> run, SagaPlan.Send<C> send, String key, long left)
+      throws Exception {
     try {
-      Json value = run.time.limit().run(left, () -> call.invoke().call(run.hooks.clients(), params, steps, key));
+      Json value = run.time.limit().run(left, () -> send.call(run.hooks.clients(), key));
       return new Ok(value instanceof Json.Null ? null : value);
     } catch (SagaTimeout e) {
       return new Late();
@@ -209,11 +210,19 @@ public final class Sagas {
   private static <C, P, F> Got attempt(
       Run<C, P, F> run, int i, SagaPlan.Call<C, P, F> call, boolean undo, long windowEnd) throws Exception {
     String key = stepKey(run.state.id, run.stepAt(i).name(), undo);
+    SagaPlan.Send<C> send;
+    try {
+      P params = run.plan.parametersOf(run.state.parameters);
+      F steps = run.plan.valuesOf(run.state.values());
+      send = call.invoke().prepare(params, steps);
+    } catch (Exception e) {
+      return new Unbuildable();
+    }
     long delay = BACKOFF_START_MS;
     boolean attempted = false;
     while (run.time.now() < windowEnd) {
       attempted = true;
-      Got got = tryCall(run, call, key, windowEnd - run.time.now());
+      Got got = tryCall(run, send, key, windowEnd - run.time.now());
       if (got instanceof Late) {
         return new Gave(attempted);
       }
@@ -291,6 +300,7 @@ public final class Sagas {
       failStep(run, i, SagaState.StepStatus.FAILED, declared.error());
       return false;
     }
+    // A call that was never made (an argument that cannot be built) failed for good: nothing to learn or undo.
     boolean attempted = got instanceof Gave gave && gave.attempted();
     failStep(run, i, attempted ? SagaState.StepStatus.UNKNOWN : SagaState.StepStatus.FAILED, null);
     return false;

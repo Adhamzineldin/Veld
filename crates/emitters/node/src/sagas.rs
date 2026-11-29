@@ -452,7 +452,7 @@ fn write_call(
     };
     let key = ctx.keys.get(&call.service).cloned().unwrap_or_default();
     let mut printer = EndpointPrinter::new(fc.tree.ir, "veldRules", EndpointScope::default());
-    let mut args: Vec<String> = call
+    let args: Vec<String> = call
         .args
         .iter()
         .map(|a| {
@@ -463,24 +463,28 @@ fn write_call(
             )
         })
         .collect();
-    args.push("idempotencyKey: key".to_string());
     fc.import(&fc.tree.sagas_module(), "SagaCallInit", false);
     let service = clients_name(ctx.svc);
     w.open_with(format!("{member_name}:"), " {");
     w.line(format!("service: {},", ts_str(&key)));
     w.line(format!("endpoint: {},", ts_str(&callee.name)));
+    // The arguments are built first, apart from the call: an argument that cannot be built fails
+    // the step at once (spec/platform.md 18.1 item 13), it is never "no answer".
+    w.open_with(
+        format!("prepare: (p: {}, f: {}) =>", ctx.request, ctx.steps),
+        " {",
+    );
+    if args.is_empty() {
+        w.line("const args = {};");
+    } else {
+        w.line(format!("const args = {{ {} }};", args.join(", ")));
+    }
     w.line(format!(
-        "invoke: (c: {service}, p: {}, f: {}, key: string, init: SagaCallInit) =>",
-        ctx.request, ctx.steps
-    ));
-    w.indent();
-    w.line(format!(
-        "c{}{}({{ {} }}, init),",
+        "return (c: {service}, key: string, init: SagaCallInit) => c{}{}({{ ...args, idempotencyKey: key }}, init);",
         access(&key),
         access(&callee.name),
-        args.join(", ")
     ));
-    w.dedent();
+    w.close_with("},");
     w.close_with("},");
 }
 
