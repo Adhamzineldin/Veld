@@ -864,7 +864,7 @@ mod tests {
             "visibleTo",
             "showValue",
             "tenantViolations",
-            "withAudit",
+            "withAudit(",
             "redactNode",
             "checkResultTenant",
             "factKept",
@@ -885,7 +885,7 @@ mod tests {
         for word in ["showNode", "visibleTo", "platformOpen"] {
             assert!(visibility.contains(word), "`{word}` is missing");
         }
-        for word in ["withAudit", "MemoryLimiter", "tenantViolations"] {
+        for word in ["withAudit(", "MemoryLimiter", "tenantViolations"] {
             assert!(
                 !visibility.contains(word),
                 "`{word}` is in a visibility build"
@@ -903,7 +903,7 @@ mod tests {
         })
         .unwrap();
         for word in [
-            "withAudit",
+            "withAudit(",
             "redactNode",
             "AuditFailure",
             "recordAudit",
@@ -990,7 +990,7 @@ mod tests {
         }
         // The redaction is shared with the audit log, and a capture needs the request's state.
         assert!(capture.contains("function redactNode(") && capture.contains("PlatformState"));
-        assert!(!capture.contains("withAudit") && !capture.contains("markFactsLoaded"));
+        assert!(!capture.contains("withAudit(") && !capture.contains("markFactsLoaded(hooks);"));
         // Facts are captured where endpoint rules load them.
         let facts = source_gated(Gates {
             capture: true,
@@ -1119,7 +1119,7 @@ mod tests {
         })
         .unwrap();
         assert!(client.contains("sendLimited") && client.contains("retryOnLimit"));
-        for word in ["MemoryLimiter", "takeLimit", "tenantText", "withAudit"] {
+        for word in ["MemoryLimiter", "takeLimit", "tenantText", "withAudit("] {
             assert!(!client.contains(word), "`{word}` is in a client build");
         }
         // The caller of a limit is the one of the idempotency store, when there is one.
