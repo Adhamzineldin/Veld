@@ -14,6 +14,7 @@ use veld_ir::Ir;
 
 const ENDPOINTS: &str = "tests/rules/endpoints/derived.veld";
 const SHOP: &str = "tests/toolchain/contract/derived/shop.veld";
+const GATED: &str = "tests/toolchain/contract/derived/gated.veld";
 
 fn shop_ir() -> Ir {
     compile_path(ENDPOINTS)
@@ -280,4 +281,41 @@ fn derived_fields_compile_next_to_transitions_versions_and_audited_rules() {
             build_service(guard.path(), &tsc, &ir, service, &[], edition);
         }
     }
+}
+
+/// An `allow` fails closed (`spec/rules.md` 11.3, 17.2): an argument that reads a derived field
+/// without a value, or whose evaluation fails, is `403 Forbidden` and the handler is not reached.
+fn gated_run(edition: &str, prefix: &str, case: &str) {
+    let Some(tsc) = tsc_path() else { return };
+    let ir = compile_path(GATED);
+    let guard = scratch(prefix);
+    let work = guard.path();
+    build_service(work, &tsc, &ir, "Gate", &["derived_gated.ts"], edition);
+    run(
+        std::process::Command::new("node")
+            .arg("out/derived_gated.js")
+            .arg(case)
+            .current_dir(work),
+        "node derived_gated.js",
+    );
+}
+
+#[test]
+fn an_allow_whose_argument_fails_is_a_403_es2020() {
+    gated_run("es2020", "derived-gated-2020-", "ratio");
+}
+
+#[test]
+fn an_allow_whose_argument_fails_is_a_403_es2022() {
+    gated_run("es2022", "derived-gated-2022-", "ratio");
+}
+
+#[test]
+fn an_allow_that_reads_an_absent_derived_field_is_a_403_es2020() {
+    gated_run("es2020", "derived-absent-2020-", "absent");
+}
+
+#[test]
+fn an_allow_that_reads_an_absent_derived_field_is_a_403_es2022() {
+    gated_run("es2022", "derived-absent-2022-", "absent");
 }

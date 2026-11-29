@@ -1,0 +1,33 @@
+// An `allow` that cannot be decided fails closed (spec/rules.md sections 11.3 and 17.2): an
+// argument that reads a derived field without a value (`next` reads a `@readonly` field, so a
+// request body never has it) and an argument whose evaluation fails both end in `403 Forbidden`,
+// whatever the policy would have said of a value. Compiled as the package `bookings` by
+// crates/emitters/node/tests/derived.rs.
+
+model User {
+  id: uuid
+}
+
+principal User
+
+model Part {
+  seq: int @readonly
+  qty: int
+  next: int = seq + 1
+}
+
+// Permits every value it is given, so only a failure to build the argument can deny.
+policy Anything(user: User, n: int) {
+  permit when n != 123456
+}
+
+@auth(bearer)
+service Gate at "/gate" {
+  post "/absent" absent(body: Part) -> 204 {
+    allow Anything(user, body.next)
+  }
+
+  post "/ratio" ratio(body: Part) -> 204 {
+    allow Anything(user, 100 / body.qty)
+  }
+}
