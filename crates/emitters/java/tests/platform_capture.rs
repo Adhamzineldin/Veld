@@ -17,6 +17,17 @@ fn option() -> Value {
     json!({ "capture-violations": true })
 }
 
+/// Whether every `@pii` or `@secret` field of the contract with this wire name is optional.
+fn optional_only(ir: &veld_ir::Ir, wire: &str) -> bool {
+    let marked: Vec<_> = ir
+        .decls
+        .iter()
+        .flat_map(|d| d.fields())
+        .filter(|f| f.wire == wire && (f.pii || f.secret))
+        .collect();
+    !marked.is_empty() && marked.iter().all(|f| f.optional)
+}
+
 /// Every captured event, through `veld_testing::from_violation`: the printed example compiles in
 /// the contract, an input violation reproduces and passes, an output one says so, and every
 /// redacted path is named as filled in.
@@ -36,9 +47,13 @@ fn round_trip(work: &std::path::Path, ir: &veld_ir::Ir) {
         let found = veld_testing::from_violation(ir, event)
             .unwrap_or_else(|e| panic!("{name}: from_violation: {e}"));
         for path in event["capture"]["redacted"].as_array().unwrap() {
-            let note = format!("filled in {}", path.as_str().unwrap());
+            let path = path.as_str().unwrap();
+            let note = format!("filled in {path}");
+            // `spec/rules.md` 17.3: a note names a value that was filled in; an optional field the
+            // capture leaves out stays absent (section 12.2 fills only what is required).
+            let last = path.rsplit('.').next().unwrap_or(path);
             assert!(
-                found.notes.contains(&note),
+                found.notes.contains(&note) || optional_only(ir, last),
                 "{name}: {note} in {:?}",
                 found.notes
             );
