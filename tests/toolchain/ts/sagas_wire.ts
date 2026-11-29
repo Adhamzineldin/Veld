@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import * as srv from './server/index';
 
-const RUNTIME = { services: { clock: { url: 'http://clock.test' } } };
+const RUNTIME = { services: { bookings: { url: 'http://clock.test' } } };
 const STAMP = { id: 's-1', takenAt: '2026-11-29T10:00:00.250Z', seq: '9007199254740993' };
 
 interface Fake {
