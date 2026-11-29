@@ -236,6 +236,9 @@ impl Parser<'_> {
         };
         self.expect(&Tok::Arrow, "`->` and the outcome of the call")?;
         let outcome = self.parse_outcome(false)?;
+        // The call ends with its outcome: the `expect emitted` lines that follow are siblings of
+        // it (the formatter attaches comments by span).
+        let span = self.end_from(start);
         let emitted = self.parse_emitted_lines()?;
         Some(ExampleCall {
             if_match,
@@ -246,7 +249,7 @@ impl Parser<'_> {
             returns,
             outcome,
             emitted,
-            span: self.end_from(start),
+            span,
         })
     }
 
