@@ -30,7 +30,7 @@ struct Impl;
 
 impl RoomsService for Impl {
     async fn by_user(&self, _r: ByUserRequest, _c: &RequestContext) -> Result<Room, Error> {
-        Ok(Room { id: "r".into() })
+        Ok(Room { id: "00000000-0000-4000-8000-000000000002".into() })
     }
 
     async fn by_tenant(&self, _r: ByTenantRequest, _c: &RequestContext) -> Result<Vec<Room>, Error> {
@@ -142,11 +142,11 @@ fn key_of(case: &Value) -> String {
     };
     let request = Request { method: method.into(), path, query: String::new(), headers: vec![("authorization".into(), "Bearer t".into())], body: Vec::new() };
     let status = if public {
-        bookings_server::veld::block_on(PublicHandler::create(Impl, hooks()).handle(request)).map(|r| r.status)
+        bookings_server::veld::block_on(PublicHandler::create(Impl, hooks()).handle(request)).map(|r| (r.status, match r.body { bookings_server::veld::server::Body::Bytes(b) => String::from_utf8_lossy(&b).into_owned(), bookings_server::veld::server::Body::Empty => String::new() }))
     } else {
-        bookings_server::veld::block_on(RoomsHandler::create(Impl, hooks()).handle(request)).map(|r| r.status)
+        bookings_server::veld::block_on(RoomsHandler::create(Impl, hooks()).handle(request)).map(|r| (r.status, match r.body { bookings_server::veld::server::Body::Bytes(b) => String::from_utf8_lossy(&b).into_owned(), bookings_server::veld::server::Body::Empty => String::new() }))
     };
-    assert!(status.is_some_and(|s| s < 300), "{name}: the call is answered, not refused: {status:?}");
+    assert!(status.as_ref().is_some_and(|(s, _)| *s < 300), "{name}: the call is answered, not refused: {status:?}");
     let asked = world.asked.lock().unwrap().clone();
     assert_eq!(asked.len(), 1, "{name}: the limiter is asked once: {asked:?}");
     asked[0].clone()
