@@ -792,3 +792,13 @@ pub fn check_computed(schema: &Schema, wire: &Value, path: &str, mode: Mode) -> 
     walk(schema, &typed, path, mode, &mut out);
     out
 }
+
+/// The invariants of a typed value whose derived fields are computed, where one that could not be
+/// computed has no member: a rule that reads it is skipped (`spec/rules.md` section 17.2). The
+/// wire form cannot carry that, since reading it back puts a stand-in in the place of the member.
+#[must_use]
+pub fn check_typed(schema: &Schema, typed: &Value, path: &str, mode: Mode) -> Vec<Violation> {
+    let mut out = Vec::new();
+    walk(schema, typed, path, mode, &mut out);
+    out
+}
