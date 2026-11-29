@@ -305,6 +305,16 @@ pub fn emit(
 mod tests {
     use super::*;
 
+    /// The checker is embedded as it is in git; a checkout that turns its line endings into CRLF
+    /// (Windows without the `.gitattributes` rule for `*.in`) would change every generated file.
+    #[test]
+    fn the_embedded_checker_has_no_carriage_return() {
+        assert!(
+            !CHECKER.contains('\r'),
+            "config.ts.in was checked out with CRLF"
+        );
+    }
+
     #[test]
     fn a_message_template_keeps_the_text_of_the_module() {
         assert_eq!(
