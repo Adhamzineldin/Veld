@@ -1019,10 +1019,10 @@ fn saga_hooks(w: &mut CodeWriter, clients: &str) {
     w.line("/// `veld::sagas::MemorySagaStore` in tests.");
     w.line("type SagaStore: veld::sagas::SagaStore;");
     w.blank();
-    w.line("/// The store the saga endpoints use. The orchestrator tells the sagas this process runs by the address");
-    w.line("/// of the object this returns, so that an interval `resume_<service>_sagas` leaves them alone: return a");
-    w.line("/// reference to one store object (inside an `Arc`, for example) for the handler and for `resume`. A store");
-    w.line("/// cloned by value into a second hooks value is another object.");
+    w.line("/// The store the saga endpoints use. Which orchestrator runs a saga is the claim in the store: the");
+    w.line("/// orchestrator that starts a saga claims it right after `create`, a resumer before it runs one, and each");
+    w.line("/// renews its claim before every call, so the handler and `resume_<service>_sagas` need not share one store");
+    w.line("/// object, but they must share the data and its `claim`.");
     w.line("fn saga_store(&self) -> &Self::SagaStore;");
     w.blank();
     w.line("/// The transport of the clients the steps call through.");

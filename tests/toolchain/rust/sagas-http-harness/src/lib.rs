@@ -241,8 +241,8 @@ impl SagaStore for StoreRef {
 /// The hooks of the `Shop` handler: the callers are `alice` and `bob`, whose token is their name.
 /// `S` is the store: the memory store itself, or a view of it that dies.
 pub struct ShopApp<S: SagaStore> {
-    /// Shared: two hooks values over one `Arc` are one store object, and the orchestrator tells
-    /// the sagas it runs from the address of that object.
+    /// Shared: two hooks values over one `Arc` are one store object. Which orchestrator runs a
+    /// saga is the claim in the store, not the object.
     pub store: Arc<S>,
     pub clients: ShopServerClients<ReqwestTransport>,
     pub stuck: Arc<Mutex<Vec<SagaState>>>,
