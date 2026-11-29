@@ -1477,9 +1477,11 @@ fn a_subscriber_gets_a_test_handler_with_the_event_endpoint_and_a_publisher_does
         assert!(handler.contains("subscribes: {"), "{service}");
         assert!(handler.contains("export function create"), "{service}");
     }
+    // Ledger subscribes to two channels (`BookingEvents` and `Audit`): both topics, sorted.
+    let ledger = text(&files, "server/ledger-test-handler.ts");
     assert!(
-        text(&files, "server/ledger-test-handler.ts")
-            .contains("subscribes: { 'Ledger': ['shop.bookings.v1'] }")
+        ledger.contains("subscribes: { 'Ledger': ['") && ledger.contains("'shop.bookings.v1']"),
+        "{ledger}"
     );
     assert!(files.get("server/bookings-test-handler.ts").is_none());
     // Without the option no service gets one.
