@@ -240,6 +240,40 @@ fn the_production_handler_and_the_client_behave() {
     }
 }
 
+/// A server created with no limiter gives one notice at start-up on stderr (`spec/platform.md` 5,
+/// `spec/targets/rust.md` 18.5), and a server created with one gives none.
+#[test]
+fn the_memory_limiter_gives_one_notice_at_start_up() {
+    let _build = BUILD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !cargo_or_skip() {
+        return;
+    }
+    let ir = limits_ir();
+    let server = server(&ir, false);
+    let client = gen_client(&ir, "bookings-client", None);
+    let ws = harness_workspace("limits-notice-ws", &server, &client, "limits-harness");
+    run_ok(
+        &mut cargo(&ws, &["build", "--workspace", "--bins"]),
+        "cargo build",
+    );
+    for (mode, notices) in [("none", 1), ("given", 0)] {
+        let out = cargo(
+            &ws,
+            &["run", "-q", "-p", "limits-harness", "--bin", "limits-http", "--", "notice", mode],
+        )
+        .output()
+        .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{mode}: {stderr}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("limits notice ok"));
+        let heard = stderr.lines().filter(|l| l.contains("no limiter")).count();
+        assert_eq!(heard, notices, "limiter {mode}: stderr was\n{stderr}");
+        assert!(stderr.lines().filter(|l| !l.trim().is_empty()).count() <= notices, "{stderr}");
+    }
+}
+
 /// The `ureq` client has the same wait (it blocks the thread, as it does everywhere): the crate
 /// builds and passes clippy.
 #[test]

@@ -196,6 +196,7 @@ async function server(): Promise<void> {
     assert.equal((await send(open, 'GET', '/public')).status, 200);
     assert.equal((await send(open, 'GET', '/public')).status, 200);
     assert.equal((await send(open, 'GET', '/public')).status, 429);
+    assert.equal(warned.length, 1, 'the notice is given once, not once per call');
     warned.length = 0;
     srv.createPublicHandler({ listing: async () => [room] }, { address: async () => 'a', limiter });
     assert.equal(warned.length, 0, 'no notice when the application has a limiter');
