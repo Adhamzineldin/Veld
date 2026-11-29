@@ -85,22 +85,22 @@ async function main(): Promise<void> {
   // A require behind a flag: off it is not there, on it applies.
   put(false);
   const off = handlerFor(new Counting());
-  assert.equal((await answer(off, `/rooms/${ID}/book`, 'staff')).status, 200);
+  assert.equal((await answer(off, `/rooms/${ID}/book`, 'staff')).status, 201);
   const on = handlerFor(new Counting(['openOnly']));
   const refused = await answer(on, `/rooms/${ID}/book`, 'staff');
   assert.equal(refused.status, 422);
   assert.equal(refused.doc.type, srv.ValidationError.sig);
   assert.equal(refused.doc.violations?.length, 1);
   put(true);
-  assert.equal((await answer(on, `/rooms/${ID}/book`, 'staff')).status, 200);
+  assert.equal((await answer(on, `/rooms/${ID}/book`, 'staff')).status, 201);
 
   // A permit behind a flag grants only while it is on.
   put(true);
   assert.equal((await answer(off, `/rooms/${ID}/book`, 'beta')).status, 403);
-  assert.equal((await answer(handlerFor(new Counting(['betaDesk'])), `/rooms/${ID}/book`, 'beta')).status, 200);
+  assert.equal((await answer(handlerFor(new Counting(['betaDesk'])), `/rooms/${ID}/book`, 'beta')).status, 201);
 
   // A forbid behind a flag restricts only while it is on, with its message.
-  assert.equal((await answer(off, `/rooms/${ID}/book`, 'suspended')).status, 200);
+  assert.equal((await answer(off, `/rooms/${ID}/book`, 'suspended')).status, 201);
   const locked = await answer(handlerFor(new Counting(['lockSuspended'])), `/rooms/${ID}/book`, 'suspended');
   assert.equal(locked.status, 403);
   assert.equal(locked.doc.data['message'], 'suspended');
@@ -136,24 +136,24 @@ async function main(): Promise<void> {
   // A flagged edge: off it is not an edge for the guard.
   put(true, srv.Phase.live);
   assert.equal((await answer(off, `/rooms/${ID}/archive`, 'staff')).status, 409);
-  assert.equal((await answer(handlerFor(new Counting(['archiving'])), `/rooms/${ID}/archive`, 'staff')).status, 200);
+  assert.equal((await answer(handlerFor(new Counting(['archiving'])), `/rooms/${ID}/archive`, 'staff')).status, 201);
   assert.equal((await answer(broken, `/rooms/${ID}/archive`, 'staff')).status, 409, 'a failing provider counts a flow as off');
   // An ordinary edge does not depend on any flag.
   put(true, srv.Phase.draft);
-  assert.equal((await answer(off, `/rooms/${ID}/publish`, 'staff')).status, 200);
+  assert.equal((await answer(off, `/rooms/${ID}/publish`, 'staff')).status, 201);
 
   // The operand of an `old(..)` that only a flagged `ensure` reads is not evaluated while the flag is
   // off (the reference removes the statement): it divides by the capacity, which is 0 here.
   put(true, srv.Phase.draft, 0);
   errors.length = 0;
-  assert.equal((await answer(off, `/rooms/${ID}/resize`, 'staff')).status, 200, 'flag off: no operand, no failure');
+  assert.equal((await answer(off, `/rooms/${ID}/resize`, 'staff')).status, 201, 'flag off: no operand, no failure');
   assert.equal(handled[handled.length - 1], 'resizeRoom');
   assert.equal(errors.length, 0);
   // With the flag on the operand is evaluated, and what cannot be evaluated is a request refused.
   const guarded = handlerFor(new Counting(['capacityGuard']));
-  assert.notEqual((await answer(guarded, `/rooms/${ID}/resize`, 'staff')).status, 200, 'flag on: the operand is evaluated');
+  assert.notEqual((await answer(guarded, `/rooms/${ID}/resize`, 'staff')).status, 201, 'flag on: the operand is evaluated');
   put(true, srv.Phase.draft, 2);
-  assert.equal((await answer(guarded, `/rooms/${ID}/resize`, 'staff')).status, 200);
+  assert.equal((await answer(guarded, `/rooms/${ID}/resize`, 'staff')).status, 201);
 
   // A server created without the provider does not start.
   assert.throws(
