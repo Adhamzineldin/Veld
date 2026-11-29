@@ -1,0 +1,12 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1120]: `@limit` is written more than once
+ --> app/app.veld:7:3
+  |
+7 |   @limit(20, per: minute, by: ip)
+  |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+== ir ==
+(no IR: compilation failed)

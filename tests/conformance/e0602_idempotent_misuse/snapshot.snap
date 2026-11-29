@@ -1,0 +1,90 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0602]: `@idempotent` cannot be applied to a service
+ --> app/app.veld:5:1
+  |
+5 | @idempotent
+  | ^^^^^^^^^^^
+  = help: `@idempotent` applies to: endpoint
+
+error[E0602]: expected `header: "Name"` and/or `required: true` or `required: false`
+ --> app/app.veld:11:3
+   |
+11 |   @idempotent("k")
+   |   ^^^^^^^^^^^^^^^^
+  = help: usage: @idempotent(header: "Idempotency-Key", required: true)
+
+error[E0602]: `` is not a header name
+ --> app/app.veld:14:3
+   |
+14 |   @idempotent(header: "")
+   |   ^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @idempotent(header: "Idempotency-Key", required: true)
+
+error[E0602]: `Bad Name` is not a header name
+ --> app/app.veld:17:3
+   |
+17 |   @idempotent(header: "Bad Name")
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @idempotent(header: "Idempotency-Key", required: true)
+
+error[E0602]: `Authorization` is a header that Veld or HTTP already uses
+ --> app/app.veld:20:3
+   |
+20 |   @idempotent(header: "Authorization")
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @idempotent(header: "Idempotency-Key", required: true)
+
+error[E0602]: `Veld-Test-Facts` is a header that Veld or HTTP already uses
+ --> app/app.veld:23:3
+   |
+23 |   @idempotent(header: "Veld-Test-Facts")
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @idempotent(header: "Idempotency-Key", required: true)
+
+error[E0602]: expected `header: "Name"` and/or `required: true` or `required: false`
+ --> app/app.veld:26:3
+   |
+26 |   @idempotent(required: "yes")
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @idempotent(header: "Idempotency-Key", required: true)
+
+error[E0602]: expected `header: "Name"` and/or `required: true` or `required: false`
+ --> app/app.veld:29:3
+   |
+29 |   @idempotent(retry: true)
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @idempotent(header: "Idempotency-Key", required: true)
+
+error[E0602]: `required:` is given more than once
+ --> app/app.veld:32:3
+   |
+32 |   @idempotent(required: true, required: false)
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @idempotent(header: "Idempotency-Key", required: true)
+
+error[E0602]: `@idempotent` cannot be applied here: the header `x-tenant` is already used by this endpoint
+ --> app/app.veld:35:3
+   |
+35 |   @idempotent(header: "X-Tenant")
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @idempotent(header: "Idempotency-Key", required: true)
+
+error[E0602]: `@idempotent` cannot be applied here: an endpoint that streams has no single answer to store
+ --> app/app.veld:38:3
+   |
+38 |   @idempotent
+   |   ^^^^^^^^^^^
+  = help: usage: @idempotent(header: "Idempotency-Key", required: true)
+
+error[E0602]: `@idempotent` cannot be applied here: an endpoint that streams has no single answer to store
+ --> app/app.veld:41:3
+   |
+41 |   @idempotent
+   |   ^^^^^^^^^^^
+  = help: usage: @idempotent(header: "Idempotency-Key", required: true)
+
+== ir ==
+(no IR: compilation failed)

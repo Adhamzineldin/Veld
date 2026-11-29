@@ -1,0 +1,48 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0937]: `when flag(..)` belongs to a `flow` with exactly one edge
+ --> app/app.veld:7:37
+  |
+7 |   flow pending -> paid -> cancelled when flag("chain")
+  |                                     ^^^^
+
+error[E0937]: `1bad` is not a flag name: use 1 to 64 characters of A-Z a-z 0-9 _ . -, starting with a letter
+ --> app/app.veld:8:34
+  |
+8 |   flow paid -> pending when flag("1bad")
+  |                                  ^^^^^^
+
+error[E0937]: `when flag(..)` cannot follow `final`
+ --> app/app.veld:9:19
+  |
+9 |   final cancelled when flag("final")
+  |                   ^^^^
+
+error[E0937]: `has space` is not a flag name: use 1 to 64 characters of A-Z a-z 0-9 _ . -, starting with a letter
+ --> app/app.veld:16:32
+   |
+16 |   rule a: guests > 0 when flag("has space")
+   |                                ^^^^^^^^^^^
+
+error[E0937]: `` is not a flag name: use 1 to 64 characters of A-Z a-z 0-9 _ . -, starting with a letter
+ --> app/app.veld:17:32
+   |
+17 |   rule b: guests < 9 when flag("")
+   |                                ^^
+
+error[E0937]: `when flag(..)` cannot follow `fact`
+ --> app/app.veld:22:32
+   |
+22 |     fact booking: Booking = id when flag("onFact")
+   |                                ^^^^
+
+error[E0937]: `when flag(..)` cannot follow `transition`
+ --> app/app.veld:23:48
+   |
+23 |     transition booking.status: pending -> paid when flag("onTransition")
+   |                                                ^^^^
+
+== ir ==
+(no IR: compilation failed)

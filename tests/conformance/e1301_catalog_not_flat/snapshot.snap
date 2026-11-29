@@ -1,0 +1,12 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1301]: `app/Stay.atLeastOne` is an integer, not a string: a catalog is a flat table of strings
+ --> app/messages/ar.toml:1:1
+  |
+1 | "app/Stay.atLeastOne" = 1
+  | ^^^^^^^^^^^^^^^^^^^^^
+
+== ir ==
+(no IR: compilation failed)

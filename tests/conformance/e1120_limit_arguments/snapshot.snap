@@ -1,0 +1,41 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1120]: the count is a whole number from 1 to 4294967295: `@limit(10, ..)`
+ --> app/app.veld:6:10
+  |
+6 |   @limit(0, per: minute, by: ip)
+  |          ^
+  = help: usage: @limit(10, per: minute, by: user)
+
+error[E1120]: `per:` is `second`, `minute`, `hour` or `day`
+ --> app/app.veld:9:14
+  |
+9 |   @limit(10, per: week, by: ip)
+  |              ^^^^^^^^^
+  = help: usage: @limit(10, per: minute, by: user)
+
+error[E1120]: `by:` is `user`, `tenant` or `ip`
+ --> app/app.veld:12:27
+   |
+12 |   @limit(10, per: minute, by: group)
+   |                           ^^^^^^^^^
+  = help: usage: @limit(10, per: minute, by: user)
+
+error[E1120]: `@limit` needs a count, `per:` and `by:`
+ --> app/app.veld:15:3
+   |
+15 |   @limit(10, per: minute)
+   |   ^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @limit(10, per: minute, by: user)
+
+error[E1120]: `burst:` is not an argument of `@limit`: it takes a count, `per:` and `by:`
+ --> app/app.veld:18:35
+   |
+18 |   @limit(10, per: minute, by: ip, burst: 3)
+   |                                   ^^^^^^^^
+  = help: usage: @limit(10, per: minute, by: user)
+
+== ir ==
+(no IR: compilation failed)

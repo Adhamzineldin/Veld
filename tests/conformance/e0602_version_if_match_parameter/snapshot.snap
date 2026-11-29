@@ -1,0 +1,13 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0602]: parameter `tag` reads `If-Match`, which this endpoint's version guard already reads
+ --> app/app.veld:11:50
+   |
+11 |   put "/{id}" save(id: uuid, @header("If-Match") tag: string) -> Room {
+   |                                                  ^^^
+  = help: drop the parameter: send `If-Match` and the guard compares it with the fact's version
+
+== ir ==
+(no IR: compilation failed)

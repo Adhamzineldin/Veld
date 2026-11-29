@@ -1,0 +1,28 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1010]: `not called once` says nothing: write `not called`
+ --> app/app.veld:17:37
+   |
+17 |   expect Consumer.handle not called once
+   |                                     ^^^^
+
+error[E1010]: `once` goes with `called`, not with `rejected`
+ --> app/app.veld:22:19
+   |
+22 |   expect rejected once
+   |                   ^^^^
+
+error[E1010]: `rejected` cannot be combined with a `called` line
+ --> app/app.veld:27:3
+   |
+27 |   expect rejected
+   |   ^^^^^^^^^^^^^^^
+ --> app/app.veld:28:3
+   |
+28 |   expect Consumer.handle called once
+   |   ---------------------------------- this line expects a call
+
+== ir ==
+(no IR: compilation failed)

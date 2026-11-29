@@ -1,0 +1,13 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0903]: `a` is optional and may be absent where it is read here
+ --> app/app.veld:5:12
+  |
+5 |   b: int = a + 1
+  |            ^
+  = help: guard it: `has(a) && ...`, `has(a) implies ...` or `!has(a) || ...`
+
+== ir ==
+(no IR: compilation failed)
