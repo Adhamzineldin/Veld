@@ -379,7 +379,7 @@ function declaredError(e: { title: string; sig: string; status: number; data: un
   return { error: e.title, type: e.sig, status: e.status, data: schema === undefined ? e.data : toWire(schema, e.data) };
 }
 
-/** One attempt (a step's value is saved as the client returned it): an answer, a declared error below 500 (it failed for good), or no answer (a `5xx`, a failure of the connection, a call that ran out of time). */
+/** One attempt (the value is the client's, in source form; the caller stores it in wire form): an answer, a declared error below 500 (it failed for good), or no answer (a `5xx`, a failure of the connection, a call that ran out of time). */
 async function tryCall(run: Run, send: SagaSend, key: string, left: number): Promise<Outcome | 'none' | 'late'> {
   try {
     const value = await run.time.limit(left, (signal) =>
