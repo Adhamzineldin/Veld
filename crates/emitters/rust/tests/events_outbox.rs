@@ -679,7 +679,7 @@ fn a_server_whose_hooks_name_no_outbox_does_not_compile() {
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("E0046") && stderr.contains("Outbox"),
+        stderr.contains("not all trait items implemented") && stderr.contains("Outbox"),
         "{stderr}"
     );
 }
