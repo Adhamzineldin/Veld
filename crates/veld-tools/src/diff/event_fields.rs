@@ -34,9 +34,9 @@ fn required(f: &Field) -> bool {
     !f.optional && f.default.is_none() && f.derived.is_none()
 }
 
-/// Whether the field is required apart from being derived: a change of derivedness alone is not a
-/// change of what a message must carry as far as the consumers' reading goes, it is reported by
-/// `diff_derived` (`spec/rules.md` section 17.2).
+/// Whether the field is required apart from being derived (compared when both sides are derived
+/// or neither is; a change of derivedness is reported by `diff_derivedness`, `spec/rules.md`
+/// section 17.2).
 fn required_by_type(f: &Field) -> bool {
     !f.optional && f.default.is_none()
 }
@@ -113,14 +113,17 @@ fn diff_field(ctx: &Ctx<'_>, q: &str, pair: (&Field, &Field), out: &mut Vec<Chan
             format!("type of field `{w}` changed: an old consumer rejects the new messages and a new one the old"),
         ));
     }
-    if !required_by_type(o) && required_by_type(n) {
+    // A derived field is not required of a message: a subscriber computes it again, so when only
+    // the derivedness changes, what a message must carry is judged by `diff_derivedness` alone.
+    let derivedness_changed = o.derived.is_some() != n.derived.is_some();
+    if !derivedness_changed && !required_by_type(o) && required_by_type(n) {
         out.push(Change::breaking(
             ChangeKind::FieldBecameRequired,
             q,
             format!("field `{w}` became required: a new consumer cannot read the old messages that leave it out"),
         ));
     }
-    if required_by_type(o) && !required_by_type(n) {
+    if !derivedness_changed && required_by_type(o) && !required_by_type(n) {
         out.push(Change::breaking(
             ChangeKind::FieldBecameOptional,
             q,
