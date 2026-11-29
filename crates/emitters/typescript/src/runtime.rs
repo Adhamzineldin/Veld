@@ -272,6 +272,8 @@ pub fn source_gated(gates: Gates) -> Result<String, GateError> {
         "limits" => g.limits,
         "limits_server" => g.limits_server,
         "not_limits" => !g.limits,
+        "limits_timeouts" => g.limits && g.timeouts,
+        "limits_not_timeouts" => g.limits && !g.timeouts,
         "limits_rules" => g.limits && g.rules,
         "tenant_types" => g.tenancy || g.limits_server,
         // The caller hook of a limit: the one of the idempotency store when there is one, else its own.
