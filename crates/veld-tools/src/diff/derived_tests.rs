@@ -183,6 +183,8 @@ fn a_derived_field_added_to_an_event_changes_the_event_like_any_field() {
     expect(
         &event(""),
         &event("  gross: int = net + 1"),
-        &[(EventChanged, P)],
+        // A field added to an event is compatible; the derived expression is in the rules
+        // digest of the event (spec/events.md section 6), which is what changes it.
+        &[(FieldAdded, N), (EventChanged, P)],
     );
 }
