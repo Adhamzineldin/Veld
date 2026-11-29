@@ -105,13 +105,31 @@ fn judge(name: &str, line: &serde_json::Value, case: &Case) -> Result<(), String
 /// Runs one vector file through the generated server; returns how many cases passed and how many
 /// of them have audited reports.
 fn run_group(stem: &str) -> (usize, usize) {
-    let source = std::fs::read_to_string(core_dir().join(format!("{stem}.veld"))).unwrap();
     let cases: Vec<Case> =
         load_cases(&std::fs::read_to_string(core_dir().join(format!("{stem}.json"))).unwrap())
             .unwrap()
             .into_iter()
             .filter(|c| !c.partial)
             .collect();
+    let modes = vec![None; cases.len()];
+    let answers = run_cases(stem, &cases, &modes);
+    let (mut passed, mut audited, mut failures) = (0, 0, Vec::new());
+    for line in &answers {
+        let case = &cases[line["id"].as_u64().unwrap() as usize];
+        audited += usize::from(!case.audited.is_empty());
+        match judge(stem, line, case) {
+            Ok(()) => passed += 1,
+            Err(m) => failures.push(format!("{stem} / {m}")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    (passed, audited)
+}
+
+/// The answer of the generated server to each case, one line per case; `modes` overrides the
+/// output mode of a case.
+fn run_cases(stem: &str, cases: &[Case], modes: &[Option<&str>]) -> Vec<serde_json::Value> {
+    let source = std::fs::read_to_string(core_dir().join(format!("{stem}.veld"))).unwrap();
     let ir = compile_group(stem, &source);
     let all = ir.services.iter().map(|s| s.id).collect();
     let files = run(
@@ -130,7 +148,8 @@ fn run_group(stem: &str) -> (usize, usize) {
     for (id, c) in cases.iter().enumerate() {
         lines.push_str(
             &serde_json::json!({
-                "id": id, "type": c.ty, "value": c.value, "request": c.request, "output": c.output,
+                "id": id, "type": c.ty, "value": c.value, "request": c.request,
+                "output": modes[id].map(str::to_owned).or_else(|| c.output.clone()),
                 "flags": c.flags, "provider": c.provider
             })
             .to_string(),
@@ -178,17 +197,7 @@ fn run_group(stem: &str) -> (usize, usize) {
         .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{l}: {e}")))
         .collect();
     assert_eq!(answers.len(), cases.len(), "{stem}: one line per case");
-    let (mut passed, mut audited, mut failures) = (0, 0, Vec::new());
-    for line in &answers {
-        let case = &cases[line["id"].as_u64().unwrap() as usize];
-        audited += usize::from(!case.audited.is_empty());
-        match judge(stem, line, case) {
-            Ok(()) => passed += 1,
-            Err(m) => failures.push(format!("{stem} / {m}")),
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-    (passed, audited)
+    answers
 }
 
 #[test]
@@ -214,4 +223,57 @@ fn every_core_vector_gives_the_reference_result_on_the_java_server() {
         audited >= 8,
         "the vectors of audited rules did not run: {audited}"
     );
+}
+
+/// A result whose derived field could not be computed, under the output modes `audit` and `off`
+/// (`spec/rules.md` sections 5.3 and 17.2). The body is the result without the field and the hook
+/// gets what the reference evaluator finds: the failure of the derived field and the invariants
+/// that do not read it, never one that reads it. `off` reports nothing and leaves the field absent.
+#[test]
+fn a_derived_field_that_fails_under_audit_and_off_on_the_java_server() {
+    if !require_javac("a_derived_field_that_fails_under_audit_and_off_on_the_java_server") {
+        return;
+    }
+    let cases: Vec<Case> =
+        load_cases(&std::fs::read_to_string(core_dir().join("derived.json")).unwrap())
+            .unwrap()
+            .into_iter()
+            .filter(|c| {
+                c.name.starts_with("a division by zero leaves")
+                    || c.name.starts_with("an overflow leaves")
+            })
+            .collect();
+    assert_eq!(cases.len(), 2);
+    let mut run = Vec::new();
+    let mut modes = Vec::new();
+    for c in &cases {
+        for mode in ["audit", "off"] {
+            run.push(c.clone());
+            modes.push(Some(mode));
+        }
+    }
+    let answers = run_cases("derived", &run, &modes);
+    for line in &answers {
+        let id = line["id"].as_u64().unwrap() as usize;
+        let case = &run[id];
+        let audit = modes[id] == Some("audit");
+        let what = format!("{} ({})", case.name, modes[id].unwrap());
+        assert_eq!(line["status"], 200, "{what}: {line}");
+        // The driver puts a note in front of the body.
+        let text = line["body"].as_str().unwrap();
+        let body: serde_json::Value = serde_json::from_str(&text[text.find('{').unwrap()..]).unwrap();
+        let absent = if case.value["n"] == 0 { "ratio" } else { "next" };
+        assert!(body.get(absent).is_none(), "{what}: `{absent}` is absent: {body}");
+        assert_eq!(body["n"], case.value["n"], "{what}: the rest is sent");
+        assert!(line["violations"].as_array().unwrap().is_empty(), "{what}: nothing rejected");
+        if audit {
+            let mut wanted = case.clone();
+            wanted.audited = case.expect.clone();
+            wanted.expect.clear();
+            let produced: Vec<Produced> = serde_json::from_value(line["audited"].clone()).unwrap();
+            compare_produced_audited(&wanted, &produced).unwrap_or_else(|m| panic!("{what}: {m}"));
+        } else {
+            assert!(line["audited"].as_array().unwrap().is_empty(), "{what}: nothing reported");
+        }
+    }
 }

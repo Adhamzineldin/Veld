@@ -28,7 +28,7 @@ import java.util.Optional;
  * {@code request}, {@code output}). Every case runs through the generated handler of the service
  * {@code Vectors}: a case in request position is posted to {@code /v/in/<Type>} (step 5), any other
  * case is the result of {@code GET /v/out/<Type>} (step 8), under the output mode the case names
- * ({@code "output": "off"}) or {@code STRICT}. Prints one JSON line per case: {@code id},
+ * ({@code "output": "off"} or {@code "audit"}) or {@code STRICT}. Prints one JSON line per case: {@code id},
  * {@code status}, {@code violations} (the events with the outcome {@code REJECTED}) and
  * {@code audited} (those with the outcome {@code AUDITED}), each the violation object of spec/rules.md
  * section 7 with the path of the value ({@code $}, {@code $.rows[1]}).
@@ -112,8 +112,12 @@ public final class RuleVectorsServer {
 
   private static Json run(Json.Obj c) throws Exception {
     List<RuleWalk.Event> events = Collections.synchronizedList(new ArrayList<>());
-    boolean off = c.get("output") instanceof Json.Str mode && mode.value().equals("off");
-    VeldHandler handler = handler(events, off ? RuleWalk.OutputMode.OFF : RuleWalk.OutputMode.STRICT);
+    String named = c.get("output") instanceof Json.Str mode ? mode.value() : "strict";
+    VeldHandler handler = handler(events, switch (named) {
+      case "off" -> RuleWalk.OutputMode.OFF;
+      case "audit" -> RuleWalk.OutputMode.AUDIT;
+      default -> RuleWalk.OutputMode.STRICT;
+    });
     String type = c.get("type").asString();
     List<String> names = new ArrayList<>();
     if (c.get("flags") instanceof Json.Arr on) {
