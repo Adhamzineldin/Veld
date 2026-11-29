@@ -14,6 +14,10 @@ principal User
 model Filter {
   tenantId: uuid @tenant
   title?: string
+  // A rule that reads the tenant and is false for every value it could read: for a request it is
+  // skipped (9.1: no rule reads a caller-written tenant), so a query that carries the member is
+  // still answered.
+  rule neverTrue: tenantId != tenantId
 }
 
 model Room {

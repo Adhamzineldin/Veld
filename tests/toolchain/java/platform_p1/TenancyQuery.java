@@ -49,7 +49,7 @@ public final class TenancyQuery {
       calls++;
       seen = request.query();
       UUID given = request.query().tenantId();
-      UUID tenant = given != null && !PLACEHOLDER.equals(given) ? given : ((User) ctx.principal()).tenantId();
+      UUID tenant = !PLACEHOLDER.equals(given) ? given : ((User) ctx.principal()).tenantId();
       String title = request.query().title() != null ? request.query().title() : "none";
       return List.of(new Room(ID, tenant, title));
     }
@@ -86,12 +86,13 @@ public final class TenancyQuery {
     check(lacking.status() == 200, "a query without the tenant member is not a 422: " + lacking.status() + " " + lacking.body());
     // Java has no absent member of a record: the generated record holds a placeholder that no code
     // reads (spec/targets/java.md section 2), never a value the caller wrote.
-    check(calls == 1 && (seen.tenantId() == null || PLACEHOLDER.equals(seen.tenantId())), "the handler sees no tenant: " + seen);
+    check(calls == 1 && PLACEHOLDER.equals(seen.tenantId()), "the handler sees no tenant: " + seen);
     check("a".equals(seen.title()), "the other member is read");
     check(MINE.toString().equals(Json.parse(lacking.body()).asArray().items().get(0).asObject().get("tenantId").asString()),
         "the application sets the tenant from the caller");
 
-    // A query that carries the caller's own tenant: kept as received, answered.
+    // A query that carries the caller's own tenant: kept as received, answered. The rule of `Filter`
+    // reads the tenant and is false for any value: it is skipped for a request (9.1), so no 422.
     VeldResponse own = get(handler, "tenantId=" + MINE + "&title=b");
     check(own.status() == 200, "the caller's own tenant: " + own.status() + " " + own.body());
     check(MINE.equals(seen.tenantId()), "a member the query carries is kept as received");

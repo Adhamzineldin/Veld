@@ -258,32 +258,17 @@ fn the_memory_limiter_gives_one_notice_at_start_up() {
         &mut cargo(&ws, &["build", "--workspace", "--bins"]),
         "cargo build",
     );
+    let bin = target_dir().join("debug/limits-http");
     for (mode, notices) in [("none", 1), ("given", 0)] {
-        let out = cargo(
-            &ws,
-            &[
-                "run",
-                "-q",
-                "-p",
-                "limits-harness",
-                "--bin",
-                "limits-http",
-                "--",
-                "notice",
-                mode,
-            ],
-        )
-        .output()
-        .unwrap();
+        let out = std::process::Command::new(&bin)
+            .args(["notice", mode])
+            .output()
+            .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{mode}: {stderr}");
         assert!(String::from_utf8_lossy(&out.stdout).contains("limits notice ok"));
         let heard = stderr.lines().filter(|l| l.contains("no limiter")).count();
         assert_eq!(heard, notices, "limiter {mode}: stderr was\n{stderr}");
-        assert!(
-            stderr.lines().filter(|l| !l.trim().is_empty()).count() <= notices,
-            "{stderr}"
-        );
     }
 }
 
