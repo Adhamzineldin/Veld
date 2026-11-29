@@ -89,17 +89,17 @@ fn both(q: &str, name: &str, a: &Retain, b: &Retain, out: &mut Vec<Change>) {
         ));
     }
     if a.then != b.then {
-        let worse = b.then == RetainThen::Delete;
-        out.push(Change::when(
-            worse,
-            ChangeKind::RetentionThenChanged,
-            q,
-            format!(
-                "`{name}` is now {} instead of {} when its time is up",
-                b.then.word(),
-                a.then.word()
-            ),
-        ));
+        let msg = format!(
+            "`{name}` is now {} instead of {} when its time is up",
+            b.then.word(),
+            a.then.word()
+        );
+        // spec/platform.md section 23: `anonymize` becomes `delete` is possibly breaking.
+        out.push(if b.then == RetainThen::Delete {
+            Change::possibly_breaking(ChangeKind::RetentionThenChanged, q, msg)
+        } else {
+            Change::non_breaking(ChangeKind::RetentionThenChanged, q, msg)
+        });
     }
 }
 
