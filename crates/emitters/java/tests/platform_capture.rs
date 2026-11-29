@@ -84,7 +84,7 @@ fn the_capture_behaves_over_the_production_handler_and_round_trips() {
     if !require_javac("the_capture_behaves_over_the_production_handler_and_round_trips") {
         return;
     }
-    let ir = compile_path(CONTRACT, "bookings");
+    let ir = compile_module(CONTRACT, "bookings");
     let server = generate(&ir, Role::Server, "gen.b", &option());
     let work = run_driver(&[&server], "CaptureHttp", &[], &[]);
     round_trip(work.path(), &ir);
@@ -130,7 +130,7 @@ fn text_of(files: &veld_codegen::FileSet, _what: &str) -> String {
 
 #[test]
 fn snapshots_of_a_server_with_captures() {
-    let ir = compile_path(CONTRACT, "bookings");
+    let ir = compile_module(CONTRACT, "bookings");
     let server = generate(&ir, Role::Server, "gen.b", &option());
     for (name, path) in [
         ("BookingsHooks", "gen/b/bookings/server/BookingsHooks.java"),
@@ -150,7 +150,7 @@ fn snapshots_of_a_server_with_captures() {
 /// rules it has: the files are what they were, byte for byte, with the option absent or `false`.
 #[test]
 fn a_server_without_the_option_has_none_of_the_code() {
-    let ir = compile_path(CONTRACT, "bookings");
+    let ir = compile_module(CONTRACT, "bookings");
     let absent = generate(&ir, Role::Server, "gen.b", &json!({}));
     let off = generate(
         &ir,

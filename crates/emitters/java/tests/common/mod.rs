@@ -70,15 +70,32 @@ pub fn compile_path(rel: &str, package: &str) -> Ir {
     compile_source(text, package, rel)
 }
 
+/// Like [`compile_path`], with the file named after the one of `rel` (`capture.veld`), so that its
+/// declarations are in the module `capture`: `<base>.<package>.capture.Booking`.
+pub fn compile_module(rel: &str, package: &str) -> Ir {
+    let text =
+        std::fs::read_to_string(repo_root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
+    let stem = std::path::Path::new(rel)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(package);
+    compile_source_in(text, package, stem, rel)
+}
+
 /// Compiles `text` as the single package `package`; `what` names it in a failure.
 pub fn compile_source(text: String, package: &str, what: &str) -> Ir {
+    compile_source_in(text, package, package, what)
+}
+
+/// Compiles `text` as the file `<module>.veld` of the single package `package`.
+pub fn compile_source_in(text: String, package: &str, module: &str, what: &str) -> Ir {
     let rel = what;
     let out = compile(&CompileInput {
         packages: vec![PackageInput {
             name: package.into(),
             kind: PackageKind::Service,
             files: vec![SourceFile {
-                path: format!("{package}.veld"),
+                path: format!("{module}.veld"),
                 text,
             }],
             base_url: None,
