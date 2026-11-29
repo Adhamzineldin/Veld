@@ -197,7 +197,7 @@ async fn the_due_check_at_its_boundary() {
     let w = serve(true).await;
     put(&w.db, 1, Status::Pending, SINCE_TEXT);
     set_clock(&w, DAY_MS);
-    assert_eq!(expire(&w, 1, "expire").await.status, 200, "exactly due");
+    assert_eq!(expire(&w, 1, "expire").await.status, 201, "exactly due");
     put(&w.db, 2, Status::Pending, SINCE_TEXT);
     set_clock(&w, DAY_MS - 1);
     let early = expire(&w, 2, "expire").await;

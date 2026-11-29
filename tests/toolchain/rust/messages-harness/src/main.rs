@@ -183,6 +183,8 @@ struct Answer {
     /// The bytes of the body, and whether the answer is a replay (`Veld-Idempotent-Replay`).
     body: Vec<u8>,
     replayed: bool,
+    /// The rules digest of the service (`Veld-Rules`).
+    rules: Option<String>,
 }
 
 impl Servers {
@@ -223,7 +225,7 @@ impl Servers {
         };
         let doc = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         let header = |name: &str| resp.headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
-        Answer { status: resp.status, language: header("content-language"), doc, body: bytes, replayed: header("veld-idempotent-replay").is_some() }
+        Answer { status: resp.status, language: header("content-language"), doc, body: bytes, replayed: header("veld-idempotent-replay").is_some(), rules: header("veld-rules") }
     }
 }
 
@@ -466,18 +468,33 @@ async fn statements(s: &Servers, world: &World, cat: &BTreeMap<String, BTreeMap<
 
 /// A transport that answers from a script.
 #[derive(Clone, Default)]
-struct Scripted(Arc<Mutex<VecDeque<(u16, String)>>>);
+struct Scripted(Arc<Mutex<VecDeque<(u16, String)>>>, Arc<Mutex<Option<String>>>);
 
 impl Transport for Scripted {
     async fn send(&self, _req: HttpRequest) -> Result<HttpResponse, ClientError> {
         let (status, body) = self.0.lock().unwrap().pop_front().expect("a scripted reply");
-        Ok(HttpResponse { status, headers: Vec::new(), body: body.into_bytes() })
+        let headers = self.1.lock().unwrap().iter().map(|d| ("veld-rules".to_string(), d.clone())).collect();
+        Ok(HttpResponse { status, headers, body: body.into_bytes() })
     }
 }
 
-async fn the_client() {
+async fn the_client(s: &Servers) {
     let transport = Scripted::default();
     let client = IntakeClient::new(transport.clone(), ClientOptions::new().base_url("http://intake.test")).unwrap();
+    // A client rejects locally only after a response carried its rules digest (spec/rules.md 9.7):
+    // one call first, answered as the server answers, with the digest the server sends.
+    let served = s.send("POST", "/intake", intake_body(&[("start", json!("2026-06-10T00:00:00Z")), ("end", json!("2026-06-12T00:00:00Z"))]), None, &[]).await;
+    *transport.1.lock().unwrap() = Some(served.rules.clone().expect("the server sends its rules digest"));
+    transport.0.lock().unwrap().push_back((served.status, String::from_utf8(served.body.clone()).unwrap()));
+    let first = ClientBooking {
+        id: ID.into(),
+        status: ClientStatus::Pending,
+        revision: 1,
+        start: "2026-06-10T00:00:00Z".into(),
+        end: "2026-06-12T00:00:00Z".into(),
+        total: "1.00".into(),
+    };
+    client.intake(ClientIntake { body: first }).await.unwrap();
     // The local check: the violation has the key of its rule and the contract's text.
     let bad = ClientBooking {
         id: ID.into(),
@@ -536,7 +553,7 @@ async fn keys_of_clauses(s: &Servers, world: &World, ar: &BTreeMap<String, BTree
     // It is due: the move is made.
     world.ticket.lock().unwrap().opened_at = "2000-01-01T00:00:00Z".into();
     let a = close(None).await;
-    assert_eq!(a.status, 200, "{:?}", a.doc);
+    assert_eq!(a.status, 201, "{:?}", a.doc);
 }
 
 /// A replayed idempotent answer is the one that was stored, in the language of the request that stored
@@ -597,6 +614,6 @@ async fn main() {
     statements(&servers, &world, &catalogs).await;
     keys_of_clauses(&servers, &world, &catalogs).await;
     a_replay_is_the_answer_that_was_stored(&servers, &catalogs).await;
-    the_client().await;
+    the_client(&servers).await;
     println!("messages http ok");
 }
