@@ -116,6 +116,10 @@ pub fn emit_cargo(files: &mut FileSet, name: &str, f: &Features) -> Result<(), V
     if f.axum && (f.idempotency || f.audit_log) {
         tokio.push("\"rt\"");
     }
+    // The orchestrator of a saga waits between two attempts and bounds a call by its window.
+    if f.sagas && !tokio.contains(&"\"time\"") {
+        tokio.push("\"time\"");
+    }
     // The broker adapters wait, spawn and signal with tokio.
     if f.kafka || f.rabbitmq {
         for feature in ["\"macros\"", "\"rt\"", "\"sync\"", "\"time\""] {
