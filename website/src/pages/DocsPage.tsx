@@ -19,6 +19,7 @@ import Microservices from './docs/Microservices';
 import Events from './docs/Events';
 import PlatformSecurity from './docs/PlatformSecurity';
 import PlatformTime from './docs/PlatformTime';
+import PlatformMessages from './docs/PlatformMessages';
 import ErrorsEquality from './docs/ErrorsEquality';
 import Configuration from './docs/Configuration';
 import RuntimeConfig from './docs/RuntimeConfig';
@@ -120,6 +121,7 @@ export default function DocsPage() {
           <Events />
           <PlatformSecurity />
           <PlatformTime />
+          <PlatformMessages />
           <ErrorsEquality />
           <Configuration />
           <RuntimeConfig />
