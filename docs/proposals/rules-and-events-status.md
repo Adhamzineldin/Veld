@@ -65,6 +65,17 @@ Branch `feat/rules-and-events`. The plan is `rules-and-events.md`; the normative
 
 ## Decisions waiting for the owner
 
+- **Decided in the test run (29 Nov) without asking.** Say so if you want any of them changed:
+  - **Name clash, new E0801 refusals** (commit `391ea303`, a bug from before the branch). A declaration named like a type the generator emits itself (`HoldRequest` for an endpoint `hold`, `RoomsService`, `RoomsClient`) made Java and TypeScript emit code that does not compile.
+    - Java and TypeScript now refuse with E0801, naming both sides and suggesting a rename. Generated names are unchanged, so no existing output moves.
+    - **Rust accepts these contracts:** its generated types are in their own module and `cargo check` is clean. That breaks the "same contract, same meaning everywhere" precedent of `spec/targets/rust.md`. Making all three refuse is one call in the Rust emitter.
+    - Java refuses by name even when nothing imports the declaration.
+  - **Java's `testing` option changes one production file:** `HandlerHooks.java` gains `withRulesOutput`, which `spec/targets/java.md` now says. Node and Rust keep every production file identical with `testing` on or off, so by the cross-target rule Java is the odd one. The alternative is to move the setter into a test-only file.
+  - **Java's flag tenant** (`ca722e10`) is given when the contract has any flag and the principal has a `@tenant` field. Node decides per service. `spec/targets/java.md` 16.2 was reworded to fit the code.
+  - **The TypeScript client's `can…` helpers** now answer `false` for a policy that cannot be decided (an evaluation error, or a derived field without a value), as the server denies. Nobody checked this against `spec/rules.md` 9.7.
+  - **`examples/bookings/web/src/App.tsx`:** your debug lines of 27 Nov (`console.log(me)` and the `console.error` of `me.error`) were deleted, because they did not compile under the example's strict `tsc`. Commit `f2b76669`.
+  - **The examples were regenerated with `--force`:** the hand edits of 27 Nov in `examples/bookings` were reproduced exactly by the generator.
+
 - **Keep the `plink` window open** (title "ZBOOK"; the owner logged in on 26 Nov at 00:32). The zbook is reachable through it: Kafka and RabbitMQ images are there for events phase E2, and a Z3 4.8.12 runs in the image `veld-z3:bookworm`, built there on 26 Nov from `debian:bookworm-slim`, for `check --prove`. If the window is closed, both stop until it is opened again.
 - **Five temp files of a checker run** are still in `%TEMP%` (`vt.log`, `vb.log`, `cli.log`, `node.log`, `alldone`): the checker's own delete was refused by a permission check, so they were left for you.
 - **A stray empty file, `C:\Program Files\Git\scratch_dummy`**, was created by an agent's mistaken command on 26 Nov; its own delete was refused by a safety check, so it is left for you to remove.
