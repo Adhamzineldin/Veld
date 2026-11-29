@@ -24,7 +24,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -407,7 +407,7 @@ fn build(with_rust: bool) -> Option<Vec<Build>> {
 /// A program of one side, with its output read by threads; killed when dropped.
 struct Proc {
     what: String,
-    child: Child,
+    child: veld_test_support::ProcessTree,
     lines: Receiver<String>,
     seen: Vec<String>,
     stderr: Arc<Mutex<String>>,
@@ -416,20 +416,18 @@ struct Proc {
 
 impl Drop for Proc {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.child.kill_tree();
     }
 }
 
 impl Proc {
     fn spawn(what: String, mut command: Command) -> Proc {
-        let mut child = command
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let mut err = child.stderr.take().unwrap();
+        // Its own process group, so that a kill reaches what the child started too (a shell's
+        // `sleep`), and nothing keeps the pipes open after it.
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = veld_test_support::ProcessTree::spawn(&mut command).unwrap();
+        let stdout = child.child_mut().stdout.take().unwrap();
+        let mut err = child.child_mut().stderr.take().unwrap();
         let (tx, lines) = channel();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -459,10 +457,17 @@ impl Proc {
 
     /// Kills the child, collects what it wrote and fails with it.
     fn fail(&mut self, why: &str) -> ! {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.child.kill_tree();
         if let Some(reader) = self.stderr_reader.take() {
-            let _ = reader.join();
+            // The tree is dead, so the pipe is closed; if something escaped the group and holds
+            // it, wait a few seconds, not for ever.
+            let end = Instant::now() + Duration::from_secs(5);
+            while !reader.is_finished() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if reader.is_finished() {
+                let _ = reader.join();
+            }
         }
         self.seen.extend(self.lines.try_iter());
         let err = self.stderr.lock().map(|s| s.clone()).unwrap_or_default();
@@ -507,7 +512,7 @@ impl Proc {
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         }
-        let status = self.child.wait().unwrap();
+        let status = self.child.child_mut().wait().unwrap();
         if !status.success() {
             self.fail(&format!("exited with {status}"));
         }

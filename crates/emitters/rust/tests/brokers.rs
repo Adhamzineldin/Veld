@@ -28,18 +28,16 @@ fn output_within(cmd: &mut Command, what: &str, limit: std::time::Duration) -> O
     use std::process::Stdio;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
-    let mut child = cmd
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    // Its own process group, so that the kill reaches what the program started too.
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut tree = veld_test_support::ProcessTree::spawn(cmd).unwrap();
     let mut readers = Vec::new();
     for pipe in [
-        child
+        tree.child_mut()
             .stdout
             .take()
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
-        child
+        tree.child_mut()
             .stderr
             .take()
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
@@ -56,12 +54,11 @@ fn output_within(cmd: &mut Command, what: &str, limit: std::time::Duration) -> O
     }
     let start = Instant::now();
     let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
+        if let Some(status) = tree.child_mut().try_wait().unwrap() {
             break Some(status);
         }
         if start.elapsed() > limit {
-            let _ = child.kill();
-            let _ = child.wait();
+            tree.kill_tree();
             break None;
         }
         std::thread::sleep(Duration::from_millis(100));
