@@ -141,6 +141,9 @@ public final class HandlerHooks {
   private final CallerHook limitCaller;
   private final Map<String, Platform.Limit> limits;
   // #endif
+  // #if sagas
+  private final SagaHooks<?> sagas;
+  // #endif
 
   private HandlerHooks(Builder b) {
     this.bearer = b.bearer;
@@ -189,6 +192,9 @@ public final class HandlerHooks {
     this.limiter = b.limiter == null && !b.limits.isEmpty() ? Platform.memoryLimiter() : b.limiter;
     this.address = b.address;
     this.limitCaller = b.limitCaller;
+    // #endif
+    // #if sagas
+    this.sagas = b.sagas;
     // #endif
   }
 
@@ -315,6 +321,13 @@ public final class HandlerHooks {
     return limits.get(sig);
   }
   // #endif
+  // #if sagas
+
+  /** The orchestrator of the sagas of the service (spec/platform.md section 18), or {@code null}. */
+  SagaHooks<?> sagas() {
+    return sagas;
+  }
+  // #endif
   // #if platform
 
   /** The test handler reads the clock of the request from {@code Veld-Test-Now}; the due-moves runner gives its own. */
@@ -426,6 +439,9 @@ public final class HandlerHooks {
     private AddressHook address;
     private CallerHook limitCaller;
     private final Map<String, Platform.Limit> limits = new LinkedHashMap<>();
+    // #endif
+    // #if sagas
+    private SagaHooks<?> sagas;
     // #endif
 
     private Builder() {}
@@ -639,6 +655,14 @@ public final class HandlerHooks {
     /** The limits of the endpoints, by operation signature. */
     public Builder limits(Map<String, Platform.Limit> byOperation) {
       this.limits.putAll(byOperation);
+      return this;
+    }
+
+    // #endif
+    // #if sagas
+    /** The orchestrator of the sagas: where they live, the clients their steps go through, the hook of a stuck saga. */
+    public Builder sagas(SagaHooks<?> value) {
+      this.sagas = value;
       return this;
     }
 

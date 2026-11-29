@@ -339,6 +339,21 @@ impl<'t, 'a> FileCtx<'t, 'a> {
         self.imports.name(fqn)
     }
 
+    /// Runs `f` with a context of another tree that writes into this file's imports: the names it
+    /// asks for are the other tree's classes (a saga names the classes of the client tree of a
+    /// service it calls, whose models are not the ones of the server's own tree).
+    pub fn through<'x, 'b, R>(
+        &mut self,
+        tree: &'x Tree<'b>,
+        f: impl FnOnce(&mut FileCtx<'x, 'b>) -> R,
+    ) -> R {
+        let imports = std::mem::replace(&mut self.imports, Imports::new("", ""));
+        let mut other = FileCtx { tree, imports };
+        let out = f(&mut other);
+        self.imports = other.imports;
+        out
+    }
+
     /// A runtime type by simple name.
     pub fn rt(&mut self, simple: &str) -> String {
         let fqn = format!("{}.{simple}", self.tree.runtime);
