@@ -42,7 +42,7 @@ owners = ["team-accounts"]
 - `consumes` lists the services a service calls. Each name must exist (`E0702`). A service listing
   itself is a warning (`W0701`). **Cycles are allowed**: `accounts` asks `transactions` for a statement and
   `transactions` asks `accounts` to check a source account.
-- `base-url` is the default address of the service for generated clients.
+- `base-url` is the address the OpenAPI export lists under `servers`. It no longer reaches generated clients: they take their address from the [runtime config](runtime-config.md).
 - `owners` are free-form names that `veld diff` and `veld check --graph=json` show.
 
 Start a workspace with `veld init --workspace iam,accounts,transactions`, which writes the folders,
@@ -96,11 +96,13 @@ server's own package as namespaces; in Java they are under `<base>.clients.<serv
 **Node (`accounts` calls `iam` and `transactions`):**
 
 ```ts
-import { createAccountsHandler, iam, transactions } from '@veld/accounts-api';
+import { createClients } from '@veld/accounts-api';
 
-const profile = await new iam.IamClient({ auth: { bearer: () => token } }).getProfile({});
-const page = await new transactions.TransactionsClient({ auth: { bearer: () => token } })
-  .getHistory({ accountId, query: { page: 1, size: 5 } });
+// `runtime` is the checked runtime config, see "Where the client sends requests" below.
+const { iam, transactions } = createClients(runtime, { auth: { bearer: () => token } });
+
+const profile = await iam.getProfile({});
+const page = await transactions.getHistory({ accountId, query: { page: 1, size: 5 } });
 ```
 
 **Java (`transactions` calls `accounts`):**
@@ -113,20 +115,29 @@ Set `clients = false` on a target to turn this off.
 
 ### Where the client sends requests
 
-Resolved at construction, highest priority first:
+A generated client has no address of its own. It is given one, and there is exactly one way a service learns it: the **runtime config** of its server target ([runtime config](runtime-config.md)). Each consumed service is one required setting, `services.<service>.url`, and the server entry takes the config as its last argument:
 
-1. the constructor argument (`baseUrl`)
-2. the environment variable `VELD_<SERVICE>_URL`, service name in UPPER_SNAKE (`VELD_ACCOUNTS_URL`)
-3. the `base-url` in the service's `veld.toml`
-4. otherwise the constructor fails with a clear error
+```ts
+import { createAccountsHandler, createClients, fromEnv, toExpress } from '@veld/accounts-api';
 
-So `base-url` is a development default, and each deployment overrides it with the environment, as
-the example does:
+const runtime = fromEnv({
+  'services.iam.url': 'VELD_IAM_URL',
+  'services.transactions.url': 'VELD_TRANSACTIONS_URL',
+});
+const clientsFor = (token: string) => createClients(runtime, { auth: { bearer: () => token } });
+
+app.use(toExpress(createAccountsHandler(impl, { auth: { bearer: authenticate } }, runtime)));
+```
+
+`fromEnv` maps each setting to the environment variable **you** name; the example keeps `VELD_IAM_URL` and the others only because its `main.ts` and its compose file say so. A missing or malformed address is reported with every other problem when the service starts, not at the first call. A client you build by hand takes `baseUrl`, and that option is required.
+
+Earlier builds of Veld read `VELD_<SERVICE>_URL` by themselves and fell back to `base-url` of `veld.toml`. They no longer do. Check any deployment that relied on it.
 
 ```bash
-export VELD_IAM_URL=http://127.0.0.1:3001 VELD_ACCOUNTS_URL=http://127.0.0.1:3002 \
-       VELD_TRANSACTIONS_URL=http://127.0.0.1:3003
+export VELD_IAM_URL=http://127.0.0.1:3001 VELD_TRANSACTIONS_URL=http://127.0.0.1:3003
 ```
+
+`veld export runtime-schema <target>` writes a JSON Schema of these settings to check a deployment's values before it starts.
 
 ### Passing authentication on
 
