@@ -71,7 +71,7 @@ fn crate_ident(stem: &str) -> String {
 }
 
 /// The driver: a service that answers with the case, hooks that record, and one request per case.
-fn driver(ir: &Ir, stem: &str) -> String {
+fn driver(ir: &Ir, stem: &str, flagged: bool) -> String {
     let tree = Tree::new(
         ir,
         "crate",
@@ -116,8 +116,32 @@ fn driver(ir: &Ir, stem: &str) -> String {
     let create = format!(
         "{krate}::t::vectors_server::VectorsHandler::create(Impl, Hooks {{ events: events.clone() }}, Some(&{rt} {{ rules: RulesSettings {{ output: mode }} }})).unwrap()"
     );
+    // A contract that uses flags takes a flag provider: the flags a case turns on, or a provider
+    // that fails (`spec/platform.md` section 11).
+    let (flag_use, flag_items, flag_hooks) = if flagged {
+        (
+            format!("use {krate}::veld::flags::{{FlagContext, FlagProvider}};"),
+            "static FLAGS: Mutex<(Vec<String>, bool)> = Mutex::new((Vec::new(), false));\n\n\
+             struct Provider;\n\n\
+             impl FlagProvider for Provider {\n\
+             \x20   async fn is_on<'a>(&'a self, name: &'a str, _context: &'a FlagContext) -> Result<bool, Error> {\n\
+             \x20       let state = FLAGS.lock().unwrap().clone();\n\
+             \x20       if state.1 { Err(Error::other(\"the flag provider failed\")) } else { Ok(state.0.iter().any(|f| f == name)) }\n\
+             \x20   }\n\
+             }\n",
+            "    type Flags = Provider;\n\n    fn flags(&self) -> &Provider {\n        &Provider\n    }\n\n",
+        )
+    } else {
+        (String::new(), "", "")
+    };
+    let set_flags = if flagged {
+        "*FLAGS.lock().unwrap() = (case[\"flags\"].as_array().map(|a| a.iter().filter_map(|f| f.as_str().map(String::from)).collect()).unwrap_or_default(), case[\"provider\"].as_str() == Some(\"failed\"));"
+    } else {
+        ""
+    };
     format!(
         r#"use std::sync::{{Arc, Mutex}};
+{flag_use}
 
 use {krate}::t::vectors_server::*;
 use {krate}::veld::rules::{{Outcome, RuleEvent}};
@@ -127,7 +151,7 @@ use {krate}::veld::{{Error, VeldDecl}};
 use serde_json::{{Value, json}};
 
 static CURRENT: Mutex<Value> = Mutex::new(Value::Null);
-
+{flag_items}
 struct Impl;
 
 impl VectorsService for Impl {{
@@ -138,7 +162,7 @@ struct Hooks {{
 }}
 
 impl VectorsHooks for Hooks {{
-    fn on_rule_violation(&self, event: &RuleEvent) {{
+{flag_hooks}    fn on_rule_violation(&self, event: &RuleEvent) {{
         self.events.lock().unwrap().push(event.clone());
     }}
 }}
@@ -175,6 +199,7 @@ fn run(case: &Value) -> Value {{
     let name = case["type"].as_str().unwrap_or("");
     let request = case["request"].as_bool().unwrap_or(false);
     *CURRENT.lock().unwrap() = case["value"].clone();
+    {set_flags}
     let req = if request {{
         Request {{
             method: "POST".into(),
@@ -217,7 +242,7 @@ fn main() {{
     )
 }
 
-fn crate_files(ir: &Ir, stem: &str) -> FileSet {
+fn crate_files(ir: &Ir, stem: &str, flagged: bool) -> FileSet {
     let all = ir.services.iter().map(|s| s.id).collect();
     let mut files = run(
         ir,
@@ -228,7 +253,7 @@ fn crate_files(ir: &Ir, stem: &str) -> FileSet {
         json!({ "crate-name": format!("svec-{stem}") }),
     );
     files
-        .add(format!("src/bin/svectors_{stem}.rs"), driver(ir, stem))
+        .add(format!("src/bin/svectors_{stem}.rs"), driver(ir, stem, flagged))
         .unwrap();
     files
 }
@@ -283,7 +308,7 @@ fn every_core_vector_gives_the_reference_result_on_the_rust_server() {
     for stem in &stems {
         let source = std::fs::read_to_string(core_dir().join(format!("{stem}.veld"))).unwrap();
         let ir = vector_ir(stem, &source);
-        write_files(&ws.join(stem), &crate_files(&ir, stem));
+        write_files(&ws.join(stem), &crate_files(&ir, stem, source.contains("flag(\"")));
         members.push(format!("\"{stem}\""));
         irs.insert(stem.clone(), ir);
     }
@@ -313,7 +338,12 @@ fn every_core_vector_gives_the_reference_result_on_the_rust_server() {
                 .collect();
         let input: Vec<serde_json::Value> = cases
             .iter()
-            .map(|c| json!({ "type": c.ty, "value": c.value, "request": c.request, "output": c.output }))
+            .map(|c| {
+                json!({
+                    "type": c.ty, "value": c.value, "request": c.request, "output": c.output,
+                    "flags": c.flags, "provider": c.provider
+                })
+            })
             .collect();
         let file = ws.join(format!("{stem}.cases.json"));
         std::fs::write(&file, serde_json::to_string(&input).unwrap()).unwrap();
