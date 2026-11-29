@@ -1,0 +1,16 @@
+[package]
+name = "no-values-harness"
+version = "0.0.0"
+edition = "2021"
+publish = false
+default-run = "no-values-http"
+
+[[bin]]
+name = "no-values-http"
+path = "src/main.rs"
+
+[dependencies]
+probe-server = { path = "../server" }
+probe-client = { path = "../client" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
