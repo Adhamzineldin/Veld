@@ -31,7 +31,7 @@ service Payments at "/payments" {
   post "/charge" charge(body: ChargeBody) -> Charge | PaymentDeclined
 
   @idempotent
-  post "/refund/{id}" refund(id: string) -> 204
+  post "/refund/{id}" refund(id: string) -> 204 | NotFound
 
   @idempotent
   post "/confirm/{id}" confirm(id: string) -> Booking | NotFound
