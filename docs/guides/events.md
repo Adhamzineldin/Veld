@@ -2,7 +2,9 @@
 
 A service can publish events and subscribe to them. You declare the events and the channels in the contract, and Veld generates a typed publisher and a typed subscriber. The contract names no broker: a channel becomes a topic, and the code you write talks to a small `Transport` interface.
 
-**What is built today.** The language, `veld check`, `veld test`, `veld fmt`, `veld diff` and the editor support know events. The **Node server** generates them, with a memory transport that needs no broker. The Java and Rust servers refuse a service with events (`E0801`) until their generators are built. Adapters for Kafka and RabbitMQ are not built yet. The normative text is [`spec/events.md`](../../spec/events.md).
+**What is built.** The language, `veld check`, `veld test`, `veld fmt`, `veld diff`, `veld export asyncapi` and the editor support know events. The three server generators, **Node, Java and Rust**, generate a typed publisher and subscriber with a memory transport that needs no broker, and, behind the option `messaging`, adapters for **Kafka** and **RabbitMQ**. Channels can carry `@retry`, `@deadLetter` and `@ordered`, a state change can send an event through an outbox (`emits`), and `veld test --live` runs event examples against a generated test handler.
+
+**What has not happened.** None of it has been run yet: the tests are written and compile, and no broker was ever started for them. Read the broker and outbox sections as the design the generated code follows. The normative text is [`spec/events.md`](../../spec/events.md); the generated names per language are in [`spec/targets/typescript.md`](../../spec/targets/typescript.md) section 5f, [`spec/targets/java.md`](../../spec/targets/java.md) section 12 and [`spec/targets/rust.md`](../../spec/targets/rust.md) section 13.
 
 ## 1. Declare events, a channel and who uses it
 
@@ -56,6 +58,7 @@ service Notifications {
 
 An `example` states what an event reaches:
 
+<!-- continues -->
 ```veld
 example "a paid booking reaches the receipt handler" {
   given event BookingPaid { amount: 120.00 }
@@ -92,6 +95,18 @@ With a Node server target, `veld generate` adds these files for a contract with 
 | `runtime/events.ts` | the `Transport` interface, the memory transport, the envelope |
 
 A service with events and no endpoints gets no HTTP handler. The event files are the same for every Node framework.
+
+Java and Rust write the same pieces in their own idiom:
+
+| | Node | Java | Rust |
+|---|---|---|---|
+| Publisher | `createBookingsPublisher(transport)` | `BookingsPublisher.create(transport)` | `create_bookings_publisher(transport, options)` |
+| A published event | `publisher.bookingEvents.bookingPaid(event)` | `publisher.bookingEvents().bookingPaid(event)` | `publisher.booking_events().booking_paid(&event).await` |
+| Handlers you write | `NotificationsEventHandlers` | `NotificationsEventHandlers` | `trait NotificationsEventHandlers` |
+| Subscribe | `subscribeNotificationsEvents(transport, handlers, options)` | `NotificationsSubscriber.subscribe(transport, handlers)` | `subscribe_notifications_events(transport, handlers, options)` |
+| Memory transport | `new veldEvents.MemoryTransport()` | `new MemoryTransport()` | `MemoryTransport::new()` |
+
+The memory transport is for tests and for services that live in one process. The rest of this guide shows Node.
 
 ## 4. Publish and subscribe
 
@@ -196,34 +211,281 @@ An event's rules are the invariants of [the rules guide](rules.md), with the sam
 
 `@rollout(audit)` works on an event's rule too: the rule is evaluated on both sides and reported to `onRuleViolation`, and it never stops a publish or rejects a message. Use it to see what a new rule would reject before you enforce it.
 
-## 8. Changing events
+## 8. Retry, dead letters and order
 
-`veld diff` judges a change to an event stream:
+Three annotations on a channel say what happens to a message a consumer cannot handle. They sit before `channel`, once each:
 
-| Change | Result |
-|---|---|
-| A new event, a new channel, a channel that carries one more event, a new `publishes` line, a new subscription, a new `on` line | compatible |
-| Anything else about an event, a channel or a subscription (a field or a rule of an event, the topic, the key, an event taken off a channel, a subscription's group) | possibly breaking |
+```veld
+event OrderPlaced {
+  orderId: uuid
+  quantity: int = 1
 
-"Possibly breaking" fails `veld diff --strict` and stops `veld generate` until you pass `--accept-breaking`. The tool does not yet look inside an event to tell you which side a change hurts; until it does, read these changes yourself.
+  rule atLeastOne: quantity >= 1
+}
 
-## 9. Transports
+event OrderShipped {
+  orderId: uuid
+  carrier: string
+}
+
+/// Orders move through here.
+@topic("shop.orders.v1")
+@retry(max: 3, backoff: exponential)
+@deadLetter
+@ordered
+channel OrderEvents {
+  carries OrderPlaced, OrderShipped
+  key orderId
+}
+
+@auth(none)
+service Orders at "/orders" {
+  publishes OrderEvents
+  get "/ping" ping() -> 204
+}
+
+service Fulfilment {
+  subscribes OrderEvents as "fulfilment" {
+    on OrderPlaced  -> reserve
+    on OrderShipped -> notifyCustomer
+  }
+}
+
+example "a placed order is handled once even when it is delivered twice" {
+  given event OrderPlaced { quantity: 2 }
+  expect Fulfilment.reserve called once
+}
+
+example "an order that breaks its rule is rejected" {
+  given event OrderPlaced { quantity: 0 }
+  expect rejected
+}
+```
+
+- **`@retry(max: n, backoff: fixed | exponential)`** bounds how often a consumer runs the handler again after it failed: `n + 1` runs in all. `max` is 0 to 100 and required; `backoff` is `exponential` unless you say `fixed`. The wait before the next run is 1 second (doubling up to 60 seconds for `exponential`); a consumer takes `retryDelayMs` and `retryMaxDelayMs` to change that, and a `sleep` function so a test does not wait. The retries are done by the **generated consumer**, not by the broker, so they behave the same on every transport. `meta.attempt` counts the runs.
+- **`@deadLetter`** gives the channel a dead-letter topic, `<topic>.dlq` (`shop.orders.v1.dlq`). A message the consumer rejected (it is malformed, has the wrong shape or breaks a rule), and a message whose retries are used up, is copied there before it is acknowledged. If the copy cannot be published, the consumer answers "again" and the message is not lost.
+- **`@ordered`** asks for one total order across keys, not only per key. The Kafka adapter sends every message to partition 0, and the RabbitMQ adapter declares the queue with a single active consumer. This gives up parallel consumers.
+
+Without `@retry`, a handler that throws is called again by the broker's own policy, without bound: one bad message can block its partition. `veld check` warns (`W1003`) about the other half: `@retry` with no `@deadLetter`, where a message whose retries are used up is acknowledged and gone.
+
+**The dead-letter copy** is the original message with five members added: `veldreason` (`malformed`, `shape`, `rule` or `handler`), `veldgroup`, `veldattempts` and, when there are any, `veldissues` and `veldviolations`. Everything else is kept, so a copy published to the topic again is a valid message. **Nothing of the handler's error is copied**: an error text is yours and may hold what must not be stored. Reading and replaying a dead-letter topic is the broker's job, with the broker's tools.
+
+**The inbox.** Delivery is at least once on every broker. The consumer takes an optional **inbox**, an interface you implement over your own store:
+
+```text
+handle(source, id, run) -> runs `run` and records (source, id), or does nothing when the pair is already recorded
+```
+
+An implementation that records the pair in the same transaction as the handler's own writes prevents a duplicated business effect. One that cannot share a transaction narrows the window and does not close it. Veld generates the interface (`Inbox`) and a memory implementation for tests (`MemoryInbox`), nothing else. A message the inbox skipped is acknowledged like a handled one and reaches no hook.
+
+`expect Fulfilment.reserve called once` in an example says the event is delivered twice and the handler runs once. Offline the reference gives every subscription an inbox, so `called once` holds where `called` holds; live, the test handler delivers the message twice.
+
+## 9. Brokers
+
+Without any option a server gets the memory transport only. To use a broker, add the option to the server target:
+
+```toml
+[server.options]
+messaging = "kafka"                  # or "rabbitmq", or ["kafka", "rabbitmq"]
+```
+
+An unknown value is `E0802`, and so is the option on a target none of whose services publishes or subscribes. The adapter is one generated file that implements `Transport` and is the only generated file that imports the broker's library, and the generated manifest names that library only when you choose the adapter. This is the one dependency generated code is allowed: a framework adapter for what you chose.
+
+| | Kafka | RabbitMQ |
+|---|---|---|
+| Node | `KafkaTransport`, with `kafkajs` | `RabbitMqTransport`, with `amqplib` |
+| Java (JDK server and Spring) | `KafkaTransport`, with `org.apache.kafka:kafka-clients` | `RabbitMqTransport`, with `com.rabbitmq:amqp-client` |
+| Rust | `KafkaTransport`, with `rdkafka` (it builds a C library: you need `cmake` and a C and C++ compiler) | `RabbitMqTransport`, with `lapin` |
+
+**You configure the connection.** Addresses, TLS and credentials are in neither the contract nor `veld.toml`. You give the adapter a client of the library, configured as you like: a `Kafka` instance (Node), a map of client properties (Java), a `ClientConfig` (Rust), and for RabbitMQ an open AMQP connection in all three.
+
+```ts
+import { Kafka } from 'kafkajs';
+import { KafkaTransport, subscribeNotificationsEvents } from './generated';
+
+const kafka = new Kafka({ clientId: 'notifications', brokers: ['localhost:9092'] });
+const transport = new KafkaTransport(kafka);   // only the delivery code changes: the rest is as in section 4
+
+await subscribeNotificationsEvents(transport, handlers, { inbox });
+// ...
+await transport.close();                       // you close the Kafka client yourself
+```
+
+```java
+Transport transport = new KafkaTransport(Map.of("bootstrap.servers", "localhost:9092"));
+```
+
+```rust
+let mut config = rdkafka::ClientConfig::new();
+config.set("bootstrap.servers", "localhost:9092");
+let transport = KafkaTransport::new(config);
+```
+
+The adapters differ because the brokers differ. This is what the contract means on each, and what a contract asks for that a broker cannot give is refused with `E0801` at the line that asks:
+
+| | Memory | Kafka | RabbitMQ |
+|---|---|---|---|
+| A topic is | a name in the process | a topic the adapter **does not create** | a durable `fanout` exchange the adapter declares |
+| A group is | subscribers that share the name | a consumer group | the consumers of the durable queue `<topic>.<group>`, declared and bound by the adapter |
+| The key becomes | a field of the message | the record key | the routing key |
+| Order per key | publish order | within a partition | only while the queue has one active consumer |
+| `publish` completes | when queued | when all in-sync replicas have it | when the broker confirmed it (waits at most 30 seconds, `publishTimeoutMs`) |
+| A message published before a group first subscribed | is dropped | is read: a new group starts at the earliest offset | is dropped: no queue was bound |
+| A failed handler | delivered again at once | not committed, delivered again after a delay | not acknowledged, delivered again after a delay |
+
+Both adapters redeliver a message the handler failed after a delay (1 second, doubling up to 30 seconds, `redelivery`) and take nothing else of that partition or queue meanwhile. `attempt` counts the deliveries by this consumer since it started; after a restart it starts at 1 again. The consumers of one group must be copies of one generated service, so of one target: two targets in one group are not supported. Two targets on one topic, each in its own group, is the ordinary case.
+
+**Starting the brokers for local work.** The broker tests of the repository use these two commands (`tests/toolchain/brokers/README.md`):
+
+```bash
+# Kafka (KRaft, one node). The advertised listener must be what your program connects to.
+docker run -d --rm --name veld-kafka -p 9092:9092 apache/kafka-native:3.9.0
+
+# RabbitMQ, with the management plugin on port 15672 for looking at queues and exchanges.
+docker run -d --rm --name veld-rabbitmq -p 5672:5672 -p 15672:15672 rabbitmq:4-management-alpine
+```
+
+Kafka is then at `localhost:9092` and RabbitMQ at `amqp://guest:guest@localhost:5672`. `apache/kafka-native` creates topics automatically; against a real cluster create the topic first, because the adapter will not. **The adapters have not been run against a broker.** The tests that do so are written, run only when `VELD_KAFKA` and `VELD_RABBITMQ` name a broker, and have never been started. The one run that matters for a team, a Node producer and a Java consumer on one topic with only `messaging` changed, is not written yet.
+
+Another broker needs no change to Veld: implement `Transport` yourself (section 11) and give it to the publisher and subscriber.
+
+## 10. Sending an event from a state change: `emits` and the outbox
+
+A service that changes state and then publishes has two writes that can disagree: the row changed and the process died before the event left. `emits` says which event is part of a move, and the generated server helps you write the event in the same unit of work as the change:
+
+```veld
+event BookingPaid {
+  bookingId: uuid
+  amount: decimal
+
+  rule positive: amount >= 0
+}
+
+event BookingCancelled {
+  bookingId: uuid
+  reason?: string
+}
+
+@topic("shop.bookings.v1")
+channel BookingEvents {
+  carries BookingPaid, BookingCancelled
+  key bookingId
+}
+
+enum Status {
+  pending,
+  paid,
+  cancelled,
+
+  flow pending -> paid emits BookingPaid
+  flow pending -> cancelled emits BookingCancelled
+  flow paid -> cancelled
+  final cancelled
+}
+
+model Booking {
+  id: uuid
+  status: Status
+  total: decimal
+}
+
+@auth(none)
+service Bookings at "/bookings" {
+  publishes BookingEvents
+
+  /// Pays for a booking. The move writes BookingPaid.
+  post "/{id}/pay" pay(id: uuid) -> 200 Booking {
+    fact booking: Booking = id
+    transition booking.status: pending -> paid
+  }
+}
+
+example "paying a pending booking writes BookingPaid" {
+  given booking = { status: .pending }
+  pay()
+    returns { status: .paid }
+    -> ok
+  expect emitted BookingPaid
+}
+```
+
+- `emits Event` stands on a `flow` with one edge. **Every endpoint whose `transition` takes that edge must belong to a service that publishes a channel which carries the event** (`E1011` otherwise).
+- The handler of such an endpoint receives `emit`, next to the facts and the `transition`: one typed function per event the move emits (`emit.bookingPaid(event)`). Calling it checks the event like a publisher does (shape, rules, key) and writes the bytes to the **outbox**. **Nothing is sent to a broker.**
+- The outbox is an interface you implement over your own store: `save(topic, key, bytes)` for the handler, and `pending(limit)` and `done(entry)` for the relay. `MemoryOutbox` is generated for tests. The server's hooks require `outbox`, so a server without one does not compile or does not start.
+- **The server checks the handler.** After a success of such an endpoint the right events must have been written exactly once: the events of the edge the request actually took (`pending -> cancelled` is not `paid -> cancelled`). A missing event, an event twice and an event the edge does not emit each answer `500 Internal` and go to `onError`, so the state change cannot go out without its event unnoticed. A handler that answers a declared error need not write.
+- **The relay** reads pending entries and publishes them: `runBookingsOutboxRelay(outbox, transport, options)` in Node, `BookingsOutboxRelay.run(outbox, transport)` in Java, `run_bookings_outbox_relay(&outbox, &transport, &options)` in Rust. It takes up to `limit` (100) entries in the order `pending` gave them, publishes each with the options of its channel, calls `done` after the transport accepted it, stops at the first failure and answers how many it sent. You run it in a loop or from a job, in this process or another one.
+- **A relay can publish an entry twice**, because it can stop between the publish and `done`. That is why delivery is at least once and a consumer needs the inbox of section 8.
+
+```ts
+// the handler of `pay`: the writes of the row and of the outbox must be one transaction
+async pay({ id, transition, emit }) {
+  return db.transaction(async () => {
+    const booking = await moveConditionally(id, transition);          // UPDATE ... WHERE status = 'pending'
+    await emit.bookingPaid({ bookingId: id, amount: booking.total }); // outbox.save(...), same transaction
+    return booking;
+  });
+},
+```
+
+**The outbox protects the change only when your implementation of `save` shares the transaction of the handler's own writes.** An outbox in another database, or one that writes after the commit, closes nothing. Veld cannot check that, and says so: it generates the interface and the memory implementation, and the guarantee is the one your store gives.
+
+A call example of such an endpoint with `returns` may say `expect emitted BookingPaid` or `expect not emitted`. The reference evaluator does not run handlers, so these lines are checked **live only**: the test handler gives every request a memory outbox and answers with the header `Veld-Test-Emitted` (the names of the events written, in order; absent when none), and `veld test --live` compares it. Offline, such an example passes its outcome and is reported as `skip` with the reason.
+
+## 11. Transports
 
 The generated code depends on three things only:
 
 ```text
-publish(topic, key or none, bytes)
-subscribe(topic, group, deliver) -> handle      deliver answers "done" or "again"
+publish(topic, key or none, bytes, options?)
+subscribe(topic, group, deliver, options?) -> handle      deliver answers "done" or "again"
 message = { key or none, bytes, attempt }
+options = { ordered, deadLetter }                         both false when absent
 ```
 
-- The **memory transport** is generated with every server that has events. It is for tests and for services that live in one process.
-- To use a broker today, implement `Transport` for it: publish the bytes to the topic with the key, and call `deliver` for each message a group receives, acknowledging on `done` and redelivering on `again`.
+`options` are the channel's `@ordered` and `@deadLetter`; the memory transport ignores them, and a transport that cannot give `ordered` must fail the call instead of ignoring it. A transport written before phase E2 without the last argument still fits.
 
-## What is not built yet
+## 12. Live event examples
 
-- Events in the Java and Rust generators.
-- Adapters for Kafka and RabbitMQ, retry policies, a dead-letter channel, and deduplication of redelivered messages.
-- Publishing an event from a state change (`emits`) with an outbox, so that the event and the write cannot disagree.
-- An AsyncAPI export, and a `veld diff` that looks inside events.
-- A counter for ignored messages.
+`veld test --live` also runs event examples. A server built with `testing = true` that has subscriptions answers `POST /__veld/test/event` and lists its topics in `GET /__veld/test`. For each event example `veld test` builds the message with the reference encoder, sends it to the test handler (twice, when the example says `called once`), and compares what happened: whether the event was handled, ignored or rejected and why, which handlers ran, and the rule violations. The handlers of your application are not called; the test handler counts. The generated consumer checks the constraints of an event (`@min`, `@pattern`); the reference evaluator does not, so offline an example that expects `rejected` only because of a constraint is reported as `skip ... (live only)`, and the live run is where it is exercised. More in [testing with examples](testing.md). As everywhere, the test handler must never be mounted in production.
+
+## 13. Changing events
+
+`veld diff` judges a change to an event stream for both sides: consumers generated from the old contract, and consumers generated from the new one that read old messages.
+
+| Change | Result |
+|---|---|
+| A new event, a new channel, an event added to a channel, a new `publishes` line, a new subscription, a new `on` line | compatible |
+| An optional field, or one with a default, is added | compatible |
+| A required field without a default is added, a required field is removed, a field's type changes, a field becomes required or stops being required, a constraint is tightened | breaking |
+| An optional field is removed, a constraint is loosened | possibly breaking |
+| A rule on an event is added, removed or changed | possibly breaking: a consumer with another rules digest stops checking rules |
+| An event is removed from a channel; the topic or the key of a channel changes | breaking |
+| A `publishes` line or a subscription goes away or changes group or handler | possibly breaking |
+| A flow gains `emits` | compatible |
+| A flow loses `emits`, or emits another event | possibly breaking |
+| A transition keeps sending an event and its channel's topic or key changes | breaking |
+
+A model, an enum or a union that an event reaches is a type of the stream and is judged like the fields of the event.
+
+The three annotations of section 8 change no byte on the wire. `@retry` added with `@deadLetter` is compatible, and without it possibly breaking, because a message that used to be redelivered is now gone after its retries. `@retry` removed, `@deadLetter` removed, `@ordered` added or removed, and a lower `max` without `@deadLetter` are possibly breaking; a higher `max`, a changed `backoff` and `@deadLetter` added are compatible.
+
+"Possibly breaking" fails `veld diff --strict` and stops `veld generate` until you pass `--accept-breaking`. The tool does not tell you which side a change hurts; read these yourself.
+
+## 14. `veld export asyncapi`
+
+```bash
+veld export asyncapi -o asyncapi.json
+veld export asyncapi --service Bookings
+```
+
+It writes an AsyncAPI 3.0.0 document as JSON, like `veld export openapi`: the channels (the topic is the `address`), a message for each carried event whose payload is the CloudEvents envelope with the event's schema as its `data`, and one operation per `publishes` line (`send`) and per subscription (`receive`). `@retry`, `@deadLetter`, `@ordered`, the key and the event signatures appear as `x-veld-*` extensions. The output is deterministic and no servers are listed: the broker is yours. A workspace with no channel is `E0803`. The file is yours; `veld export` refuses to overwrite a different file without `--force`.
+
+**The export has not been validated with an AsyncAPI parser.** The spec marks the points that were written from memory of the AsyncAPI text; check the document with your own tooling before you publish it.
+
+## What is not done
+
+- A run of the broker adapters against real brokers, including the cross-language run of section 9.
+- A counter for ignored messages (the spec says they are counted).
+- The Spring variant of the Java event files was not compiled; it uses the same files as the JDK server.
+- The test handler tells you the outcome, not the dead-letter copy: `deadLetters` is read and not compared.
+- `examples/microservices` has no events yet.
