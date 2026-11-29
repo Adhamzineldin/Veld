@@ -362,7 +362,10 @@ fn the_test_handler_takes_no_runtime_config_and_its_mode_is_its_own() {
     }
     let hooks = text(&files, "gen/k/server/bookings/server/BookingsHooks.java");
     // No member and no setter: the hooks only read the mode of the runtime config in `build(config)`.
-    assert!(!hooks.contains("rulesOutput(RuleWalk.OutputMode"), "{hooks}");
+    assert!(
+        !hooks.contains("rulesOutput(RuleWalk.OutputMode"),
+        "{hooks}"
+    );
     assert!(!hooks.contains("OutputMode"), "{hooks}");
     assert!(text(&files, "gen/k/server/runtime/HandlerHooks.java").contains("withRulesOutput"));
     // Without the option the runtime has no such method.
