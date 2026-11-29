@@ -227,9 +227,19 @@ fn write_policy(
     w.line(
         "/// `not permitted`. The server calls this form with the clock reading of the request.",
     );
+    if ctx.tree.messages {
+        w.line(
+            "/// The denial also says which `forbid` denied, for the `messageKey` of the answer.",
+        );
+    }
     w.line(ALLOW);
+    let denied = if ctx.tree.messages {
+        "veld::rules::Denied"
+    } else {
+        "String"
+    };
     w.open(format!(
-        "pub fn {}_verdict({}, now: i64) -> Result<(), String>",
+        "pub fn {}_verdict({}, now: i64) -> Result<(), {denied}>",
         e.func,
         params.join(", ")
     ));
@@ -253,6 +263,12 @@ fn write_clauses(
 ) {
     let mut printer = RustPrinter::for_block(ctx, policy_scope(p));
     let mut permits = Vec::new();
+    let mut forbids = 0_usize;
+    let not_permitted = if ctx.tree.messages {
+        "Err(vr::Denied::not_permitted())"
+    } else {
+        "Err(\"not permitted\".to_string())"
+    };
     for clause in &p.clauses {
         let code = print_expr(&mut printer, &clause.expr).code;
         let test = |fallback: bool| {
@@ -266,9 +282,19 @@ fn write_clauses(
         };
         match clause.effect {
             PolicyEffect::Forbid => {
+                forbids += 1;
                 w.open(format!("if {}", test(true)));
                 let message = clause.message.as_deref().unwrap_or("not permitted");
-                w.line(format!("return Err({}.to_string());", lit(message)));
+                if !ctx.tree.messages {
+                    w.line(format!("return Err({}.to_string());", lit(message)));
+                } else if clause.message.is_some() {
+                    w.line(format!(
+                        "return Err(vr::Denied::forbid({forbids}, {}));",
+                        lit(message)
+                    ));
+                } else {
+                    w.line("return Err(vr::Denied::not_permitted());");
+                }
                 w.close();
             }
             PolicyEffect::Permit => permits.push(test(false)),
@@ -285,14 +311,14 @@ fn write_clauses(
         });
     }
     if permits.is_empty() {
-        w.line("Err(\"not permitted\".to_string())");
+        w.line(not_permitted);
         return;
     }
     w.open(format!("if {}", permits.join(" || ")));
     w.line("Ok(())");
     w.close_with("} else {");
     w.indent();
-    w.line("Err(\"not permitted\".to_string())");
+    w.line(not_permitted);
     w.close();
 }
 

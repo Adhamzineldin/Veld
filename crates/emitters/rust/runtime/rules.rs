@@ -588,6 +588,20 @@ pub fn denial(verdict: Res<Result<(), String>>) -> Option<String> {
         Err(_) => Some("not permitted".to_string()),
     }
 }
+// @if messages
+
+impl Violation {
+    /// The violation with the key of its message (`spec/platform.md` section 22); `None` leaves it
+    /// as it is.
+    #[must_use]
+    pub fn with_key(mut self, key: Option<&str>) -> Self {
+        if let Some(key) = key {
+            self.message_key = Some(key.to_string());
+        }
+        self
+    }
+}
+// @end
 // #endif
 // #if flags
 
@@ -719,6 +733,45 @@ pub fn system_now_ms() -> i64 {
         Err(e) => i64::try_from(e.duration().as_millis()).map_or(i64::MIN, |n| -n),
     }
 }
+// @if messages
+
+/// What a policy that denies says: its message, and which `forbid` denied (`spec/platform.md`
+/// section 22). The key of the answer comes from the clause, never from the text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Denied {
+    /// The message of the denial: the text of the `forbid`, or `not permitted`.
+    pub message: String,
+    /// The number of the `forbid` that denied, counting every `forbid` of the policy from 1;
+    /// `None` when the denial has no `forbid` with a message (a `permit` that did not hold, a
+    /// `forbid` without a message, an argument that could not be evaluated).
+    pub forbid: Option<usize>,
+}
+
+impl Denied {
+    /// The denial of the `forbid` number `n` (from 1), which has `message`.
+    #[must_use]
+    pub fn forbid(n: usize, message: &str) -> Self {
+        Denied { message: message.to_string(), forbid: Some(n) }
+    }
+
+    /// The denial that no `forbid` with a message explains.
+    #[must_use]
+    pub fn not_permitted() -> Self {
+        Denied { message: "not permitted".to_string(), forbid: None }
+    }
+}
+
+/// The denial of a verdict: `None` when the policy permits. A policy whose arguments could not be
+/// evaluated denies (it fails closed) with `not permitted`.
+#[must_use]
+pub fn denial_of(verdict: Res<Result<(), Denied>>) -> Option<Denied> {
+    match verdict {
+        Ok(Ok(())) => None,
+        Ok(Err(denied)) => Some(denied),
+        Err(_) => Some(Denied::not_permitted()),
+    }
+}
+// @end
 // #endif
 /// A `decimal` field or literal.
 pub fn dec(text: &str) -> Res<Decimal> {
