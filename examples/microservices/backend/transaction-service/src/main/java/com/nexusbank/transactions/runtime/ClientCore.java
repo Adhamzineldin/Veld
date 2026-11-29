@@ -116,10 +116,10 @@ public final class ClientCore {
     try {
       return http.send(request, handler);
     } catch (IOException e) {
-      throw new VeldTransportError(ep.method() + " " + request.uri().getRawPath() + " failed", e);
+      throw new VeldTransportError(ep.method() + " " + ep.path() + " failed", e);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      throw new VeldTransportError(ep.method() + " " + request.uri().getRawPath() + " was interrupted", e);
+      throw new VeldTransportError(ep.method() + " " + ep.path() + " was interrupted", e);
     }
   }
 
@@ -131,7 +131,7 @@ public final class ClientCore {
     try {
       return URI.create(base + pathAndQuery);
     } catch (IllegalArgumentException e) {
-      throw new VeldTransportError("invalid request URL " + base + pathAndQuery, e);
+      throw new VeldTransportError("invalid request URL", e);
     }
   }
 
