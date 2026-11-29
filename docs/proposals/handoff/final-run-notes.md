@@ -38,3 +38,6 @@ Things known to need attention when the whole suite runs, collected from the age
 - Registry e2e tests run against a PostgreSQL container with `VELD_PG_URL` (`registry/README.md`).
 - The Node RabbitMQ broker row hung once (1 h 40 min, 29 Nov, inside a whole-workspace run with brokers): never reproduced in about 20 tries; the broker saw no connection in that window. Every broker program now has a 10-minute kill and per-step limits, so a repeat fails with the step it was in.
 - Rust: audit output mode with a derived field that failed evaluated rules against the stand-in of `from_wire`: fixed (5baa72bc), with audit/off tests in all three targets.
+
+## NEEDS TO BE DONE ASAP (owner, 30 Nov 2026)
+- Rust per-item skip of an absent derived field (spec/targets/rust.md ~357), and the malformed/shape dead-letter rows of the cross-language broker test. Details in `docs/proposals/rules-and-events-status.md`, section "NEEDS TO BE DONE ASAP".
