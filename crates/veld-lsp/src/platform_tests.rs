@@ -66,7 +66,8 @@ fn every_annotation_of_the_platform_says_what_it_does() {
         ("@audited\nservice", "audited", "audit log"),
         ("name: string @pii", "pii", "personal data"),
         ("password: string @secret", "secret", "holds a secret"),
-        ("tenantId: uuid @tenant", "tenant", "owns the value"),
+        // The context starts at the annotation: `tenantId` holds the word `tenant` too.
+        ("@tenant", "tenant", "owns the value"),
         ("@retain(days(30)", "retain", "deletes it or anonymizes"),
         ("@visible(when:", "visible", "fails closed"),
     ] {
