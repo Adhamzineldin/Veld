@@ -10,7 +10,8 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 use veld_codegen::{CodeWriter, FileSet, GenDiagnostic, GenRequest, Role};
 use veld_ir::{
-    Endpoint, Expr, ExprKind, Ir, Root, Saga, SagaCall, SagaValue, Service, ServiceId, Type,
+    Endpoint, Expr, ExprKind, ExprType, Ir, Root, Saga, SagaCall, SagaValue, Service, ServiceId,
+    Type,
 };
 
 use crate::client::client_mod;
@@ -463,6 +464,13 @@ fn value_code(
     target: &Type,
 ) -> Result<String, String> {
     match value {
+        SagaValue::Expr(e) if matches!(e.t, ExprType::Duration) => {
+            // A `duration` has no value in a request of this target (`spec/platform.md` 18.1 item 13).
+            Err(
+                "an argument that is a duration is not supported by the `rust` generator"
+                    .to_string(),
+            )
+        }
         SagaValue::Expr(e) => saga_expr(ctx, scope.clone(), e, target),
         SagaValue::Object { object } => {
             let Type::Decl(id) = target else {

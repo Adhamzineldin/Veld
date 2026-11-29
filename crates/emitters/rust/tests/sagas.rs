@@ -269,6 +269,51 @@ fn a_server_needs_the_option_and_the_message_names_it() {
     Rust.generate_dyn(&consumer, &plain).unwrap();
 }
 
+/// Makes the first expression of an argument a `duration`: no parameter or field of a contract has
+/// that type, so the IR of a contract cannot hold one (the compiler refuses it with `E1201`), but
+/// the generator must still refuse it rather than emit a value it cannot send.
+fn make_a_duration(value: &mut veld_ir::SagaValue) -> bool {
+    match value {
+        veld_ir::SagaValue::Expr(e) => {
+            e.t = veld_ir::ExprType::Duration;
+            true
+        }
+        veld_ir::SagaValue::Object { object } => {
+            object.iter_mut().any(|f| make_a_duration(&mut f.value))
+        }
+    }
+}
+
+/// An argument that is a `duration` is `E0801`, never emitted (`spec/platform.md` 18.1 item 13).
+#[test]
+fn a_duration_argument_is_e0801() {
+    let mut ir = checkout_ir();
+    let poisoned = ir
+        .services
+        .iter_mut()
+        .flat_map(|s| s.endpoints.iter_mut())
+        .filter_map(|e| e.saga.as_mut())
+        .flat_map(|saga| saga.steps.iter_mut())
+        .flat_map(|step| step.call.args.iter_mut())
+        .any(|a| make_a_duration(&mut a.value));
+    assert!(poisoned);
+    let req = GenRequest {
+        ir: &ir,
+        role: Role::Server,
+        services: vec![service_id(&ir, "Checkout")],
+        consumes: vec![],
+        framework: None,
+    };
+    let options =
+        veld_codegen::with_target_name(&json!({ "sagas": "experimental" }), "checkout-server");
+    let err = Rust.generate_dyn(&req, &options).unwrap_err();
+    assert!(
+        err.iter()
+            .any(|d| d.code == "E0801" && d.message.contains("duration")),
+        "{err:?}"
+    );
+}
+
 /// What generating `shop.veld` with a tenant-scoped answer says.
 fn tenant_attempt() -> String {
     let text = std::fs::read_to_string(repo_root().join(SHOP))
