@@ -2,16 +2,22 @@
 //! `tests/toolchain/contract/rust_align/flags_tenant.veld`: the text the tenant check compares (a
 //! `uuid` in lower case), absent for a caller without a tenant and for an endpoint without auth.
 //!
+//! And a request refused at step 4 for its idempotency key reads no flag, evaluates no flagged
+//! invariant of its body and reports nothing to the hook; the same body with a good key does.
+//!
 //! Prints `flags tenant ok`.
 
 use std::sync::{Arc, Mutex};
 
 use rooms_server::rooms::rooms::{Notice, Room, User};
 use rooms_server::rooms::rooms_server::{
-    BookRoomFacts, BookRoomRequest, PeekNoticeFacts, PeekNoticeRequest, RoomsFactLoaders, RoomsHandler, RoomsHooks, RoomsService,
+    BookRoomFacts, BookRoomRequest, BookStayRequest, PeekNoticeFacts, PeekNoticeRequest, RoomsFactLoaders, RoomsHandler, RoomsHooks,
+    RoomsService,
 };
 use rooms_server::veld::Error;
 use rooms_server::veld::flags::{FlagContext, FlagProvider};
+use rooms_server::veld::idempotency::MemoryIdempotencyStore;
+use rooms_server::veld::rules::RuleEvent;
 use rooms_server::veld::server::RequestContext;
 
 const ID: &str = "00000000-0000-4000-8000-000000000001";
@@ -33,6 +39,9 @@ impl FlagProvider for Provider {
 
 struct World {
     provider: Provider,
+    store: MemoryIdempotencyStore,
+    /// What the hook heard of violated rules.
+    events: Mutex<Vec<RuleEvent>>,
 }
 
 struct Impl;
@@ -40,6 +49,10 @@ struct Impl;
 impl RoomsService for Impl {
     async fn book_room(&self, _r: BookRoomRequest, facts: BookRoomFacts, _c: &RequestContext) -> Result<Room, Error> {
         Ok(facts.room)
+    }
+
+    async fn book_stay(&self, _r: BookStayRequest, _c: &RequestContext) -> Result<(), Error> {
+        Ok(())
     }
 
     async fn peek_notice(&self, _r: PeekNoticeRequest, facts: PeekNoticeFacts, _c: &RequestContext) -> Result<Notice, Error> {
@@ -63,9 +76,18 @@ struct Hooks(Arc<World>);
 
 impl RoomsHooks for Hooks {
     type Flags = Provider;
+    type IdempotencyStore = MemoryIdempotencyStore;
 
     fn flags(&self) -> &Provider {
         &self.0.provider
+    }
+
+    fn idempotency_store(&self) -> &MemoryIdempotencyStore {
+        &self.0.store
+    }
+
+    fn on_rule_violation(&self, event: &RuleEvent) {
+        self.0.events.lock().unwrap().push(event.clone());
     }
 
     async fn auth_bearer<'a>(&'a self, token: &'a str, _ctx: &'a RequestContext) -> Option<User> {
@@ -87,7 +109,7 @@ async fn post(base: &str, route: &str, token: Option<&str>) -> u16 {
 
 #[tokio::main]
 async fn main() {
-    let w = Arc::new(World { provider: Provider::default() });
+    let w = Arc::new(World { provider: Provider::default(), store: MemoryIdempotencyStore::new(), events: Mutex::new(Vec::new()) });
     let handler = RoomsHandler::create(Impl, Hooks(w.clone()), Loaders, None).unwrap();
     let router = rooms_server::adapters::axum::router(handler);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -103,5 +125,33 @@ async fn main() {
     assert_eq!(seen(&w), [None], "no tenant: none in the context");
     assert_eq!(post(&base, "peek", None).await, 200);
     assert_eq!(seen(&w), [None], "an endpoint without auth has no caller");
+
+    // A request that step 4 refuses for its key: no flag is read, the flagged invariant is not evaluated
+    // (nothing was read for it), nothing reaches the hook, and the answer has the issue of the header only.
+    let stay = |key: &'static str| {
+        let url = format!("{base}/rooms/stay");
+        async move {
+            let response = reqwest::Client::new()
+                .post(url)
+                .header("content-type", "application/json")
+                .header("idempotency-key", key)
+                .body(r#"{"guests":9}"#)
+                .send()
+                .await
+                .unwrap();
+            let status = response.status().as_u16();
+            (status, serde_json::from_str::<serde_json::Value>(&response.text().await.unwrap()).unwrap_or_default())
+        }
+    };
+    let (status, doc) = stay("bad key").await;
+    assert_eq!(status, 422, "{doc}");
+    assert!(doc.get("violations").is_none(), "the issue of the key only: {doc}");
+    assert!(seen(&w).is_empty(), "no flag was read for a request that step 4 refused");
+    assert!(w.events.lock().unwrap().is_empty(), "nothing reached the hook");
+    // The same body with a good key: the flag is read, its invariant is on, and it is violated.
+    let (status, doc) = stay("a-good-key").await;
+    assert_eq!(status, 422, "{doc}");
+    assert_eq!(doc["violations"].as_array().map(Vec::len), Some(1), "{doc}");
+    assert_eq!(seen(&w), [None], "read once, for a caller with no tenant");
     println!("flags tenant ok");
 }

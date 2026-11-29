@@ -637,6 +637,13 @@ impl FlagView {
         self.readings.insert(name.to_string(), reading);
     }
 
+    /// Whether nothing was read: the view of a request that never reached a flag provider (step 4
+    /// refused it) or of an endpoint that reaches no flag.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.readings.is_empty()
+    }
+
     /// The reading of a flag, when there is one.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<Reading> {
@@ -685,10 +692,12 @@ pub fn with_view<T>(view: Option<&FlagView>, body: impl FnOnce() -> T) -> T {
 /// inside one (they are synchronous: never hold it across an `.await`).
 pub struct Window(Option<FlagView>);
 
-/// Puts `view` in force until the returned guard is dropped; the previous view is put back.
+/// Puts `view` in force until the returned guard is dropped; the previous view is put back. A view with
+/// no reading is no view: a flagged invariant is then not evaluated, as in a client's local check, which
+/// is what a request that step 4 refused needs (nothing was read for it).
 #[must_use]
 pub fn enter(view: &FlagView) -> Window {
-    Window(VIEW.with(|v| v.replace(Some(view.clone()))))
+    Window(VIEW.with(|v| v.replace((!view.is_empty()).then(|| view.clone()))))
 }
 
 impl Drop for Window {
