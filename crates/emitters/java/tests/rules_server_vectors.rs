@@ -261,11 +261,22 @@ fn a_derived_field_that_fails_under_audit_and_off_on_the_java_server() {
         assert_eq!(line["status"], 200, "{what}: {line}");
         // The driver puts a note in front of the body.
         let text = line["body"].as_str().unwrap();
-        let body: serde_json::Value = serde_json::from_str(&text[text.find('{').unwrap()..]).unwrap();
-        let absent = if case.value["n"] == 0 { "ratio" } else { "next" };
-        assert!(body.get(absent).is_none(), "{what}: `{absent}` is absent: {body}");
+        let body: serde_json::Value =
+            serde_json::from_str(&text[text.find('{').unwrap()..]).unwrap();
+        let absent = if case.value["n"] == 0 {
+            "ratio"
+        } else {
+            "next"
+        };
+        assert!(
+            body.get(absent).is_none(),
+            "{what}: `{absent}` is absent: {body}"
+        );
         assert_eq!(body["n"], case.value["n"], "{what}: the rest is sent");
-        assert!(line["violations"].as_array().unwrap().is_empty(), "{what}: nothing rejected");
+        assert!(
+            line["violations"].as_array().unwrap().is_empty(),
+            "{what}: nothing rejected"
+        );
         if audit {
             let mut wanted = case.clone();
             wanted.audited = case.expect.clone();
@@ -273,7 +284,10 @@ fn a_derived_field_that_fails_under_audit_and_off_on_the_java_server() {
             let produced: Vec<Produced> = serde_json::from_value(line["audited"].clone()).unwrap();
             compare_produced_audited(&wanted, &produced).unwrap_or_else(|m| panic!("{what}: {m}"));
         } else {
-            assert!(line["audited"].as_array().unwrap().is_empty(), "{what}: nothing reported");
+            assert!(
+                line["audited"].as_array().unwrap().is_empty(),
+                "{what}: nothing reported"
+            );
         }
     }
 }

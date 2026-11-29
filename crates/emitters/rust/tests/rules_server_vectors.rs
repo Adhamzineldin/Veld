@@ -415,12 +415,19 @@ fn a_derived_field_that_fails_under_audit_and_off_on_the_rust_server() {
     if lock.exists() {
         std::fs::copy(&lock, ws.join("Cargo.lock")).unwrap();
     }
-    run_ok(&mut cargo(&ws, &["build", "--workspace", "--bins"]), "cargo build");
-    let cases: Vec<Case> = load_cases(&std::fs::read_to_string(core_dir().join("derived.json")).unwrap())
-        .unwrap()
-        .into_iter()
-        .filter(|c| c.name.starts_with("a division by zero leaves") || c.name.starts_with("an overflow leaves"))
-        .collect();
+    run_ok(
+        &mut cargo(&ws, &["build", "--workspace", "--bins"]),
+        "cargo build",
+    );
+    let cases: Vec<Case> =
+        load_cases(&std::fs::read_to_string(core_dir().join("derived.json")).unwrap())
+            .unwrap()
+            .into_iter()
+            .filter(|c| {
+                c.name.starts_with("a division by zero leaves")
+                    || c.name.starts_with("an overflow leaves")
+            })
+            .collect();
     assert_eq!(cases.len(), 2);
     let mut input = Vec::new();
     for c in &cases {
@@ -433,29 +440,62 @@ fn a_derived_field_that_fails_under_audit_and_off_on_the_rust_server() {
     let out = run_ok(
         &mut cargo(
             &ws,
-            &["run", "-q", "-p", "svec-derived", "--bin", "svectors_derived", "--", &file.to_string_lossy()],
+            &[
+                "run",
+                "-q",
+                "-p",
+                "svec-derived",
+                "--bin",
+                "svectors_derived",
+                "--",
+                &file.to_string_lossy(),
+            ],
         ),
         "audit run",
     );
-    let lines: Vec<serde_json::Value> = out.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let lines: Vec<serde_json::Value> = out
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
     assert_eq!(lines.len(), input.len());
     for (i, line) in lines.iter().enumerate() {
         let case = &cases[i / 2];
         let audit = i % 2 == 0;
         assert_eq!(line["status"], 200, "{}: {line}", case.name);
         let body: serde_json::Value = serde_json::from_str(line["body"].as_str().unwrap()).unwrap();
-        let absent = if case.value["n"] == 0 { "ratio" } else { "next" };
-        assert!(body.get(absent).is_none(), "{}: `{absent}` is absent: {body}", case.name);
-        assert_eq!(body["n"], case.value["n"], "{}: the rest is sent", case.name);
-        assert!(line["violations"].as_array().unwrap().is_empty(), "{}: nothing rejected", case.name);
+        let absent = if case.value["n"] == 0 {
+            "ratio"
+        } else {
+            "next"
+        };
+        assert!(
+            body.get(absent).is_none(),
+            "{}: `{absent}` is absent: {body}",
+            case.name
+        );
+        assert_eq!(
+            body["n"], case.value["n"],
+            "{}: the rest is sent",
+            case.name
+        );
+        assert!(
+            line["violations"].as_array().unwrap().is_empty(),
+            "{}: nothing rejected",
+            case.name
+        );
         if audit {
             let mut wanted = case.clone();
             wanted.audited = case.expect.clone();
             wanted.expect.clear();
             let produced: Vec<Produced> = serde_json::from_value(line["audited"].clone()).unwrap();
-            compare_produced_audited(&wanted, &produced).unwrap_or_else(|m| panic!("{} (audit): {m}", case.name));
+            compare_produced_audited(&wanted, &produced)
+                .unwrap_or_else(|m| panic!("{} (audit): {m}", case.name));
         } else {
-            assert!(line["audited"].as_array().unwrap().is_empty(), "{} (off): nothing reported", case.name);
+            assert!(
+                line["audited"].as_array().unwrap().is_empty(),
+                "{} (off): nothing reported",
+                case.name
+            );
         }
     }
 }

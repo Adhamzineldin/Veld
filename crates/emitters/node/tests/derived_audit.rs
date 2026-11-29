@@ -52,7 +52,10 @@ fn run_edition(tsc: &std::path::Path, edition: &str, target: &str) {
         packages: vec![PackageInput {
             name: "t".into(),
             kind: PackageKind::Service,
-            files: vec![SourceFile { path: "vectors.veld".into(), text }],
+            files: vec![SourceFile {
+                path: "vectors.veld".into(),
+                text,
+            }],
             base_url: None,
         }],
         consumes: BTreeMap::new(),
@@ -62,7 +65,10 @@ fn run_edition(tsc: &std::path::Path, edition: &str, target: &str) {
     let cases: Vec<Case> = load_cases(&std::fs::read_to_string(core.join("derived.json")).unwrap())
         .unwrap()
         .into_iter()
-        .filter(|c| c.name.starts_with("a division by zero leaves") || c.name.starts_with("an overflow leaves"))
+        .filter(|c| {
+            c.name.starts_with("a division by zero leaves")
+                || c.name.starts_with("an overflow leaves")
+        })
         .collect();
     assert_eq!(cases.len(), 2);
 
@@ -117,14 +123,22 @@ fn run_edition(tsc: &std::path::Path, edition: &str, target: &str) {
         }
     }
     let file = dir.join("cases.json");
-    std::fs::write(&file, serde_json::to_string(&json!({ "cases": input })).unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        serde_json::to_string(&json!({ "cases": input })).unwrap(),
+    )
+    .unwrap();
     let out = Command::new("node")
         .arg("out/rules_vectors_server.js")
         .arg(&file)
         .current_dir(dir)
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let lines: Vec<Line> = String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{l}: {e}")))
@@ -132,19 +146,31 @@ fn run_edition(tsc: &std::path::Path, edition: &str, target: &str) {
     assert_eq!(lines.len(), input.len());
     for (i, line) in lines.iter().enumerate() {
         let case = &cases[i / 2];
-        let what = format!("{} ({edition}, {})", case.name, if i % 2 == 0 { "audit" } else { "off" });
+        let what = format!(
+            "{} ({edition}, {})",
+            case.name,
+            if i % 2 == 0 { "audit" } else { "off" }
+        );
         assert!(line.error.is_none(), "{what}: {:?}", line.error);
         assert_eq!(line.status, 200, "{what}");
         let body: serde_json::Value = serde_json::from_str(line.body.as_deref().unwrap()).unwrap();
-        let absent = if case.value["n"] == 0 { "ratio" } else { "next" };
-        assert!(body.get(absent).is_none(), "{what}: `{absent}` is absent: {body}");
+        let absent = if case.value["n"] == 0 {
+            "ratio"
+        } else {
+            "next"
+        };
+        assert!(
+            body.get(absent).is_none(),
+            "{what}: `{absent}` is absent: {body}"
+        );
         assert_eq!(body["n"], case.value["n"], "{what}: the rest is sent");
         assert!(line.violations.is_empty(), "{what}: nothing rejected");
         if i % 2 == 0 {
             let mut wanted = case.clone();
             wanted.audited = case.expect.clone();
             wanted.expect.clear();
-            compare_produced_audited(&wanted, &line.audited).unwrap_or_else(|m| panic!("{what}: {m}"));
+            compare_produced_audited(&wanted, &line.audited)
+                .unwrap_or_else(|m| panic!("{what}: {m}"));
         } else {
             assert!(line.audited.is_empty(), "{what}: nothing reported");
         }
