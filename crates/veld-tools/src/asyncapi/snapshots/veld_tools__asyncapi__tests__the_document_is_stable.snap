@@ -1,0 +1,310 @@
+---
+source: crates/veld-tools/src/asyncapi/tests.rs
+expression: "serde_json::to_string_pretty(&doc()).unwrap()"
+---
+{
+  "asyncapi": "3.0.0",
+  "info": {
+    "title": "Bookings, Notifications",
+    "version": "1.0.0"
+  },
+  "defaultContentType": "application/cloudevents+json; charset=UTF-8",
+  "channels": {
+    "app_app.Audit": {
+      "address": "app.Audit",
+      "messages": {
+        "app.BookingPaid": {
+          "name": "BookingPaid",
+          "summary": "Published when a booking is paid.",
+          "contentType": "application/cloudevents+json; charset=UTF-8",
+          "payload": {
+            "schemaFormat": "application/schema+json;version=draft-07",
+            "schema": {
+              "type": "object",
+              "required": [
+                "specversion",
+                "id",
+                "source",
+                "type",
+                "time",
+                "datacontenttype",
+                "data"
+              ],
+              "properties": {
+                "specversion": {
+                  "const": "1.0"
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "source": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "description": "the declaration signature of the event"
+                },
+                "subject": {
+                  "type": "string",
+                  "description": "the key text of the channel"
+                },
+                "time": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "datacontenttype": {
+                  "const": "application/json"
+                },
+                "veldrules": {
+                  "type": "string",
+                  "description": "the rules digest of the event, when it has one"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/app.BookingPaid"
+                }
+              }
+            }
+          },
+          "x-veld-signature": "veld:app/BookingPaid@c729cc533542bb6b",
+          "x-veld-rules-digest": "c5b793118fc28fd3"
+        }
+      }
+    },
+    "app_app.BookingEvents": {
+      "address": "shop.bookings.v1",
+      "messages": {
+        "app.BookingCancelled": {
+          "name": "BookingCancelled",
+          "contentType": "application/cloudevents+json; charset=UTF-8",
+          "payload": {
+            "schemaFormat": "application/schema+json;version=draft-07",
+            "schema": {
+              "type": "object",
+              "required": [
+                "specversion",
+                "id",
+                "source",
+                "type",
+                "time",
+                "datacontenttype",
+                "subject",
+                "data"
+              ],
+              "properties": {
+                "specversion": {
+                  "const": "1.0"
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "source": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "description": "the declaration signature of the event"
+                },
+                "subject": {
+                  "type": "string",
+                  "description": "the key text of the channel"
+                },
+                "time": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "datacontenttype": {
+                  "const": "application/json"
+                },
+                "veldrules": {
+                  "type": "string",
+                  "description": "the rules digest of the event, when it has one"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/app.BookingCancelled"
+                }
+              }
+            }
+          },
+          "x-veld-signature": "veld:app/BookingCancelled@95b18aedb0e651ee"
+        },
+        "app.BookingPaid": {
+          "name": "BookingPaid",
+          "summary": "Published when a booking is paid.",
+          "contentType": "application/cloudevents+json; charset=UTF-8",
+          "payload": {
+            "schemaFormat": "application/schema+json;version=draft-07",
+            "schema": {
+              "type": "object",
+              "required": [
+                "specversion",
+                "id",
+                "source",
+                "type",
+                "time",
+                "datacontenttype",
+                "subject",
+                "data"
+              ],
+              "properties": {
+                "specversion": {
+                  "const": "1.0"
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "source": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "description": "the declaration signature of the event"
+                },
+                "subject": {
+                  "type": "string",
+                  "description": "the key text of the channel"
+                },
+                "time": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "datacontenttype": {
+                  "const": "application/json"
+                },
+                "veldrules": {
+                  "type": "string",
+                  "description": "the rules digest of the event, when it has one"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/app.BookingPaid"
+                }
+              }
+            }
+          },
+          "x-veld-signature": "veld:app/BookingPaid@c729cc533542bb6b",
+          "x-veld-rules-digest": "c5b793118fc28fd3"
+        }
+      },
+      "x-veld-key": {
+        "name": "bookingId",
+        "wire": "bookingId",
+        "type": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "x-veld-retry": {
+        "max": 3,
+        "backoff": "exponential"
+      },
+      "x-veld-dead-letter": {
+        "topic": "shop.bookings.v1.dlq"
+      },
+      "x-veld-ordered": true
+    }
+  },
+  "operations": {
+    "app.Bookings.publish.app_app.Audit": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/app_app.Audit"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/app_app.Audit/messages/app.BookingPaid"
+        }
+      ],
+      "x-veld-source": "veld:app/Bookings"
+    },
+    "app.Bookings.publish.app_app.BookingEvents": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/app_app.BookingEvents"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/app_app.BookingEvents/messages/app.BookingCancelled"
+        },
+        {
+          "$ref": "#/channels/app_app.BookingEvents/messages/app.BookingPaid"
+        }
+      ],
+      "x-veld-source": "veld:app/Bookings"
+    },
+    "app.Notifications.subscribe.app_app.BookingEvents": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/app_app.BookingEvents"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/app_app.BookingEvents/messages/app.BookingPaid"
+        }
+      ],
+      "x-veld-group": "notifications",
+      "x-veld-handlers": {
+        "app.BookingPaid": "sendReceipt"
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "app.BookingCancelled": {
+        "type": "object",
+        "properties": {
+          "bookingId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "bookingId"
+        ],
+        "x-veld-sig": "veld:app/BookingCancelled@95b18aedb0e651ee"
+      },
+      "app.BookingPaid": {
+        "type": "object",
+        "properties": {
+          "bookingId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "type": "string",
+            "format": "decimal"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/app.Reason"
+          }
+        },
+        "required": [
+          "bookingId",
+          "amount"
+        ],
+        "description": "Published when a booking is paid.",
+        "x-veld-sig": "veld:app/BookingPaid@c729cc533542bb6b",
+        "x-veld-rules": [
+          {
+            "name": "positive",
+            "id": "veld:app/BookingPaid.positive@96bf79c3c3e07d56",
+            "fields": [
+              "amount"
+            ],
+            "expression": "amount > 0"
+          }
+        ]
+      },
+      "app.Reason": {
+        "type": "string",
+        "enum": [
+          "guest",
+          "hotel"
+        ],
+        "x-veld-sig": "veld:app/Reason@fd4abe23774395c5"
+      }
+    }
+  },
+  "x-veld-ir-version": "1.1"
+}
