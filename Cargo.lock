@@ -1591,6 +1591,7 @@ dependencies = [
  "veld-compiler",
  "veld-emit-conformance",
  "veld-emit-node",
+ "veld-emit-rust",
  "veld-emit-typescript",
  "veld-ir",
  "veld-project",

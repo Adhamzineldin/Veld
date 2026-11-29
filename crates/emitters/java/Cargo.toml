@@ -16,6 +16,7 @@ serde.workspace = true
 veld-compiler.workspace = true
 veld-project.workspace = true
 veld-emit-node.workspace = true
+veld-emit-rust.workspace = true
 veld-emit-typescript.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
