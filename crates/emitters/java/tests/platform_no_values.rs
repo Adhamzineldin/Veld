@@ -20,7 +20,7 @@ fn no_message_of_the_server_or_the_client_repeats_a_value() {
     if !require_javac("no_message_of_the_server_or_the_client_repeats_a_value") {
         return;
     }
-    let ir = compile_path(CONTRACT, "bookings");
+    let ir = compile_module(CONTRACT, "bookings");
     let server = generate(&ir, Role::Server, "gen.b", &json!({}));
     let client = generate(&ir, Role::Client, "gen.c", &json!({}));
     run_driver(&[&server, &client], "NoValues", &[], &[]);
@@ -32,7 +32,7 @@ fn no_message_of_the_events_runtime_repeats_a_value() {
     if !require_javac("no_message_of_the_events_runtime_repeats_a_value") {
         return;
     }
-    let ir = compile_path(EVENTS, "events");
+    let ir = compile_module(EVENTS, "events");
     let server = generate(&ir, Role::Server, "gen.b", &json!({}));
     run_driver(&[&server], "NoValuesEvents", &[], &[]);
 }
