@@ -220,6 +220,7 @@ fn dispatch(w: &mut CodeWriter, ctx: &Ctx<'_, '_>, svc: &Service, name: &str) {
         "impl<S: {name}Service, H: {name}Hooks> Endpoints for {name}TestDispatch<S, H>"
     ));
     delegates(w);
+    unrouted_sagas(w, svc);
     conditional(w, ctx, svc);
     audited(w, ctx, svc);
     emitted(w, svc);
@@ -363,6 +364,18 @@ fn delegates(w: &mut CodeWriter) {
 
 /// `request_clock` of the test handler of a service that uses a feature of platform phase P1: the
 /// one reading of the request is `Veld-Test-Now`, else the system clock.
+/// The test handler does not serve a saga endpoint (`spec/platform.md` 18.1 item 13): it is not in
+/// its routes, so a request for it is no route (`404` through the adapter), not an `Internal`
+/// from a `call` that has no arm for it.
+fn unrouted_sagas(w: &mut CodeWriter, svc: &Service) {
+    if !crate::sagas::svc_has_sagas(svc) {
+        return;
+    }
+    w.open("fn routed(&self, endpoint: usize) -> bool");
+    w.line("!self.inner.saga_endpoint(endpoint)");
+    w.close().blank();
+}
+
 fn platform_clock(w: &mut CodeWriter, ctx: &Ctx<'_, '_>, svc: &Service) {
     if !crate::platform::svc_uses(ctx.tree.ir, svc) {
         return;

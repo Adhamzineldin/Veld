@@ -393,6 +393,7 @@ fn dispatch(w: &mut CodeWriter, tree: &Tree<'_>, svc: &Service, n: &Needs, typed
     let vis = if block::has_block(svc)
         || n.idempotency
         || n.caller
+        || n.sagas.is_some()
         || crate::flags::svc_reads_flags(tree, svc)
         || crate::platform::svc_uses(tree.ir, svc)
     {

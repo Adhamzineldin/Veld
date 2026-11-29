@@ -169,6 +169,16 @@ fn the_generated_names_are_the_ones_of_the_spec() {
     ] {
         assert!(files.get(path).is_some(), "{path}");
     }
+    // The test handler does not serve a saga endpoint: it is not in its routes.
+    let test = text(&files, "src/checkout/checkout_test_server.rs");
+    assert!(
+        test.contains("fn routed(&self, endpoint: usize) -> bool"),
+        "{test}"
+    );
+    assert!(
+        test.contains("!self.inner.saga_endpoint(endpoint)"),
+        "{test}"
+    );
     // A passed declared error is answered with the status the step answered (vector case 29), which
     // the pipeline would otherwise replace with the status of the saga's own declaration of it.
     assert!(text(&files, "src/veld/server.rs").contains("with_status(resp, answer.status)"));
@@ -427,6 +437,29 @@ fn the_saga_examples_hold_through_the_generated_orchestrator() {
         ("sagas-world-harness", "sagas-world-harness"),
         &["examples", file.to_str().unwrap()],
         "sagas examples: 14 cases",
+    );
+}
+
+/// The test handler (`testing = true`) of a server with sagas does not serve a saga endpoint: a
+/// request for one is no route, where it was answered `500 Internal` (`spec/platform.md` 18.1
+/// item 13). The generated server, with the test handler, is also linted.
+#[test]
+fn the_test_handler_does_not_serve_a_saga_endpoint() {
+    if !cargo_or_skip() {
+        return;
+    }
+    let files = server(&checkout_ir(), "Checkout", json!({ "testing": true }));
+    let ws = saga_workspace(
+        "sagas-test-handler-ws",
+        &[("server", &files)],
+        "sagas-world-harness",
+    );
+    build_lint_and_run(
+        &ws,
+        &["checkout-server"],
+        ("sagas-world-harness", "sagas-test-handler"),
+        &[],
+        "sagas test handler ok",
     );
 }
 
