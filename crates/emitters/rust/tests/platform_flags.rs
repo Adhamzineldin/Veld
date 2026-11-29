@@ -283,8 +283,7 @@ fn the_flag_vectors_pass_through_generated_rust() {
         ),
         "cargo clippy",
     );
-    let text =
-        std::fs::read_to_string(repo_root().join("tests/rules/core/flags.json")).unwrap();
+    let text = std::fs::read_to_string(repo_root().join("tests/rules/core/flags.json")).unwrap();
     let cases: Vec<Case> = load_cases(&text)
         .unwrap()
         .into_iter()

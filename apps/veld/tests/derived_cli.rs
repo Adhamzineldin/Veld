@@ -55,10 +55,7 @@ fn a_wrong_derived_value_in_a_pattern_fails_with_both_outcomes() {
 
 #[test]
 fn check_accepts_the_contracts_and_fmt_is_stable() {
-    for (group, name) in [
-        ("endpoints", "derived.veld"),
-        ("core", "derived.veld"),
-    ] {
+    for (group, name) in [("endpoints", "derived.veld"), ("core", "derived.veld")] {
         let tmp = project_with(&vectors(group, name));
         veld(tmp.path()).arg("check").assert().success();
         veld(tmp.path()).arg("fmt").assert().success();
