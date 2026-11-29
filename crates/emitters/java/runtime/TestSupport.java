@@ -462,8 +462,19 @@ public final class TestSupport {
     }
 
     @Override
+    public void publish(String topic, String key, byte[] bytes, ChannelOptions options) {
+      publish(topic, key, bytes);
+    }
+
+    @Override
     public Subscription subscribe(String topic, String group, Deliver deliver) {
       return memory.subscribe(topic, group, deliver);
+    }
+
+    /** The memory transport is already ordered, so an {@code @ordered} channel is served as it is. */
+    @Override
+    public Subscription subscribe(String topic, String group, Deliver deliver, ChannelOptions options) {
+      return memory.subscribe(topic, group, deliver, options);
     }
   }
 
