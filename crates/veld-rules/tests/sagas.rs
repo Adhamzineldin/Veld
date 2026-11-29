@@ -143,17 +143,22 @@ fn stopping_after_every_call_repeats_that_call_and_nothing_else() {
                 down_ms: 0,
             }];
             let run = run_with(&ir, c, script);
-            assert_eq!(
-                run.state.status, baseline.state.status,
-                "{} call {n}",
-                c.name
-            );
-            assert_eq!(
-                run.state.answer, baseline.state.answer,
-                "{} call {n}",
-                c.name
-            );
-            assert_eq!(run.compensated, baseline.compensated, "{} call {n}", c.name);
+            // A run with retries is timed (spec/platform.md section 18, point 6): the backoff
+            // starts again after a restart, so another attempt may fit in a window. Only a run
+            // in which every call answered at its first attempt must end where it ended.
+            if baseline.calls.iter().all(|k| k.attempt == 1) {
+                assert_eq!(
+                    run.state.status, baseline.state.status,
+                    "{} call {n}",
+                    c.name
+                );
+                assert_eq!(
+                    run.state.answer, baseline.state.answer,
+                    "{} call {n}",
+                    c.name
+                );
+                assert_eq!(run.compensated, baseline.compensated, "{} call {n}", c.name);
+            }
             assert_eq!(run.restarts, 1, "{} call {n}", c.name);
             // The call after the stop is the stopped call again, with the next attempt.
             let (before, again) = (&run.calls[n - 1], &run.calls[n]);
