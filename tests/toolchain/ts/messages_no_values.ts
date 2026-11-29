@@ -202,9 +202,13 @@ async function serverCases(): Promise<void> {
 
 async function clientCases(): Promise<void> {
   const calls: string[] = [];
+  // The client rejects locally only while the digest of the last response is its own (spec/rules.md
+  // section 9.7): the answers carry the digest the server sends.
+  const digest = (await send(probe(), 'digest', 'GET', '/probe/name/x')).headers['veld-rules'];
+  assert.ok(digest !== undefined, 'the server sends its rules digest');
   const answer = (status: number, body: string) => async (url: string): Promise<cli.veld.FetchResponse> => {
     calls.push(url);
-    return { status, text: async () => body };
+    return { status, text: async () => body, headers: { get: (n: string) => (n.toLowerCase() === 'veld-rules' ? digest : null) } };
   };
   const make = (fetch: cli.veld.FetchLike): cli.ProbeClient => new cli.ProbeClient({ baseUrl: 'http://probe.test', fetch, auth: { bearer: () => 'me' } });
   const refused = async (where: string, p: Promise<unknown>): Promise<unknown> => {
@@ -223,6 +227,8 @@ async function clientCases(): Promise<void> {
 
   // The local check: every issue of a body and the invariants.
   const client = make(answer(200, '{}'));
+  await client.byName({ name: 'x' }).catch(() => undefined); // the first response carries the digest
+  calls.length = 0;
   await refused('shape', client.shapes({ body: shape({ id: MARKER, name: MARKER, code: MARKER, count: MARKER, price: MARKER, status: MARKER, pay: { kind: MARKER } }) as never }));
   await refused('rule', client.shapes({ body: shape({ count: 3 }) as never }));
   await refused('rule that cannot be evaluated', client.shapes({ body: shape({ count: 4 }) as never }));
