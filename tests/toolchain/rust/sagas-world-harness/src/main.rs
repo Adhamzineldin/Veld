@@ -1,5 +1,5 @@
 //! The script cases of the sagas (`spec/platform.md` section 18) through the generated orchestrator
-//! of `tests/toolchain/contract/sagas/checkout.veld`: the 27 cases of
+//! of `tests/toolchain/contract/sagas/checkout.veld`: the 29 cases of
 //! `tests/rules/sagas/orchestrator.json` (`vectors`) and the 14 examples of
 //! `tests/rules/endpoints/sagas.veld.pending` as script cases made by
 //! `veld_rules::saga_example_case` (`examples`). The world is fake: a clock that moves only when
@@ -21,7 +21,7 @@ async fn main() {
     };
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let cases: Vec<Value> = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let want = if kind == "vectors" { 27 } else { 14 };
+    let want = if kind == "vectors" { 29 } else { 14 };
     assert_eq!(cases.len(), want, "the file holds {want} cases");
     let mut failures = Vec::new();
     for case in &cases {

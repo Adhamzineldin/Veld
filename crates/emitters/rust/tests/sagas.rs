@@ -130,7 +130,7 @@ fn the_generated_names_are_the_ones_of_the_spec() {
     assert!(!hooks.contains("IdempotencyStore"), "{hooks}");
     for dispatch in [
         "fn saga_endpoint(&self, endpoint: usize) -> bool",
-        "[0, 1, 2].contains(&endpoint)",
+        "[0, 1, 2, 3].contains(&endpoint)",
         "fn saga_start<'a>(",
     ] {
         assert!(module.contains(dispatch), "{dispatch}");
@@ -364,13 +364,10 @@ fn build_lint_and_run(
     assert!(out.contains(ok_line), "{out}");
 }
 
-/// Every one of the 27 script cases of `tests/rules/sagas/orchestrator.json` through the generated
+/// Every one of the 29 script cases of `tests/rules/sagas/orchestrator.json` through the generated
 /// orchestrator: the calls in order with their keys, arguments and virtual times, every saved
 /// status, the final state, the answer, the hook and the restarts. The generated clients are real;
 /// the transport under them answers by the script.
-///
-/// Case 12 of the vector file has a known error (its `step_statuses` lacks `confirm`, which is
-/// `pending`): this test reports it, and only it, until the file is corrected.
 #[test]
 fn the_script_vectors_hold_through_the_generated_orchestrator() {
     if !cargo_or_skip() {
@@ -388,7 +385,7 @@ fn the_script_vectors_hold_through_the_generated_orchestrator() {
         &["checkout-server"],
         ("sagas-world-harness", "sagas-world-harness"),
         &["vectors", repo_root().join(VECTORS).to_str().unwrap()],
-        "sagas vectors: 27 cases",
+        "sagas vectors: 29 cases",
     );
 }
 
