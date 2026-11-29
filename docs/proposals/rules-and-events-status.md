@@ -6,7 +6,7 @@ Branch `feat/rules-and-events`. The plan is `rules-and-events.md`; the normative
 
 > **29 Nov 2026: every feature of the queue is built and the whole suite passes.** The one full test run started at tag `run1-start`, and failures were fixed until none were left.
 >
-> The last run is at tag `run3-final` (`87ffcd0a`): `cargo test --workspace`, **3897 passed, 0 failed, 0 ignored, nothing skipped**. It ran with Kafka, RabbitMQ and PostgreSQL in docker (`VELD_KAFKA`, `VELD_RABBITMQ`, `VELD_PG_URL`, `VELD_REQUIRE_BROKERS=1`, `VELD_REQUIRE_TOOLCHAINS=1`, `VELD_REQUIRE_SOLVER=1`) and `INSTA_UPDATE=no`.
+> The last run is at tag `run5-final` (`e0e5d2a3`): `cargo test --workspace`, **3930 passed, 0 failed, 0 ignored**. Every skip site in the tests is behind a `VELD_REQUIRE_*` variable that the run set, so nothing was skipped. It ran with Kafka, RabbitMQ and PostgreSQL in docker (`VELD_KAFKA`, `VELD_RABBITMQ`, `VELD_PG_URL`, `VELD_REQUIRE_BROKERS=1`, `VELD_REQUIRE_TOOLCHAINS=1`, `VELD_REQUIRE_SOLVER=1`) and `INSTA_UPDATE=no`.
 >
 > The run found real bugs, all fixed with tests:
 > - the flag context lost the caller's tenant (Node, Java);
@@ -16,6 +16,21 @@ Branch `feat/rules-and-events`. The plan is `rules-and-events.md`; the normative
 > - a Node `allow` that cannot be decided let the call through;
 > - Rust derived fields that fail were mishandled in strict and in audit output;
 > - a missing Rust file header.
+>
+> Three independent checks of the fixes found more, also fixed with tests:
+> - Java's flag-tenant fix turned on tenancy and refused saga endpoints;
+> - `veld diff` misgraded an event field that becomes or stops being derived;
+> - saga arguments reported a nested wrong field twice;
+> - `--from-violation` accepted a wrong value inside a union arm or a page item;
+> - the LSP took a field `rule?:` for a statement;
+> - a declaration named like a generated class made Java and TypeScript emit code that does not compile (a bug from before the branch; now E0801 when a file sees both names);
+> - a flagged edge of an endpoint's transition was not counted as a use of flags.
+>
+> CI on PR #8 found two more that this machine could not show:
+> - the client jars were never fetched;
+> - two embedded templates (`*.in`, `*.tpl`) were checked out with CRLF on Windows, which changed every generated `runtime.ts` and Nest file there.
+>
+> Three tests that only failed on CI runners were made robust: a kill that did not reach a grandchild, the Maven home on Windows, and a latch race.
 >
 > Most other failures were tests written without being run. Each assertion change cites its spec section in the commit.
 >
