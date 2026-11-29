@@ -9,6 +9,7 @@ use veld_codegen::runtime_config::{
     missing_env, not_a_setting, not_a_url, not_an_object, not_in_list,
 };
 use veld_codegen::{CodeWriter, FileSet, GenDiagnostic, GenRequest, Role};
+use veld_ir::{Ir, ServiceId};
 
 use crate::tree::{FileCtx, Tree, java_path};
 use crate::util::{add_file, doc_comment, java_str, member_ident, unique};
@@ -142,6 +143,8 @@ fn setting_literal(s: &Setting, check: &str, list: &str) -> String {
 /// What `<Target>Clients` builds: one client per service of the runtime config.
 #[derive(Debug, Clone)]
 pub struct ClientRef {
+    /// The service.
+    pub id: ServiceId,
     /// The setting (`services.iam.url`) that gives the client its URL.
     pub path: String,
     /// The fully qualified name of the client class.
@@ -169,6 +172,7 @@ pub fn client_refs(
             };
             let tree = Tree::new(req.ir, &tree_base, runtime_package, vec![*sid]);
             out.push(ClientRef {
+                id: *sid,
                 path: s.path.clone(),
                 class: format!(
                     "{}.{}",
@@ -180,6 +184,22 @@ pub fn client_refs(
         }
     }
     out
+}
+
+/// The getter of each client of `<Target>Clients`, by service, in the order `<Target>Clients` has
+/// them (the same names as `write_clients` gives them).
+#[must_use]
+pub fn client_getters(ir: &Ir, model: &RuntimeModel) -> Vec<(ServiceId, String)> {
+    let mut ids = Vec::new();
+    let mut names = Vec::new();
+    for s in model.urls() {
+        let Some(service) = &s.service else { continue };
+        for sid in &service.ids {
+            ids.push(*sid);
+            names.push(member_ident(&ir.service(*sid).name));
+        }
+    }
+    ids.into_iter().zip(unique(names)).collect()
 }
 
 /// Adds `<Target>Runtime` and `<Target>Clients`.

@@ -298,9 +298,17 @@ fn write_create_body(
         }
         (Some(_) | None, _) => String::new(),
     };
-    w.line(format!(
-        "for ({endpoint} e : endpoints) {{ open.add({support}.endpoint(e{principal})); }}"
-    ));
+    if crate::sagas::service_has_sagas(svc) {
+        // The test handler has no orchestrator: it does not serve a saga endpoint.
+        let plan = fc.rt("SagaPlan");
+        w.line(format!(
+            "for ({endpoint} e : endpoints) {{ if (!(e.call() instanceof {plan})) {{ open.add({support}.endpoint(e{principal})); }} }}"
+        ));
+    } else {
+        w.line(format!(
+            "for ({endpoint} e : endpoints) {{ open.add({support}.endpoint(e{principal})); }}"
+        ));
+    }
     let std = std_sigs(fc);
     let conditions = if uses {
         format!("{base}Handler.conditions(), ")
@@ -395,7 +403,7 @@ fn write_stub(
     w.open(format!("Stub({service} delegate)"));
     w.line("this.delegate = delegate;");
     w.close();
-    for ep in &svc.endpoints {
+    for ep in svc.endpoints.iter().filter(|e| !crate::sagas::is_saga(e)) {
         w.blank();
         write_stub_method(w, fc, names, svc, ep, &ctx);
     }

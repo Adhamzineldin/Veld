@@ -150,11 +150,44 @@ fn java_generates_version_and_idempotency() {
     veld_emit_conformance::check_idempotency_is_generated(&Java).unwrap();
 }
 
-/// Sagas (`spec/platform.md` sections 17 and 18): until Java declares `sagas`, a contract with a
-/// `saga post` endpoint is refused with `E0801` at the endpoint, in every role.
+/// Sagas (`spec/platform.md` sections 17 and 18): the Java client needs nothing new and generates a
+/// contract with a saga; the server declares `sagas` and generates it only with the target option
+/// `sagas = "experimental"`.
 #[test]
-fn java_refuses_sagas() {
-    veld_emit_conformance::check_sagas_are_refused(&Java).unwrap();
+fn java_generates_sagas() {
+    let mut options = veld_emit_conformance::options();
+    options["sagas"] = serde_json::json!("experimental");
+    veld_emit_conformance::check_sagas_are_generated_with(&Java, &options).unwrap();
+}
+
+/// Without the option a server is refused with `E0801`, one diagnostic at the saga endpoint, and the
+/// message names the option; a value that is not `experimental` is `E0802`.
+#[test]
+fn java_refuses_a_saga_without_the_option_and_names_it() {
+    for (ir, line) in veld_emit_conformance::compiled_saga_contracts() {
+        let req = veld_codegen::GenRequest {
+            ir: &ir,
+            role: veld_codegen::Role::Server,
+            services: ir.services.iter().map(|s| s.id).collect(),
+            consumes: vec![],
+            framework: None,
+        };
+        let err = Java
+            .generate_dyn(&req, &veld_emit_conformance::options())
+            .unwrap_err();
+        assert_eq!(err.len(), 1, "{err:?}");
+        assert_eq!(err[0].code, "E0801");
+        assert!(
+            err[0].message.contains("sagas = \"experimental\""),
+            "{}",
+            err[0].message
+        );
+        assert_eq!(err[0].origin.as_ref().map(|o| o.line), Some(line));
+        let mut stable = veld_emit_conformance::options();
+        stable["sagas"] = serde_json::json!("stable");
+        let err = Java.generate_dyn(&req, &stable).unwrap_err();
+        assert_eq!(err[0].code, "E0802", "{err:?}");
+    }
 }
 
 #[test]

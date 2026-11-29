@@ -38,6 +38,7 @@ pub fn emit(files: &mut FileSet, tree: &Tree<'_>) -> Result<(), Vec<GenDiagnosti
             let mut refused = endpoint::refusals(svc);
             refused.extend(conditional::refusals(svc));
             refused.extend(crate::outbox::refusals(svc));
+            refused.extend(crate::sagas::refusals(tree, svc));
             if !refused.is_empty() {
                 return Err(refused);
             }
@@ -134,7 +135,13 @@ fn write_interface(
     );
     w.line("@SuppressWarnings(\"deprecation\")");
     w.open(format!("public interface {class}"));
-    for (i, ep) in svc.endpoints.iter().enumerate() {
+    // A saga endpoint has no method: the orchestrator answers it (`spec/targets/java.md` section 19).
+    for (i, ep) in svc
+        .endpoints
+        .iter()
+        .filter(|e| !crate::sagas::is_saga(e))
+        .enumerate()
+    {
         if i > 0 {
             w.blank();
         }
@@ -296,6 +303,7 @@ fn required_hooks(fc: &mut FileCtx<'_, '_>, svc: &Service) -> Vec<Hook> {
     let needs_flags = crate::flags::service_uses(fc.tree, svc);
     let needs_outbox = outbox::service_emits(svc);
     let needs_audit = crate::platform::service_audited(svc);
+    let needs_sagas = crate::sagas::service_has_sagas(svc);
     let params = unique(
         auth.iter()
             .map(|a| a.0.to_string())
@@ -305,6 +313,7 @@ fn required_hooks(fc: &mut FileCtx<'_, '_>, svc: &Service) -> Vec<Hook> {
             .chain(needs_outbox.then(|| "outbox".to_string()))
             .chain(needs_audit.then(|| "audit".to_string()))
             .chain(limit_ip.then(|| "address".to_string()))
+            .chain(needs_sagas.then(|| "sagas".to_string()))
             .collect(),
     );
     let principal = match (&svc.principal, fc.tree.policies, auth.is_empty()) {
@@ -417,6 +426,24 @@ fn required_hooks(fc: &mut FileCtx<'_, '_>, svc: &Service) -> Vec<Hook> {
             doc: "the address of the client of a request, as text, for the limits `by: ip` (only the application knows which proxy header to trust)"
                 .to_string(),
             iface: Vec::new(),
+        });
+    }
+    if needs_sagas {
+        let at = first
+            + usize::from(needs_store)
+            + usize::from(needs_caller)
+            + usize::from(needs_flags)
+            + usize::from(needs_outbox)
+            + usize::from(needs_audit)
+            + usize::from(limit_ip);
+        let param = params.get(at).cloned().unwrap_or_default();
+        out.push(Hook {
+            ty: crate::sagas::hooks_type(fc),
+            register: format!("builder.sagas({param});\nthis.sagas = {param};"),
+            doc: "the orchestrator of the sagas: where they live, the clients their steps go through (with the application's own credentials, never the caller's) and the hook of a saga that is stuck (`spec/platform.md` section 18)"
+                .to_string(),
+            iface: Vec::new(),
+            param,
         });
     }
     out
@@ -617,6 +644,12 @@ fn write_hooks(w: &mut CodeWriter, fc: &mut FileCtx<'_, '_>, svc: &Service, clas
     if let Some(clock) = &clock {
         w.line(format!("private {clock} clock = {clock}.systemUTC();"));
     }
+    if crate::sagas::service_has_sagas(svc) {
+        w.line(format!(
+            "private final {} sagas;",
+            crate::sagas::hooks_type(fc)
+        ));
+    }
     if outbox::service_emits(svc) {
         let (outbox_ty, events) = (fc.rt("Outbox"), fc.rt("Events"));
         w.line(format!("private final {outbox_ty} outbox;"));
@@ -647,6 +680,9 @@ fn write_hooks(w: &mut CodeWriter, fc: &mut FileCtx<'_, '_>, svc: &Service, clas
         }
     }
     for line in crate::platform::registrations(fc, svc) {
+        w.line(line);
+    }
+    for line in crate::sagas::registrations(fc, svc, conditional::hooks_needed(svc).0) {
         w.line(line);
     }
     for line in crate::messages::registrations(fc, svc) {
@@ -720,6 +756,13 @@ fn write_hooks(w: &mut CodeWriter, fc: &mut FileCtx<'_, '_>, svc: &Service, clas
         w.blank();
         w.open(format!("{clock} clock()"));
         w.line("return clock;");
+        w.close();
+        w.blank();
+    }
+    if crate::sagas::service_has_sagas(svc) {
+        w.line("/** The orchestrator of the sagas, for `resume` of the generated `Sagas` class of the service. */");
+        w.open(format!("{} sagas()", crate::sagas::hooks_type(fc)));
+        w.line("return sagas;");
         w.close();
         w.blank();
     }
@@ -1090,6 +1133,20 @@ fn write_endpoint(
     let middleware: Vec<String> = ep.middleware.iter().map(|m| java_str(m)).collect();
     let end = if last { ");" } else { "," };
     let method = method_name(ep);
+    if crate::sagas::is_saga(ep) {
+        // The orchestrator answers a saga: the plan is the call, and it has no implementation.
+        let class = format!(
+            "{}.{}",
+            crate::sagas::class_name(svc),
+            crate::sagas::plan_const(ep)
+        );
+        open_call(w, format!("new {endpoint}"));
+        w.line(format!("{},", spec_const(ep)));
+        w.line(format!("{list}.of({}),", middleware.join(", ")));
+        w.line(format!("{class}){end}"));
+        end_call(w);
+        return problems;
+    }
     let call = format!("impl.{method}({request}.fromWire(params), ctx)");
     let head = if is_ws(ep) {
         format!("{endpoint}.ws")
@@ -1196,6 +1253,7 @@ pub(crate) fn needs_hooks(tree: &Tree<'_>, svc: &Service) -> bool {
         .iter()
         .any(|e| auth_kind_name(e.auth.kind).is_some() || !e.middleware.is_empty())
         || conditional::hooks_needed(svc).0
+        || crate::sagas::service_has_sagas(svc)
         || crate::flags::service_uses(tree, svc)
         || outbox::service_emits(svc)
         || crate::platform::service_audited(svc)

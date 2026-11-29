@@ -44,11 +44,13 @@ pub fn service_uses(ir: &Ir, svc: &Service) -> bool {
 /// Whether a server of the service needs the store hook, and whether it needs the caller hook.
 #[must_use]
 pub fn hooks_needed(svc: &Service) -> (bool, bool) {
-    let keyed = svc.endpoints.iter().filter_map(|e| e.idempotency.as_ref());
     let (mut store, mut caller) = (false, false);
-    for idem in keyed {
-        store = true;
-        caller |= idem.caller;
+    for ep in &svc.endpoints {
+        if let Some(idem) = &ep.idempotency {
+            // A saga keeps its key in its own store: only the caller is shared.
+            store |= ep.saga.is_none();
+            caller |= idem.caller;
+        }
     }
     (store, caller)
 }

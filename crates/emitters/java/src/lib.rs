@@ -26,6 +26,7 @@ pub mod retention;
 pub mod rule_expr;
 pub mod rules;
 pub mod runtime;
+pub mod sagas;
 pub mod server;
 pub mod slo;
 pub mod spec;
@@ -72,6 +73,10 @@ pub struct Options {
     /// section 17.3, `spec/targets/java.md` section 18.2), with the values of `@pii` and `@secret`
     /// fields left out. A capture contains whatever the caller sent. Default: `false`.
     pub capture_violations: Option<bool>,
+    /// `"experimental"` lets a server have a `saga` endpoint (`spec/platform.md` section 17): the
+    /// orchestrator, the store and `<Service>Sagas.resume`. Without it a contract with a saga is
+    /// `E0801` for a server (`spec/targets/java.md` section 19).
+    pub sagas: Option<sagas::SagasMode>,
 }
 
 /// The Java generator (roles `server` and `client`).
@@ -93,7 +98,10 @@ fn events_capabilities(role: Role) -> Capabilities {
         .with(Feature::Timeouts)
         .with(Feature::RulesFlags)
         .with(Feature::EventsOutbox)
-        .with(Feature::Messages);
+        .with(Feature::Messages)
+        // A saga is experimental: the capability is declared, and the option is the opt-in (it is
+        // checked in `generate`, because the capability check cannot see options).
+        .with(Feature::Sagas);
     match role {
         Role::Server => caps
             .with(Feature::Visibility)
@@ -207,6 +215,17 @@ impl Generator for Java {
         opts: &Options,
         profile: &Profile,
     ) -> Result<FileSet, Vec<GenDiagnostic>> {
+        // A saga is experimental: the option is the opt-in, and the refusal comes first. The clients
+        // of the services a saga calls are generated like those of `consumes`.
+        if req.role == Role::Server {
+            sagas::require_option(req, opts.sagas)?;
+        }
+        let extended = if req.role == Role::Server {
+            sagas::with_callees(req)
+        } else {
+            req.clone()
+        };
+        let req = &extended;
         precheck(req, &self.capabilities(req.role))?;
         // An audited endpoint that streams is refused at the endpoint, before anything about the
         // framework (`spec/platform.md` section 9.1).
@@ -241,8 +260,11 @@ impl Generator for Java {
                 .contains(&Feature::RulesEndpoint);
         // The events runtime reports violations and needs the rule classes, so a server with
         // events carries them also for events without a rule.
+        let saga_server =
+            req.role == Role::Server && sagas::services_have_sagas(req.ir, &req.services);
         let rules = features.contains(&Feature::RulesInvariants)
             || features.contains(&Feature::RulesEndpoint)
+            || (saga_server && sagas::needs_rules(req.ir, &req.services))
             || tree.events
             || declares_rules(&tree)
             || (req.role == Role::Server
@@ -302,8 +324,8 @@ impl Generator for Java {
                 .services
                 .iter()
                 .any(|s| !req.ir.service(*s).subscriptions.is_empty());
-        let conditional_server =
-            req.role == Role::Server && conditional::services_use(req.ir, &req.services);
+        let conditional_server = req.role == Role::Server
+            && (conditional::services_use(req.ir, &req.services) || saga_server);
         let messages_own = tree.uses_messages();
         let messages_any = messages_own
             || (req.role == Role::Server
@@ -325,6 +347,7 @@ impl Generator for Java {
             messages: messages_any,
             messages_server,
             limits_server: p1.limits,
+            sagas: saga_server,
             // A client that gets `429` waits and sends again (a server's consumed clients too).
             limits: !(if req.role == Role::Client {
                 &req.services
@@ -416,6 +439,7 @@ impl Generator for Java {
                 };
                 frameworks::emit(&mut files, &model, profile)?;
                 server::emit(&mut files, &tree)?;
+                sagas::emit(&mut files, &tree)?;
                 retention::emit(&mut files, &tree, profile)?;
                 events::emit(&mut files, &tree)?;
                 brokers::emit(&mut files, &base, &brokers)?;
