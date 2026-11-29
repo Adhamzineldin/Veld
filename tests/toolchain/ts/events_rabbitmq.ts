@@ -68,24 +68,49 @@ function recorder(answer: (got: Got) => Outcome = () => 'done'): { got: Got[]; d
   };
 }
 
+/** The step the program is in, so that a wait that never ends is reported with its place. */
+let where = 'start';
+/** Runs one step of the matrix, which must end within `ms`: a wait on the broker that does not is a failure that names the step. */
+async function step<T>(name: string, ms: number, body: () => Promise<T>): Promise<T> {
+  where = name;
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`the step \`${name}\` did not end within ${String(ms)} ms`)), ms);
+  });
+  try {
+    return await Promise.race([body(), limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The whole program ends within this time, whatever it waits on (a connection that is never
+// answered included): it reports the step it was in and fails, so that it never hangs.
+setTimeout(() => {
+  console.error(`events rabbitmq: the program did not end within 240 s; it was in \`${where}\``);
+  process.exit(2);
+}, 240000);
+
 async function main(): Promise<void> {
-  const connection = await amqp.connect(url as string);
+  const connection = await step('connect', 30000, () => amqp.connect(url as string));
   // The adapter is built from the connection the application made, as amqplib returns it.
   const open: AmqpConnection = connection;
   const check = await connection.createChannel();
   try {
-    await publishAndConsume(open, check);
-    await orderPerKey(open);
-    await aFailedHandlerIsDeliveredAgain(open);
-    await ordered(open);
-    await theDeadLetterQueue(open, check);
-    await aMessageBeforeTheGroupSubscribed(open);
-    await twoConsumersOfOneGroup(open);
-    await close(open);
-    await aQueueWithOtherArguments(open);
+    await step('publishAndConsume', 60000, () => publishAndConsume(open, check));
+    await step('orderPerKey', 60000, () => orderPerKey(open));
+    await step('aFailedHandlerIsDeliveredAgain', 60000, () => aFailedHandlerIsDeliveredAgain(open));
+    await step('ordered', 60000, () => ordered(open));
+    await step('theDeadLetterQueue', 60000, () => theDeadLetterQueue(open, check));
+    await step('aMessageBeforeTheGroupSubscribed', 60000, () => aMessageBeforeTheGroupSubscribed(open));
+    await step('twoConsumersOfOneGroup', 60000, () => twoConsumersOfOneGroup(open));
+    await step('close', 60000, () => close(open));
+    await step('aQueueWithOtherArguments', 60000, () => aQueueWithOtherArguments(open));
   } finally {
-    await check.close().catch(() => undefined);
-    await connection.close();
+    await step('end', 20000, async () => {
+      await check.close().catch(() => undefined);
+      await connection.close();
+    });
   }
   console.log('events rabbitmq ok');
 }
