@@ -834,6 +834,15 @@ trait RuleSink: Send + Sync + fmt::Debug {
     /// The error that rejects an input whose rules are violated: a `ValidationError` with the
     /// violations. The hook gets them.
     fn reject_input(&self, ep: &EndpointSpec, violations: Vec<super::rules::Violation>, micros: u64) -> Problem;
+    // @if shapes
+    // @if ws_server
+
+    /// A message the server is about to send, for the caller of the conversation: `Err` says why it
+    /// must not be sent (it holds a value of another tenant); else the message without the
+    /// `@visible` fields the caller may not see (`spec/platform.md` section 9.2).
+    fn shape_message(&self, ep: &EndpointSpec, schema: &Schema, wire: &Value, ctx: &RequestContext) -> Result<Value, String>;
+    // @end
+    // @end
     // @if derived
 
     /// An output value (typed form) with its derived fields computed, before its rules and before
@@ -999,6 +1008,10 @@ impl<E: Endpoints> RuleSink for Inner<E> {
         for v in &violations {
             self.report(ep, v, super::rules::Position::Input, super::rules::Outcome::Rejected, micros);
         }
+        // @if messages_server
+        // The key of each violation goes with the problem, also where nothing is translated (a WebSocket frame).
+        let violations: Vec<super::rules::Violation> = violations.iter().map(|v| self.keyed(v)).collect();
+        // @end
         Problem {
             sig: self.endpoints.std_sigs().validation.to_string(),
             title: "ValidationError".to_string(),
@@ -1009,6 +1022,31 @@ impl<E: Endpoints> RuleSink for Inner<E> {
             rulings: super::rules::Rulings::boxed(violations, false),
         }
     }
+    // @if shapes
+    // @if ws_server
+
+    fn shape_message(&self, ep: &EndpointSpec, schema: &Schema, wire: &Value, ctx: &RequestContext) -> Result<Value, String> {
+        // @if tenancy
+        let found = super::platform::foreign_values(schema, wire, ctx.tenant(), "item");
+        for v in &found {
+            self.report(ep, v, super::rules::Position::Output, super::rules::Outcome::Rejected, 0);
+        }
+        if !found.is_empty() {
+            return Err(format!("{}: a message holds a value of another tenant", ep.name));
+        }
+        // @end
+        // @if visibility
+        let caller = if ep.auth.is_some() { ctx.principal.as_ref() } else { None };
+        let shown = super::platform::show_value(schema, wire, caller, ctx.now_ms(), "$");
+        ctx.platform.note_hidden(&shown.hidden);
+        Ok(shown.value)
+        // @end
+        // @if !visibility
+        Ok(wire.clone())
+        // @end
+    }
+    // @end
+    // @end
     // #endif
     // #if rollout
 
@@ -1794,10 +1832,20 @@ impl<E: Endpoints> Handler<E> {
         // #if rules
         let rules: Arc<dyn RuleSink> = self.inner.clone();
         // @if !flags
+        // @if !shapes
         let io = WsIo { incoming: incoming.clone(), outgoing: outgoing.clone(), rules };
         // @end
+        // @if shapes
+        let io = WsIo { incoming: incoming.clone(), outgoing: outgoing.clone(), rules, caller: None };
+        // @end
+        // @end
         // @if flags
+        // @if !shapes
         let io = WsIo { incoming: incoming.clone(), outgoing: outgoing.clone(), rules, flags: super::rules::FlagView::new() };
+        // @end
+        // @if shapes
+        let io = WsIo { incoming: incoming.clone(), outgoing: outgoing.clone(), rules, flags: super::rules::FlagView::new(), caller: None };
+        // @end
         // @end
         // #endif
         let (this, index) = (self.clone(), route.index);
@@ -1819,10 +1867,20 @@ impl<E: Endpoints> Handler<E> {
                 Body::Empty | Body::Sse(_) => (resp.status, Vec::new()),
             },
             // @if !flags
+            // @if !shapes
             Ok(args) => match e.call_ws(index, args, &ctx, io).await {
             // @end
+            // @if shapes
+            Ok(args) => match e.call_ws(index, args, &ctx, io.with_caller(&ctx)).await {
+            // @end
+            // @end
             // @if flags
+            // @if !shapes
             Ok(args) => match e.call_ws(index, args, &ctx, io.with_flags(&ctx.flags)).await {
+            // @end
+            // @if shapes
+            Ok(args) => match e.call_ws(index, args, &ctx, io.with_flags(&ctx.flags).with_caller(&ctx)).await {
+            // @end
             // @end
                 Ok(()) => {
                     out.push(WsFrame::Close(1000));
@@ -3151,7 +3209,22 @@ pub struct WsIo {
     /// What the upgrade request read of its flags: the checks of the messages run with it in force.
     flags: super::rules::FlagView,
     // @end
+    // @if shapes
+    /// The caller of the conversation, as the guard left the request: its principal, its tenant and
+    /// the clock reading, by which each message is shown and tenant-checked.
+    caller: Option<RequestContext>,
+    // @end
 }
+// @if shapes
+
+impl WsIo {
+    /// The same sides with the caller of the request that opened the conversation.
+    fn with_caller(mut self, ctx: &RequestContext) -> Self {
+        self.caller = Some(ctx.clone());
+        self
+    }
+}
+// @end
 // @if flags
 
 impl WsIo {
@@ -3344,7 +3417,18 @@ impl<In: DeserializeOwned, Out: Serialize> WsSession<In, Out> {
                 // #if rules
                 self.io.rules.check_output(self.ep, schema, &schema.to_wire(&typed, false, false), "message").map_err(Error::other)?;
                 // #endif
+                // @if !shapes
                 String::from_utf8_lossy(&schema.canonical_typed(&typed)).into_owned()
+                // @end
+                // @if shapes
+                // The message is tenant-checked and shown to the caller as a response is.
+                let wire = schema.to_wire(&typed, false, true);
+                let Some(caller) = self.io.caller.as_ref() else {
+                    return Err(Error::other(format!("{}: a message has no caller to be shown to", self.ep.name)));
+                };
+                let wire = self.io.rules.shape_message(self.ep, schema, &wire, caller).map_err(Error::other)?;
+                super::canonical::canonical(&wire)
+                // @end
             }
             None => "null".to_string(),
         };

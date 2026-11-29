@@ -291,8 +291,9 @@ fn refused(ep: &Endpoint, svc: &Service, what: &str) -> Vec<GenDiagnostic> {
 }
 
 /// `E0801` at the endpoint for what a server of platform phase P1 cannot do: an audited endpoint
-/// that streams or is a `ws` endpoint (`spec/platform.md` section 9.1), and a `ws` endpoint whose
-/// messages can hold a `@visible` field or a tenant-scoped value (a message is not filtered).
+/// that streams or is a `ws` endpoint (`spec/platform.md` section 9.1). A `ws` endpoint whose
+/// messages can hold a `@visible` field or a tenant-scoped value is generated: each message is
+/// shown to the caller and tenant-checked as a response is (`spec/platform.md` section 9.2).
 ///
 /// # Errors
 /// The first such endpoint.
@@ -309,15 +310,6 @@ pub fn refusals(req: &GenRequest<'_>) -> Result<(), Vec<GenDiagnostic>> {
                     ep,
                     svc,
                     "`@audited` on an endpoint that streams or is a `ws` endpoint",
-                ));
-            }
-            if kind == crate::endpoints::Kind::Ws
-                && (ep_visibility(req.ir, ep) || ep_tenancy(req.ir, ep))
-            {
-                return Err(refused(
-                    ep,
-                    svc,
-                    "messages that can hold a `@visible` field or a tenant-scoped value on a `ws` endpoint",
                 ));
             }
         }
