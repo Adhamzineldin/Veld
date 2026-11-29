@@ -728,7 +728,7 @@ Sections 11.9 and 11.10 fix what a server does. This section fixes what the gene
   - `begin(scope, key, fingerprint)` answers one of `started`, `replay` (with the stored answer), `running` and `other`. It is atomic: of two concurrent calls for a key the store does not know, exactly one gets `started`. A key held with another fingerprint is `other`, whether its request is running or its answer is stored.
   - `complete(scope, key, answer)` stores the answer of a started request.
   - `release(scope, key)` removes the entry of a started request.
-- `StoredAnswer` is `status`, `body` (the bytes that were sent) and the optional `contentType`, `etag` and `location`.
+- `StoredAnswer` is `status`, `body` (the bytes that were sent) and the optional `contentType`, `etag`, `location` and `contentLanguage` (the language of the answer when a message catalog was used, `spec/platform.md` 22: a replay is sent with it).
 - `scope` is one text, opaque to the store: the operation signature, and, for an endpoint whose scope includes the caller, a line feed followed by the caller text.
 - `MemoryIdempotencyStore` is the generated implementation for tests. It keeps every entry for as long as it lives.
 - The server's hooks gain `idempotency`: `store`, and `caller`, a function from the principal and the request context to the caller text. A service with an `@idempotent` endpoint needs `store`; it needs `caller` when one of those endpoints has `caller: true` in the IR. The type requires them where the target's types can, and creating the handler fails, naming the first endpoint that lacks what it needs, where they cannot. No server finds this out at its first request.
