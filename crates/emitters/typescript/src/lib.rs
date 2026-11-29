@@ -206,6 +206,8 @@ impl Generator for TypeScript {
             .with(veld_ir::Feature::Tenancy)
             .with(veld_ir::Feature::Limits)
             .with(veld_ir::Feature::Messages)
+            // A saga is an ordinary `post` with a required idempotency key to a client.
+            .with(veld_ir::Feature::Sagas)
     }
 
     fn warnings(&self, req: &GenRequest<'_>, opts: &Options) -> Vec<GenDiagnostic> {

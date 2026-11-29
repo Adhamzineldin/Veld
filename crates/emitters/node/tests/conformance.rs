@@ -131,12 +131,41 @@ fn node_and_typescript_generate_version_and_idempotency() {
     veld_emit_conformance::check_idempotency_is_generated(&TypeScript).unwrap();
 }
 
-/// Sagas (`spec/platform.md` sections 17 and 18): until a generator declares `sagas`, a contract
-/// with a `saga post` endpoint is refused with `E0801` at the endpoint, in every role.
+/// Sagas (`spec/platform.md` sections 17 and 18): the TypeScript client needs nothing new and
+/// generates a contract with a saga. The Node server declares `sagas`, and generates it only with
+/// the target option `sagas = "experimental"`.
 #[test]
-fn node_and_typescript_refuse_sagas() {
-    veld_emit_conformance::check_sagas_are_refused(&Node).unwrap();
-    veld_emit_conformance::check_sagas_are_refused(&TypeScript).unwrap();
+fn node_and_typescript_generate_sagas() {
+    veld_emit_conformance::check_sagas_are_generated(&TypeScript).unwrap();
+    let mut options = veld_emit_conformance::options();
+    options["sagas"] = serde_json::json!("experimental");
+    veld_emit_conformance::check_sagas_are_generated_with(&Node, &options).unwrap();
+}
+
+/// Without the option a server is refused with `E0801`, one diagnostic at the saga endpoint, and
+/// the message names the option.
+#[test]
+fn node_refuses_a_saga_without_the_option_and_names_it() {
+    for (ir, line) in veld_emit_conformance::compiled_saga_contracts() {
+        let req = GenRequest {
+            ir: &ir,
+            role: veld_codegen::Role::Server,
+            services: ir.services.iter().map(|s| s.id).collect(),
+            consumes: vec![],
+            framework: None,
+        };
+        let err = Node
+            .generate_dyn(&req, &veld_emit_conformance::options())
+            .unwrap_err();
+        assert_eq!(err.len(), 1, "{err:?}");
+        assert_eq!(err[0].code, "E0801");
+        assert!(
+            err[0].message.contains("sagas = \"experimental\""),
+            "{}",
+            err[0].message
+        );
+        assert_eq!(err[0].origin.as_ref().map(|o| o.line), Some(line));
+    }
 }
 
 /// `rules_timed` is opt-in and Node and TypeScript declare it: a timed edge and a timed

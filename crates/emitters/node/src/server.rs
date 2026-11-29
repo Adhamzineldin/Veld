@@ -16,6 +16,7 @@ use crate::frameworks::{EndpointModel, ServiceModel};
 use crate::guards;
 use crate::outbox;
 use crate::rules::{self, Site};
+use crate::sagas;
 
 /// Root-relative module path of a service's server file.
 pub(crate) fn module_of(tree: &Tree<'_>, svc: &Service) -> String {
@@ -73,6 +74,7 @@ fn write_service(
             diags.push(d);
         }
         audited_stream(svc, ep, diags);
+        sagas::unsupported(fc.tree, svc, ep, diags);
         let request = names.get(svc.id, &ep.name);
         write_request_type(w, fc, &request, ep);
         w.blank();
@@ -229,7 +231,7 @@ fn write_due_runner(
     w.close_with("];");
     let std = std_sigs(fc);
     let run = fc.rt("runDueMoves");
-    let hooks = handler_hooks(fc, runtime);
+    let hooks = handler_hooks(fc, svc, runtime);
     w.line(format!(
         "return {run}(endpoints, {std}, {hooks}, targets, options);"
     ));
@@ -276,7 +278,8 @@ fn write_interface(
     let ctx = fc.rt("RequestContext");
     doc_comment(w, svc.docs.as_deref(), None);
     w.open(format!("export interface {name}Service<Ctx = {ctx}>"));
-    for ep in &svc.endpoints {
+    // A saga endpoint has no method: the orchestrator answers it.
+    for ep in svc.endpoints.iter().filter(|ep| !sagas::is_saga(ep)) {
         let docs = deadline_docs(ep);
         doc_comment(w, docs.as_deref(), ep.deprecated.as_deref());
         // What the handler returns: a derived field is optional, the runtime computes it.
@@ -442,6 +445,7 @@ fn write_hooks(
         ));
     }
     write_idempotency_hook(w, fc, svc, (&ctx, &who));
+    write_saga_hook(w, fc, svc);
     write_limit_hooks(w, fc, svc, (&ctx, &who));
     if !auth.is_empty() {
         w.open("auth:");
@@ -497,7 +501,7 @@ fn write_idempotency_hook(
     svc: &Service,
     (ctx, who): (&str, &str),
 ) {
-    if !rules::service_is_idempotent(svc) {
+    if !sagas::service_has_idempotency_hook(svc) {
         return;
     }
     let store = fc.rt("IdempotencyStore");
@@ -506,13 +510,30 @@ fn write_idempotency_hook(
         .endpoints
         .iter()
         .any(|ep| ep.idempotency.as_ref().is_some_and(|i| i.caller));
-    if caller {
+    if caller && !sagas::service_has_store_endpoint(svc) {
+        // Only sagas are keyed here, and a saga keeps its key in its own store: just the caller.
+        w.line(format!(
+            "idempotency: {{ caller: (principal: {who}, ctx: {ctx}) => string | Promise<string> }};"
+        ));
+    } else if caller {
         w.line(format!(
             "idempotency: {{ store: {store}; caller: (principal: {who}, ctx: {ctx}) => string | Promise<string> }};"
         ));
     } else {
         w.line(format!("idempotency: {{ store: {store} }};"));
     }
+}
+
+/// `sagas: { store, clients, onSagaStuck?, options? }` of a service with a saga endpoint
+/// (`spec/platform.md` section 18).
+fn write_saga_hook(w: &mut CodeWriter, fc: &mut FileCtx<'_, '_>, svc: &Service) {
+    if !sagas::service_has_sagas(svc) {
+        return;
+    }
+    let name = sagas::hooks_name(svc);
+    fc.import(&sagas::module_of(fc.tree, svc), &name, false);
+    w.line("/** The orchestrator of the sagas: where they live, the clients their steps go through, and the hook of a saga that is stuck. A saga does not use `idempotency.store`. */");
+    w.line(format!("sagas: {name};"));
 }
 
 /// `limiter`, `address` and `caller` of a service with a `@limit` (`spec/platform.md` section 5).
@@ -597,6 +618,13 @@ fn write_endpoint(
             "call: (req, ctx, ws) => impl.{}(req as {req}, ctx, ws as {session}<{incoming}, {outgoing}>),",
             method_key(&ep.name)
         ));
+    } else if sagas::is_saga(ep) {
+        let sagas_module = fc.tree.sagas_module();
+        fc.import(&sagas_module, "sagaEndpoint", true);
+        let plan = sagas::plan_name(ep);
+        fc.import(&sagas::module_of(fc.tree, svc), &plan, true);
+        w.line("call: () => Promise.reject(new Error('a saga endpoint has no implementation: the orchestrator answers it')),");
+        w.line(format!("saga: sagaEndpoint({plan}),"));
     } else {
         w.line(format!(
             "call: (req, ctx) => impl.{}(req as {req}, ctx),",
@@ -698,7 +726,8 @@ fn write_factory(
     let default = if auth.is_empty()
         && middleware.is_empty()
         && svc.facts.is_empty()
-        && !rules::service_is_idempotent(svc)
+        && !sagas::service_has_idempotency_hook(svc)
+        && !sagas::service_has_sagas(svc)
         && !rules::service_uses_flags(fc.tree, svc)
         && !rules::service_audits(fc.tree, svc)
         && !rules::service_limit_hooks_required(fc.tree, svc)
@@ -766,20 +795,37 @@ fn write_factory(
     }
     let std = std_sigs(fc);
     let create = fc.rt("createHandler");
-    let hooks = handler_hooks(fc, runtime);
+    let hooks = handler_hooks(fc, svc, runtime);
     w.line(format!("return {create}(endpoints, {std}, {hooks});"));
     w.close();
 }
 
 /// The hooks `createHandler` receives: the hooks, with `validateRequests: false` when the target
 /// skips request validation and `rules.output` from the checked runtime config.
-fn handler_hooks(fc: &mut FileCtx<'_, '_>, runtime: Option<&RuntimeModel>) -> String {
+fn handler_hooks(
+    fc: &mut FileCtx<'_, '_>,
+    svc: &Service,
+    runtime: Option<&RuntimeModel>,
+) -> String {
     let validate = fc.tree.validate;
     let mut parts = Vec::new();
     if !validate {
         parts.push("validateRequests: false".to_string());
     }
     parts.push("...hooks".to_string());
+    // A router core that asks for a store is given one that a saga never calls.
+    if sagas::service_has_sagas(svc) && !sagas::service_has_store_endpoint(svc) {
+        let sagas_module = fc.tree.sagas_module();
+        fc.import(&sagas_module, "unusedIdempotencyStore", true);
+        let rest = if sagas::service_has_idempotency_hook(svc) {
+            ", ...hooks.idempotency"
+        } else {
+            ""
+        };
+        parts.push(format!(
+            "idempotency: {{ store: unusedIdempotencyStore{rest} }}"
+        ));
+    }
     if let Some(output) = runtime.and_then(|m| m.setting(RULES_OUTPUT)) {
         let default = output
             .default
@@ -890,7 +936,8 @@ pub fn models(tree: &Tree<'_>) -> Vec<ServiceModel> {
                 hooks_required: !auth.is_empty()
                     || !middleware.is_empty()
                     || !svc.facts.is_empty()
-                    || rules::service_is_idempotent(svc)
+                    || sagas::service_has_idempotency_hook(svc)
+                    || sagas::service_has_sagas(svc)
                     || rules::service_audits(tree, svc)
                     || rules::service_limit_hooks_required(tree, svc)
                     || rules::service_uses_flags(tree, svc),
