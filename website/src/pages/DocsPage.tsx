@@ -16,6 +16,7 @@ import RulesTesting from './docs/RulesTesting';
 import RulesTools from './docs/RulesTools';
 import UsingGenerated from './docs/UsingGenerated';
 import Microservices from './docs/Microservices';
+import Events from './docs/Events';
 import ErrorsEquality from './docs/ErrorsEquality';
 import Configuration from './docs/Configuration';
 import CliReference from './docs/CliReference';
@@ -113,6 +114,7 @@ export default function DocsPage() {
           <RulesTools />
           <UsingGenerated />
           <Microservices />
+          <Events />
           <ErrorsEquality />
           <Configuration />
           <CliReference />
