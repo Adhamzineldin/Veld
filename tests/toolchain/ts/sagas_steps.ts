@@ -111,7 +111,7 @@ export async function serveSteps(ledger: Ledger): Promise<Running> {
 
 /** What the orchestrator is given: the clients of the step services, with its own credentials. */
 export function orchestratorClients(url: string): shop.ShopSagaClients {
-  const runtime = { services: { payments: { url }, rooms: { url } } };
+  const runtime = { services: { bookings: { url } } };
   return shop.createClients(runtime as never, { headers: { authorization: 'Bearer orchestrator' } }) as unknown as shop.ShopSagaClients;
 }
 
@@ -124,7 +124,7 @@ export function shopHooks(sagas: shop.ShopSagaHooks): shop.ShopHooks {
   } as unknown as shop.ShopHooks;
 }
 
-export const RUNTIME = { services: { payments: { url: 'http://127.0.0.1:1' }, rooms: { url: 'http://127.0.0.1:1' } } };
+export const RUNTIME = { services: { bookings: { url: 'http://127.0.0.1:1' } } };
 
 /** `POST /shop/book` through the handler, as `token`, with the key. */
 export function book(
