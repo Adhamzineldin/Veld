@@ -1,0 +1,18 @@
+---
+source: crates/emitters/java/tests/conditional.rs
+expression: "names.join(\"\\n\")"
+---
+README.md
+gen/b/prelude/Conflict.java
+gen/b/prelude/Internal.java
+gen/b/prelude/NotFound.java
+gen/b/prelude/PreconditionFailed.java
+gen/b/prelude/ValidationError.java
+gen/b/prelude/ValidationIssue.java
+gen/b/runtimeconfig/GenBClients.java
+gen/b/runtimeconfig/GenBRuntime.java
+gen/b/small/client/GetRoomRequest.java
+gen/b/small/client/RenameRequest.java
+gen/b/small/client/RoomsClient.java
+gen/b/small/small/Rename.java
+gen/b/small/small/Room.java
