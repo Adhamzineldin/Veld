@@ -1,0 +1,178 @@
+// The syntax of the platform in one contract, for the editor tests: annotations and their
+// arguments, derived fields, timed flows, flags, events, retention and sagas.
+
+model Staff {
+  id: uuid
+  roles: string[]
+  tenantId?: uuid @tenant
+}
+
+principal Staff
+
+event StageExpired {
+  guestId: uuid
+  stampedAt: datetime
+}
+
+@topic("guests.stage.v1")
+@retry(max: 5, backoff: exponential)
+@deadLetter
+@ordered
+channel StageEvents {
+  carries StageExpired
+  key guestId
+}
+
+enum Stage {
+  open, held, expired, closed
+  flow open -> held
+  flow held -> expired after hours(24) emits StageExpired
+  flow open -> closed when flag("shortcut")
+  final expired, closed
+}
+
+/// A guest of the hotel.
+@retain(days(30), since: checkedOutAt, then: anonymize)
+model Guest {
+  id: uuid @readonly
+  tenantId: uuid @tenant
+  ownerId: uuid
+  name: string @pii
+  password: string @secret
+  phone?: string @pii @visible(when: user.id == ownerId || "support" in user.roles)
+  stage: Stage = .open
+  heldSince: datetime
+  checkedOutAt?: datetime
+  nights: int
+  rate: int
+  discount: int = 0
+  total: int = nights * rate - discount
+  rule positive: total >= 0 message "no negative total" when flag("strictTotals")
+}
+
+policy MayHold(user: Staff, guest: Guest) {
+  permit when "front" in user.roles when flag("frontDesk")
+  forbid when guest.stage == .closed message "closed"
+}
+
+@auth(bearer)
+@timeout(seconds(5))
+@slo(p95: seconds(1), errors: 1)
+@audited
+service Guests at "/guests" {
+  publishes StageEvents
+
+  @idempotent
+  @limit(10, per: minute, by: user)
+  @slo(p99: ms(300), errors: 0.1)
+  @timeout(seconds(2))
+  post "/{id}/hold" hold(id: uuid) -> Guest {
+    fact guest: Guest = id
+    require guest.nights > 0 else NotFound when flag("holdCheck")
+    allow MayHold(user, guest)
+    ensure result.nights == old(guest.nights) when flag("keepNights")
+    transition guest.stage: open -> held
+  }
+
+  @idempotent
+  post "/{id}/expire" expire(id: uuid) -> Guest {
+    fact guest: Guest = id
+    transition guest.stage: held -> expired since guest.heldSince
+  }
+
+  get "/{id}" getGuest(id: uuid) -> Guest
+}
+
+model HoldRequest {
+  roomId: uuid
+  note?: string
+}
+
+model Hold { id: uuid }
+
+model ChargeRequest {
+  holdId: uuid
+  amount: int
+}
+
+model Receipt {
+  id: uuid
+  holdId: uuid
+}
+
+error RoomFull 409 { capacity: int }
+
+service Rooms at "/rooms" {
+  @idempotent
+  post "/hold" holdRoom(body: HoldRequest) -> Hold | RoomFull
+
+  @idempotent
+  post "/release/{id}" releaseRoom(id: uuid) -> 204
+
+  get "/watch" watch() -> stream Hold
+}
+
+service Billing at "/billing" {
+  @idempotent
+  post "/charge" charge(body: ChargeRequest) -> Receipt
+
+  post "/loose" loose(body: ChargeRequest) -> Receipt
+}
+
+service Checkout at "/checkout" {
+  /// Holds a room, then charges for it.
+  saga post "/" checkout(body: HoldRequest) -> Receipt | RoomFull {
+    step hold = Rooms.holdRoom(body: { roomId: body.roomId }) compensate Rooms.releaseRoom(id: hold.id)
+    step charge = Billing.charge(body: { holdId: hold.id, amount: 10 })
+    timeout minutes(5)
+  }
+}
+
+service Notifier {
+  subscribes StageEvents as "notifier" {
+    on StageExpired -> notify
+  }
+}
+
+example "an expired hold is announced" {
+  given guest = { stage: .held, heldSince: "2026-06-10T12:00:00Z" }
+  at "2026-06-11T13:00:00Z"
+  expire(id: guest.id) returns { stage: .expired } -> ok
+  expect emitted StageExpired
+}
+
+example "a hold with the shortcut on" {
+  given flag "shortcut"
+  given flag "keepNights" off
+  given flag "frontDesk"
+  given guest = { id: "00000000-0000-4000-8000-000000000003", stage: .open, nights: 2, rate: 5 }
+  as { id: "00000000-0000-4000-8000-000000000002", roles: ["front"] }
+  hold(id: guest.id) -> ok
+}
+
+example "a late event is handled once" {
+  given event StageExpired { guestId: "00000000-0000-4000-8000-000000000001", stampedAt: "2026-06-10T12:00:00Z" } on StageEvents
+  expect Notifier.notify called once
+}
+
+example "a refused room" {
+  given step hold = RoomFull { capacity: 2 }
+  key "k-1"
+  checkout(body: { roomId: "00000000-0000-4000-8000-000000000001" }) -> RoomFull { capacity: 2 }
+}
+
+example "a failing charge undoes the hold" {
+  given step charge = NotFound
+  given undo hold = ok
+  key "k-2"
+  checkout(body: { roomId: "00000000-0000-4000-8000-000000000001" }) -> SagaFailed { step: "charge", compensated: true }
+  expect compensated hold
+}
+
+example "an undo that cannot run leaves the saga stuck" {
+  given step charge = unavailable
+  given undo hold = unavailable
+  key "k-3"
+  checkout(body: { roomId: "00000000-0000-4000-8000-000000000001" }) -> SagaFailed { step: "charge", compensated: false }
+  expect stuck
+}
