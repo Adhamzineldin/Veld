@@ -397,15 +397,19 @@ fn a_machine_may_still_have_variants_named_flow_and_final() {
     assert_eq!(names(&e.finals[0].states), ["final"]);
 }
 
+// `emits` was a syntax error before phase E3 (spec/events.md section 11 makes it a word of `flow`).
 #[test]
-fn emits_is_rejected_and_names_events() {
+fn emits_is_read_on_its_flow_and_the_next_statement_is_still_parsed() {
     let src = "enum E {\n a, b\n flow a -> b emits Booked\n final b\n}";
     let r = p(src);
-    assert_eq!(codes(src), ["E0003"]);
-    assert!(r.diagnostics[0].message.contains("event"));
+    assert!(codes(src).is_empty(), "{:?}", r.diagnostics);
     let DeclKind::Enum(e) = &r.file.decls[0].kind else {
         panic!("not an enum")
     };
+    assert_eq!(
+        e.flows[0].emits.as_ref().map(|i| i.name.as_str()),
+        Some("Booked")
+    );
     assert_eq!(e.finals.len(), 1, "the next statement is still parsed");
 }
 
