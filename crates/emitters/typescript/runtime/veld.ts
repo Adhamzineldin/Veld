@@ -1448,6 +1448,15 @@ function evalErrorKind(e: unknown): EvalErrorKind | null {
   return kind === 'overflow' || kind === 'division_by_zero' || kind === 'non_finite' ? kind : null;
 }
 
+/**
+ * Whether an error of a policy or a guard means "cannot be decided": an evaluation error, or a read
+ * of a field that has no value (a derived field of a request that reads a `@readonly` field).
+ * Either denies (spec/rules.md 11.3 and 17.2); a skipped `allow` would permit.
+ */
+function undecidable(e: unknown): boolean {
+  return evalErrorKind(e) !== null || (e instanceof Error && e.name === 'AbsentField');
+}
+
 function verdictOf(test: () => boolean): Verdict {
   try {
     return test() ? 'holds' : 'fails';
@@ -1761,7 +1770,7 @@ export function guarded(test: () => boolean): boolean {
   try {
     return test();
   } catch (e) {
-    if (evalErrorKind(e) === null) throw e;
+    if (!undecidable(e)) throw e;
     return false;
   }
 }
@@ -1807,7 +1816,7 @@ export function permits(test: () => boolean): boolean {
   try {
     return test();
   } catch (e) {
-    if (evalErrorKind(e) === null) throw e;
+    if (!undecidable(e)) throw e;
     return false;
   }
 }
@@ -1817,7 +1826,7 @@ export function forbids(test: () => boolean): boolean {
   try {
     return test();
   } catch (e) {
-    if (evalErrorKind(e) === null) throw e;
+    if (!undecidable(e)) throw e;
     return true;
   }
 }
@@ -1892,7 +1901,7 @@ function checkAllows(
     try {
       verdict = step.verdict(scope.p as never, scope.f as never, scope.now);
     } catch (e) {
-      if (evalErrorKind(e) === null) throw e;
+      if (!undecidable(e)) throw e;
       verdict = { permitted: false };
     }
     if (verdict.permitted) continue;
