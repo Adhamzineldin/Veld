@@ -47,7 +47,8 @@ Without `--yes`, `veld init` asks what you want (server and client targets, fram
 workspace). Flags answer the questions up front: `--server node:express`, `--client typescript:react`,
 `--workspace users,orders`. A workspace also asks, per service, for its base URL and which of the other
 services it calls (`--base-url users=http://localhost:3001`, `--consumes orders=users`); nothing is
-consumed unless you say so. `veld init` never overwrites an existing file.
+consumed unless you say so. The base URL is written to `veld.toml` for the OpenAPI export only: generated
+clients are given their address when your program starts, see [the runtime config](runtime-config.md). `veld init` never overwrites an existing file.
 
 You now have a config and one contract:
 
@@ -178,6 +179,7 @@ validates every request, so `greet` only ever sees a well-typed `name`.
 ```ts
 import { HelloClient, NotFound } from '@veld/web';
 
+// A client has no address of its own: you give it one.
 const client = new HelloClient({ baseUrl: 'http://localhost:3000' });
 try {
   const greeting = await client.greet({ name: 'Ada' });   // typed as Greeting

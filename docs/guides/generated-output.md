@@ -116,11 +116,9 @@ const client = new HelloClient({ baseUrl: 'http://localhost:3000' });
 const greeting = await client.greet({ name: 'Ada' });
 ```
 
-`ClientOptions` take `baseUrl`, `auth` (`{ bearer: () => token }`, also `basic` and `apiKey`),
+`ClientOptions` take `baseUrl` (required), `auth` (`{ bearer: () => token }`, also `basic` and `apiKey`),
 custom `headers`, a `fetch` implementation, a `webSocket` constructor and `validate` (default
-true). Every call also takes an optional `{ signal }` to abort it. The base URL resolves from the constructor argument first,
-then the environment variable `VELD_<SERVICE>_URL` (upper snake case), then the `base-url` in
-`veld.toml`; with none of them the constructor throws. Declared errors come back as typed classes:
+true). Every call also takes an optional `{ signal }` to abort it. **A client has no address of its own**: it does not read `VELD_<SERVICE>_URL` and does not use the `base-url` of `veld.toml` (that key now only fills the `servers` entry of the OpenAPI export). Give it `baseUrl`, or build every client of a program from one checked [runtime config](runtime-config.md) with `createClients(runtime, options)`. Declared errors come back as typed classes:
 `NotFound.matches(e)`.
 
 With a framework, the hooks are **not** in the barrel (so importing the barrel never needs React
@@ -209,9 +207,11 @@ import com.nexusbank.transactions.transactions.server.TransactionsHandler;
 import com.nexusbank.transactions.transactions.server.TransactionsHooks;
 
 VeldHandler handler = TransactionsHandler.create(
-    new TransactionsServiceImpl(), new TransactionsHooks(TransactionsServiceImpl::authenticate));
+    service, new TransactionsHooks(service::authenticate), runtime);
 JdkHttpServerAdapter.listen(handler, new InetSocketAddress(host, port));
 ```
+
+`runtime` is the target's [runtime config](runtime-config.md) (`TransactionsApiRuntime`). A server that calls other services, as this one does, or has rules takes it as the last argument; a server with neither has no settings and keeps `create(impl, hooks)`.
 
 With `framework = "spring"` (Spring Boot 3, Jakarta) Veld emits one `@RestController` per service
 at the real paths, instead of the JDK adapter. Register your `<Service>Service` (and
@@ -270,6 +270,8 @@ impl OrdersService for Orders {
 let app = axum::Router::new().merge(router(OrdersHandler::create(Orders::new(), Hooks)));
 ```
 
+A server that calls other services or has rules takes the [runtime config](runtime-config.md) last, as `&<Target>Runtime`, and `create` returns a `Result`: the config is checked first.
+
 A declared error is returned as `Err(NotFound { .. }.into())`; anything else becomes `Internal` without
 its message. The client is generic over its HTTP stack, so you bring your own, or take an adapter
 (`framework = "reqwest"`, the default, or `"ureq"`, blocking):
@@ -295,11 +297,12 @@ language, so a service can call its dependencies without any other setup. In Typ
 through the same package as namespaces; in Java they are under `<base>.clients.<service>`:
 
 ```ts
-import { createAccountsHandler, iam, transactions } from '@veld/accounts-api';
-const profile = await new iam.IamClient({ auth: { bearer: () => token } }).getProfile({});
+import { createClients } from '@veld/accounts-api';
+const { iam, transactions } = createClients(runtime, { auth: { bearer: () => token } });
+const profile = await iam.getProfile({});
 ```
 
-Set `clients = false` on the target to opt out. See [microservices.md](microservices.md).
+`runtime` is the target's [runtime config](runtime-config.md): each consumed service is a required setting, `services.<service>.url`. Set `clients = false` on the target to opt out. See [microservices.md](microservices.md).
 
 ## Exports
 
