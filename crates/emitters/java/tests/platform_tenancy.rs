@@ -15,6 +15,7 @@ use veld_ir::Ir;
 
 const EXAMPLES: &str = "tests/rules/endpoints/tenancy.veld";
 const CONTRACT: &str = "tests/toolchain/contract/platform_p1/tenancy.veld";
+const QUERY_CONTRACT: &str = "tests/toolchain/contract/platform_p1/tenancy_query.veld";
 const KEY_CONTRACT: &str = "tests/toolchain/java/platform_p1/tenancy_key.veld";
 const EVENTS_CONTRACT: &str = "tests/wire/events/tenant.veld";
 const DRIVERS: &str = "tests/toolchain/java/platform_p1";
@@ -151,6 +152,22 @@ fn tenancy_over_the_real_entry_point() {
     run_driver(
         &generate(&contract(), Role::Server, "gen.b", false),
         "TenancyHttp",
+        &[],
+    );
+}
+
+/// A `@tenant` member of a query object (`spec/platform.md` 9.1): a query that lacks it is not a
+/// `422` and the handler sees none, one that carries it is kept as received and validated, and
+/// what is answered in another tenant is never sent.
+#[test]
+fn a_tenant_member_of_a_query_object_over_the_real_entry_point() {
+    if !require_javac("a_tenant_member_of_a_query_object") {
+        return;
+    }
+    let ir = compile_path(QUERY_CONTRACT, "tenancyq");
+    run_driver(
+        &generate(&ir, Role::Server, "gen.b", false),
+        "TenancyQuery",
         &[],
     );
 }
