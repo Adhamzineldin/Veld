@@ -150,8 +150,7 @@ pub fn endpoint_members(fc: &mut FileCtx<'_, '_>, svc: &Service, ep: &Endpoint) 
     if fc.tree.uses_visibility() && answers(ep).iter().any(|t| ir.type_reaches_visible(t)) {
         out.push("visible: true,".to_string());
     }
-    if ((fc.tree.uses_tenancy() && endpoint_reaches_tenant(ir, ep))
-        || fc.tree.uses_flag_tenant())
+    if ((fc.tree.uses_tenancy() && endpoint_reaches_tenant(ir, ep)) || fc.tree.uses_flag_tenant())
         && let Some(p) = &svc.principal
         && let Some(field) = ir.decl(p.decl).tenant_field()
     {
