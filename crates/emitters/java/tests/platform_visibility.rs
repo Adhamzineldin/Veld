@@ -254,3 +254,17 @@ fn a_websocket_message_is_shown_and_checked() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// The test handler ignores `Veld-Test-Principal` for an endpoint without auth (`spec/platform.md`
+/// 9.2): `@visible` fields that name the caller stay hidden, as in production.
+#[test]
+fn the_test_handler_ignores_the_principal_header_of_an_endpoint_without_auth() {
+    if !require_javac("the_test_handler_ignores_the_principal_header") {
+        return;
+    }
+    run_driver(
+        &generate(&contract(), Role::Server, "gen.b", true),
+        "VisibilityTestNoAuth",
+        &[],
+    );
+}
