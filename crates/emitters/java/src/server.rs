@@ -823,10 +823,15 @@ fn write_handler(
     let endpoint = fc.rt("ServerEndpoint");
     let list = fc.name("java.util.List");
     let mut problems = Vec::new();
+    let note = if crate::sagas::service_has_sagas(svc) {
+        format!("\n\n{}", crate::sagas::HANDLER_NOTE)
+    } else {
+        String::new()
+    };
     doc_comment(
         w,
         Some(&format!(
-            "Builds the HTTP handler for `{}`. Mount it with an adapter.",
+            "Builds the HTTP handler for `{}`. Mount it with an adapter.{note}",
             svc.name
         )),
         &[],
