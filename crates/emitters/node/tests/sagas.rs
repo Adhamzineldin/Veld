@@ -83,7 +83,12 @@ fn the_generated_names_are_the_ones_of_the_spec() {
     assert!(!interface.contains("checkout("), "{interface}");
     assert!(!interface.contains("review(") && !interface.contains("quick("));
     // No `IdempotencyStore` is asked for: only sagas are keyed here.
-    assert!(!module.contains("idempotency: {"));
+    let hooks = module
+        .split("export interface CheckoutHooks")
+        .nth(1)
+        .and_then(|s| s.split("\n}").next())
+        .unwrap();
+    assert!(!hooks.contains("idempotency"), "{hooks}");
     assert!(module.contains("unusedIdempotencyStore"));
     assert!(module.contains("saga: sagaEndpoint(checkoutPlan),"));
     // Every service a saga calls has a client, the saga's own package included.
