@@ -190,8 +190,10 @@ fn a_contract_without_the_annotations_has_none_of_the_code() {
         }
         for path in client.paths().filter(|p| p.ends_with("client.ts")) {
             let file = text(&client, path);
+            // The orders contract declares its own `idempotencyKey` header parameter, so the name
+            // alone proves nothing: the member a client adds has its own doc comment.
             assert!(
-                !file.contains("ifMatch") && !file.contains("idempotencyKey"),
+                !file.contains("ifMatch") && !file.contains("The idempotency key, sent in"),
                 "{path}"
             );
         }
