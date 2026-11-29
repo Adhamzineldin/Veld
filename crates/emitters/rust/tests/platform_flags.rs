@@ -20,6 +20,7 @@ use veld_rules::vectors::{Case, Produced, compare_produced, load_cases};
 const FLAGS: &str = "tests/toolchain/contract/platform_p2/flags.veld";
 const EXAMPLES: &str = "tests/rules/endpoints/flags.veld.pending";
 const STREAMS: &str = "tests/toolchain/contract/platform_p2/flags_streams.veld";
+const TENANT: &str = "tests/toolchain/contract/rust_align/flags_tenant.veld";
 const RULES: &str = "tests/toolchain/contract/platform_p2/flags_rules.veld";
 
 fn flags_ir() -> Ir {
@@ -454,5 +455,39 @@ fn the_flags_are_read_after_binding_and_the_rules_of_a_body_see_them() {
         ("visits-server", "visits-client", "flags-rules-harness"),
         &[],
         "flags rules ok",
+    );
+}
+
+/// `FlagContext.tenant` is the caller's tenant text, the text the tenant check compares, and absent
+/// without a tenant or a caller (`tests/toolchain/rust/flags-tenant-harness`).
+#[test]
+fn the_flag_context_has_the_tenant_of_the_caller() {
+    let ir = compile_path(TENANT, "rooms");
+    let server = run(
+        &ir,
+        Role::Server,
+        vec![service_id(&ir, "Rooms")],
+        vec![],
+        None,
+        json!({ "crate-name": "rooms-server" }),
+    );
+    let flags = text(&server, "src/rooms/rooms_server.rs");
+    assert!(
+        flags.contains("tenant: ctx.tenant().map(veld::platform::Tenant::text)"),
+        "the tenant of the caller is in the context"
+    );
+    // A server without tenancy has none to give.
+    let plain = server_with(&flags_ir(), json!({}));
+    assert!(text(&plain, "src/rooms/rooms_server.rs").contains("tenant: None,"));
+    if !cargo_or_skip() {
+        return;
+    }
+    let client = gen_client(&ir, "rooms-client", None);
+    let ws = harness_workspace("flags-tenant-ws", &server, &client, "flags-tenant-harness");
+    build_lint_and_run(
+        &ws,
+        ("rooms-server", "rooms-client", "flags-tenant-harness"),
+        &[],
+        "flags tenant ok",
     );
 }

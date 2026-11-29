@@ -11,7 +11,7 @@ use super::server::Principal;
 // @end
 
 /// What a provider is told about the request that asks: the principal (none without one), the
-/// caller's tenant text (none without one, tenancy is not generated yet) and the whole operation
+/// caller's tenant text (the text the tenant check compares, none without a tenant) and the whole operation
 /// signature of the endpoint (the signature of the event for an event).
 #[derive(Debug, Clone)]
 pub struct FlagContext {
