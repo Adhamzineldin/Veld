@@ -15,6 +15,7 @@ import gen.p.runtime.HandlerHooks;
 import gen.p.runtime.Json;
 import gen.p.runtime.RequestContext;
 import gen.p.runtime.Router;
+import gen.p.runtime.RuleWalk;
 import gen.p.runtime.ServerEndpoint;
 import gen.p.runtime.TestSupport;
 import gen.p.runtime.VeldHandler;
@@ -41,8 +42,13 @@ public final class PartiesTestHandler {
 
   /** Builds the test handler. The auth hooks of `hooks` are never called and may be `null`. */
   public static VeldHandler create(PartiesService impl, PartiesHooks hooks) {
+    return create(impl, hooks, null);
+  }
+
+  /** Builds the test handler. The auth hooks of `hooks` are never called and may be `null`. `rulesOutput` is what happens when a rule is violated by this handler's own output: `STRICT` answers `500 Internal`, `AUDIT` sends the response and reports, `OFF` skips the check; `null` is `STRICT`. */
+  public static VeldHandler create(PartiesService impl, PartiesHooks hooks, RuleWalk.OutputMode rulesOutput) {
     TestSupport.notice("Parties");
-    HandlerHooks built = hooks.build();
+    HandlerHooks built = hooks.build().withRulesOutput(rulesOutput);
     List<ServerEndpoint> endpoints = PartiesHandler.endpoints(new Stub(impl), new Loaders(), built, TestSupport::now);
     List<ServerEndpoint> open = new ArrayList<>();
     for (ServerEndpoint e : endpoints) { open.add(TestSupport.endpoint(e)); }

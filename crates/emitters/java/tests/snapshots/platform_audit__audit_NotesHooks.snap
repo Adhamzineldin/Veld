@@ -34,7 +34,7 @@ public final class NotesHooks {
    * @param audit the audit log: where the event of every audited request goes (`spec/platform.md` section 4)
    */
   public NotesHooks(BearerAuth bearer, HandlerHooks.AuditHook audit) {
-    builder.bearer(bearer::authenticate);
+    builder.bearer(bearer == null ? null : bearer::authenticate);
     builder.audit(audit);
     builder.clock(ctx -> this.clock.millis());
     builder.principal(Platform.principal(User.class, User::toWire, null, User.SCHEMA));

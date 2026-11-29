@@ -31,7 +31,7 @@ public final class TenantsHooks {
    * @param bearer the bearer-token hook
    */
   public TenantsHooks(BearerAuth bearer) {
-    builder.bearer(bearer::authenticate);
+    builder.bearer(bearer == null ? null : bearer::authenticate);
     builder.clock(ctx -> this.clock.millis());
     builder.principal(Platform.principal(User.class, User::toWire, "tenantId", User.SCHEMA));
   }

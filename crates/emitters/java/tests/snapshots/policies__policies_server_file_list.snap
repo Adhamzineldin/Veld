@@ -23,3 +23,5 @@ gen/b/prelude/NotFound.java
 gen/b/prelude/Unauthorized.java
 gen/b/prelude/ValidationError.java
 gen/b/prelude/ValidationIssue.java
+gen/b/runtimeconfig/GenBClients.java
+gen/b/runtimeconfig/GenBRuntime.java
