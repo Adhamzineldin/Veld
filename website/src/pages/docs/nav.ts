@@ -83,6 +83,12 @@ export const nav: NavGroup[] = [
     ],
   },
   {
+    group: 'Platform',
+    items: [
+      { id: 'platform-security', label: 'Security and data' },
+    ],
+  },
+  {
     group: 'Errors and equality',
     items: [
       { id: 'errors', label: 'Problem+json' },
