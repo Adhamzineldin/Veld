@@ -65,7 +65,8 @@ impl BookingsService for Impl {
 
     async fn page_bookings(&self, _r: PageBookingsRequest, _c: &RequestContext) -> Result<Page<Booking>, Error> {
         let wire = self.0.returns.lock().unwrap().clone().unwrap_or(Value::Null);
-        let n = |k: &str| wire[k].as_i64().unwrap_or(0);
+        // `total` is a long: a string on the wire (spec/language.md 3).
+        let n = |k: &str| wire[k].as_i64().or_else(|| wire[k].as_str().and_then(|t| t.parse().ok())).unwrap_or(0);
         Ok(Page { items: self.0.items()?, total: n("total"), page: i32::try_from(n("page")).unwrap_or(0), size: i32::try_from(n("size")).unwrap_or(0) })
     }
 
