@@ -329,7 +329,10 @@ fn service_package(
 fn messages_spec(dir: &Path, messages: Option<&str>) -> Result<MessagesSpec, ConfigError> {
     let written = messages.unwrap_or("messages");
     let name = written.trim_start_matches("./").trim_end_matches('/');
-    if name.is_empty() || Path::new(name).is_absolute() {
+    // Absolute on any host, not only this one: `/x` has no drive on Windows, and `C:/x` is not
+    // absolute on Unix, but both leave the member, and a config means the same everywhere.
+    let rooted = name.starts_with(['/', '\\']) || name.as_bytes().get(1) == Some(&b':');
+    if name.is_empty() || rooted || Path::new(name).has_root() {
         return Err(ConfigError::invalid(format!(
             "`[service] messages` must be a directory relative to the member, found `{written}`"
         )));
