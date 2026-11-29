@@ -61,8 +61,8 @@ public final class IdempotencyHttp {
 
   private static boolean failNext;
   private static volatile boolean failCaller;
-  private static CountDownLatch entered;
-  private static CountDownLatch release;
+  private static volatile CountDownLatch entered;
+  private static volatile CountDownLatch release;
 
   /** A memory store that counts, remembers the scopes it was asked about and can be made to fail. */
   private static final class Spy implements IdempotencyStore {
@@ -120,11 +120,12 @@ public final class IdempotencyHttp {
     @Override
     public Booking book(BookRequest request, BookFacts facts, RequestContext ctx) throws Exception {
       CALLS.incrementAndGet();
-      if (entered != null) {
-        CountDownLatch mine = entered;
+      CountDownLatch mine = entered;
+      if (mine != null) {
+        CountDownLatch hold = release;
         entered = null;
         mine.countDown();
-        release.await(20, TimeUnit.SECONDS);
+        hold.await(20, TimeUnit.SECONDS);
       }
       if (failNext) {
         failNext = false;
@@ -282,17 +283,21 @@ public final class IdempotencyHttp {
     check(!other.replayed(), "a conflict is not a replay");
     check(CALLS.get() == calls && LOADS.get() == loads, "nothing ran, nothing was loaded");
 
-    entered = new CountDownLatch(1);
-    release = new CountDownLatch(1);
+    // The driver keeps its own references: the handler clears the field when it is entered, which
+    // can happen before the driver reads it.
+    CountDownLatch reached = new CountDownLatch(1);
+    CountDownLatch hold = new CountDownLatch(1);
+    release = hold;
+    entered = reached;
     Map<String, String> key = Map.of("Idempotency-Key", "k-running");
     CompletableFuture<Answer> slow = HTTP
         .sendAsync(request(server, "POST", "/bookings", key, "{\"guests\":2}"), HttpResponse.BodyHandlers.ofString())
         .thenApply(IdempotencyHttp::answer);
-    check(await(entered), "the first request reached the handler");
+    check(await(reached), "the first request reached the handler");
     Answer running = book(server, "k-running", 2);
     check(running.status() == 409, "a running request is 409: " + running.status());
     check(running.body().get("data").asObject().get("message").asString().equals(RUNNING_MESSAGE), running.text());
-    release.countDown();
+    hold.countDown();
     Answer done = slow.get(20, TimeUnit.SECONDS);
     check(done.status() == 201, "the first request finished: " + done.status());
     Answer replay = book(server, "k-running", 2);
