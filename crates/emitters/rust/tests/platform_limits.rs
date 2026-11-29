@@ -261,7 +261,17 @@ fn the_memory_limiter_gives_one_notice_at_start_up() {
     for (mode, notices) in [("none", 1), ("given", 0)] {
         let out = cargo(
             &ws,
-            &["run", "-q", "-p", "limits-harness", "--bin", "limits-http", "--", "notice", mode],
+            &[
+                "run",
+                "-q",
+                "-p",
+                "limits-harness",
+                "--bin",
+                "limits-http",
+                "--",
+                "notice",
+                mode,
+            ],
         )
         .output()
         .unwrap();
@@ -270,7 +280,10 @@ fn the_memory_limiter_gives_one_notice_at_start_up() {
         assert!(String::from_utf8_lossy(&out.stdout).contains("limits notice ok"));
         let heard = stderr.lines().filter(|l| l.contains("no limiter")).count();
         assert_eq!(heard, notices, "limiter {mode}: stderr was\n{stderr}");
-        assert!(stderr.lines().filter(|l| !l.trim().is_empty()).count() <= notices, "{stderr}");
+        assert!(
+            stderr.lines().filter(|l| !l.trim().is_empty()).count() <= notices,
+            "{stderr}"
+        );
     }
 }
 

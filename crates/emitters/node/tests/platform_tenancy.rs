@@ -73,7 +73,14 @@ fn query_run(edition: &str, prefix: &str) {
     let ir = compile_path(QUERY_CONTRACT);
     let guard = scratch(prefix);
     let work = guard.path();
-    build_service(work, &tsc, &ir, "Finder", &["tenancy_query_http.ts"], edition);
+    build_service(
+        work,
+        &tsc,
+        &ir,
+        "Finder",
+        &["tenancy_query_http.ts"],
+        edition,
+    );
     run(
         std::process::Command::new("node")
             .arg("out/tenancy_query_http.js")
