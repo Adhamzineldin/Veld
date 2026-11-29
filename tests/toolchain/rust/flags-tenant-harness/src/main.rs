@@ -119,12 +119,15 @@ async fn main() {
     });
     let seen = |w: &World| std::mem::take(&mut *w.provider.seen.lock().unwrap());
 
-    assert_eq!(post(&base, "book", Some("member")).await, 200);
-    assert_eq!(seen(&w), [Some(TENANT.to_ascii_lowercase())], "the text the tenant check compares");
+    assert_eq!(post(&base, "book", Some("member")).await, 201);
+    // `book` reads two flags (`openOnly`, and `smallGroups`, the flagged invariant of `Stay`: every
+    // endpoint reads the invariant flags of the tree), each once, each with the caller's tenant.
+    let tenant = Some(TENANT.to_ascii_lowercase());
+    assert_eq!(seen(&w), [tenant.clone(), tenant], "the text the tenant check compares");
     assert_eq!(post(&base, "book", Some("drifter")).await, 404, "a caller without a tenant owns nothing");
-    assert_eq!(seen(&w), [None], "no tenant: none in the context");
-    assert_eq!(post(&base, "peek", None).await, 200);
-    assert_eq!(seen(&w), [None], "an endpoint without auth has no caller");
+    assert_eq!(seen(&w), [None, None], "no tenant: none in the context");
+    assert_eq!(post(&base, "peek", None).await, 201);
+    assert_eq!(seen(&w), [None, None], "an endpoint without auth has no caller");
 
     // A request that step 4 refuses for its key: no flag is read, the flagged invariant is not evaluated
     // (nothing was read for it), nothing reaches the hook, and the answer has the issue of the header only.
