@@ -305,6 +305,121 @@ fn a_stored_answer_is_stored_as_sent_and_replayed_as_stored() {
     assert!(text(&files, "src/veld/idempotency.rs").contains("pub language: Option<String>"));
 }
 
+/// The orders contract with a catalog for `iam`, the service `orders` consumes.
+fn orders_with_iam_catalogs() -> Ir {
+    let read = |dir: &str, file: &str| SourceFile {
+        path: file.to_owned(),
+        text: read(
+            &repo_root()
+                .join("tests/toolchain/contract")
+                .join(dir)
+                .join(file),
+        ),
+    };
+    let catalogs: Catalogs = [(
+        "iam".to_owned(),
+        MemberCatalogs {
+            dir: "messages".into(),
+            files: vec![CatalogFile {
+                name: "ar.toml".into(),
+                text: "\"veld/not-permitted\" = \"ar: not permitted\"\n".into(),
+            }],
+        },
+    )]
+    .into();
+    let out = compile_with_catalogs(
+        &CompileInput {
+            packages: vec![
+                PackageInput {
+                    name: "iam".into(),
+                    kind: PackageKind::Service,
+                    files: vec![read("iam", "users.veld")],
+                    base_url: Some("http://iam:3001".into()),
+                },
+                PackageInput {
+                    name: "orders".into(),
+                    kind: PackageKind::Service,
+                    files: vec![
+                        read("orders", "catalog.veld"),
+                        read("orders", "orders.veld"),
+                    ],
+                    base_url: None,
+                },
+            ],
+            consumes: BTreeMap::from([("orders".to_owned(), vec!["iam".to_owned()])]),
+        },
+        None,
+        &BTreeMap::new(),
+        &catalogs,
+    );
+    assert!(
+        out.diagnostics.iter().all(|d| !d.is_error()),
+        "{}",
+        out.render()
+    );
+    out.ir.unwrap()
+}
+
+/// A server's clients of the services it consumes embed those services' catalogs, as a client target
+/// of them would (`spec/platform.md` section 22): the data, the module, the keys of the local check.
+/// The served member has none, so the server answers in no language.
+#[test]
+fn the_clients_of_a_server_have_the_catalogs_of_the_consumed_services() {
+    let ir = orders_with_iam_catalogs();
+    let files = gen_server(&ir, "Orders", &["Iam"], "orders-server");
+    let data = text(&files, "src/clients/iam/iam/veld_messages.rs");
+    assert!(
+        data.contains("pub static CATALOGS: veld::messages::Catalogs"),
+        "{data}"
+    );
+    assert!(data.contains("(\"ar\", &["), "{data}");
+    assert!(text(&files, "src/clients/iam/iam/mod.rs").contains("pub mod veld_messages;"));
+    assert!(
+        text(&files, "src/clients/iam/iam/iam_client.rs")
+            .contains(".with_keys(&crate::clients::iam::iam::veld_messages::CATALOGS)")
+    );
+    assert!(
+        files.contains("src/veld/messages.rs"),
+        "the runtime has the language rule"
+    );
+    let core = text(&files, "src/veld/server.rs");
+    assert!(
+        !core.contains("fn localized("),
+        "the served member has no catalogs"
+    );
+    // The client target of `iam` has the same data.
+    let client = gen_client(&ir, "iam-client", None);
+    assert!(client.contains("src/iam/veld_messages.rs"));
+    if !cargo_or_skip() {
+        return;
+    }
+    let ws = work_dir().join("messages-consumed-ws");
+    let _ = std::fs::remove_dir_all(&ws);
+    write_files(&ws.join("server"), &files);
+    std::fs::write(
+        ws.join("Cargo.toml"),
+        "[workspace]\nresolver = \"2\"\nmembers = [\"server\"]\n",
+    )
+    .unwrap();
+    let lock = repo_root().join("tests/toolchain/rust/Cargo.lock");
+    if lock.exists() {
+        std::fs::copy(&lock, ws.join("Cargo.lock")).unwrap();
+    }
+    let clippy = [
+        "clippy",
+        "--all-targets",
+        "-p",
+        "orders-server",
+        "--",
+        "-D",
+        "warnings",
+    ];
+    run_ok(
+        &mut cargo(&ws, &clippy),
+        "the server of a consumer of catalogs",
+    );
+}
+
 /// A contract without catalogs has none of the words, in any file, and is what it was.
 #[test]
 fn a_contract_without_catalogs_has_none_of_the_words() {

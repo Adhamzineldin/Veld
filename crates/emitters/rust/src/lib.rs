@@ -391,7 +391,10 @@ impl Generator for Rust {
         let p1 = if capture { p1.with_capture(req) } else { p1 };
         // A member with catalogs: the runtime has the language rule and the keys; the server writes
         // its answers in the language of the request.
-        let catalogs = messages::uses(&main_tree(req));
+        let served_catalogs = messages::uses(&main_tree(req));
+        // A server's clients of the services it consumes have the catalogs of those services, as a
+        // client target of them would: the runtime has the language rule and the keys for them too.
+        let catalogs = served_catalogs || consumed_have_catalogs(req);
         let f = Features {
             events: main_tree(req).uses_events(),
             version,
@@ -440,7 +443,7 @@ impl Generator for Rust {
             audit_log: serving && (p1.audit || capture),
             capture,
             messages: catalogs,
-            messages_server: catalogs && serving,
+            messages_server: served_catalogs && serving,
             retention: server && !req.ir.retention_plan(&req.services).is_empty(),
             sagas,
             limits: serving && p1.limits,
@@ -516,7 +519,7 @@ impl Generator for Rust {
             req,
             tr,
             (validate, rules, derived, timeouts),
-            (slo, p1_of(p1, serving)),
+            (slo, p1_of(p1, serving), catalogs),
         )?;
         package::emit_lib(&mut files, &packages, has_clients, &f, req.role)?;
         Ok(files)
@@ -641,13 +644,26 @@ fn crate_has_audited(req: &GenRequest<'_>) -> bool {
         })
 }
 
+/// Whether a service a server consumes belongs to a member with message catalogs.
+fn consumed_have_catalogs(req: &GenRequest<'_>) -> bool {
+    req.consumes.iter().any(|sid| {
+        messages::uses(&Tree::new(
+            req.ir,
+            "crate::clients::x",
+            "src/clients/x",
+            vec![*sid],
+            false,
+        ))
+    })
+}
+
 /// A client tree under `src/clients/<service>` for each consumed service of a server.
 fn emit_consumed(
     files: &mut FileSet,
     req: &GenRequest<'_>,
     tr: Transports,
     (validate, rules, derived, timeouts): (bool, bool, bool, bool),
-    (slo, p1): (bool, platform::Flags),
+    (slo, p1, messages): (bool, platform::Flags, bool),
 ) -> Result<bool, Vec<GenDiagnostic>> {
     if req.consumes.is_empty() {
         return Ok(false);
@@ -664,11 +680,13 @@ fn emit_consumed(
             .with_derived(derived)
             .with_p1(p1)
             .with_slo(slo)
-            .with_timeouts(timeouts);
+            .with_timeouts(timeouts)
+            .with_messages(messages);
         models::emit(files, &tree)?;
         policies::emit(files, &tree)?;
         client::emit(files, &tree, tr)?;
-        let mods = BTreeMap::from([(*sid, vec![client::client_mod(svc)])]);
+        let mut mods = BTreeMap::from([(*sid, vec![client::client_mod(svc)])]);
+        messages::emit(files, &tree, false, &mut mods)?;
         let packages = package::emit_modules(files, &tree, &mods)?;
         let mut text = format!("{}\n\n", util::HEADER);
         for p in packages {

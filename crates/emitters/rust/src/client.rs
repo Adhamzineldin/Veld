@@ -103,12 +103,9 @@ fn client_type(w: &mut CodeWriter, svc: &Service, name: &str) {
     w.close().close().blank();
 }
 
-/// The catalogs of the service's member, for the keys of the local check: only the crate's own
-/// clients have them.
+/// The catalogs of the service's member, for the keys of the local check: the crate's own clients
+/// and the clients of the services a server consumes have them.
 fn keys(tree: &Tree<'_>, svc: &Service) -> String {
-    if !tree.owns_prelude {
-        return String::new();
-    }
     crate::messages::catalogs_path(tree, svc.package)
         .map_or(String::new(), |path| format!(".with_keys(&{path})"))
 }
