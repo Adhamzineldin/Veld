@@ -152,3 +152,28 @@ The Node agent found one message that repeats a value outside its own crates:
 On a wrong instruction of the main session, the Java target was changed to write a `Page`'s `total` as a JSON number in the audit event (commit "fix(java): the total of a page is a JSON number in the audit event", `Platform.numberTotals`). The wire form is a string of digits, the audit event carries the result as it is sent, and the golden now says `"total":"1"`.
 - **Java**: remove `Platform.numberTotals` and its call, so the event has the string again; keep the driver `AuditGoldens.java` without any conversion; correct the sentence in `spec/targets/java.md` 17.
 - **Node, Rust**: write what is sent (a string); no conversion anywhere.
+
+# P1, the outbox, P4 and P2 compared (29 Nov; `spec/platform.md` 9.2, 11 and 22 now say the rule)
+
+## Java
+- **The audit event's `total`**: delete `Platform.numberTotals` and its call (the event carries the string as sent), and the `textOfTotal` bridge in `AuditGoldens.java`; correct `spec/targets/java.md` 17.
+- **The test handler and `@auth(none)`**: ignore `Veld-Test-Principal` for an endpoint without auth (today it is passed through, so a `@visible` field can be shown).
+- **The client after `429`**: when the wait does not fit, raise the typed `TooManyRequests` with its `retryAfter` (today a `VeldTransportError`).
+- **`FlagContext.tenant`**: fill it with the caller's tenant text (`Router.java` near 792, `Events.java` near 493 for events: no caller, so absent).
+- Stale text in `spec/targets/java.md`: it says Node still evaluates `old()` operands of a flag-off `ensure`; Node fixed that.
+
+## Node and TypeScript
+- **The relay when `outbox.pending()` throws**: hand the error to `onError` with no entry and answer 0 (today the relay rejects); `relayOutbox` in `crates/emitters/node/runtime/events.ts`.
+- **The client after `429`**: never wait without bound. Bound the wait by the call's timeout, else the endpoint's deadline, else a default; when it does not fit, raise the typed `TooManyRequests` at once.
+- **`FlagContext.tenant`**: fill it with the caller's tenant text (`tenantText`); correct 5j, which says tenancy is not in the generators.
+
+## Rust
+- **The `messageKey` of a denial** comes from the clause that denied (carry the clause index in the verdict); the `not due` key is set where that refusal is made. Today both are found again from the message text (`messages.rs` `key_of`).
+- **A replayed idempotent answer** is sent as stored, not translated again for the replaying request.
+- **WebSocket**: support an endpoint that can send a `@visible` or tenant-scoped value (show and tenant-check each message; today `E0801`); a WebSocket message carries `messageKey`.
+- **Flags are read after binding and validation**, not before (today a request that step 4 refuses has already called the provider).
+- **`FlagContext.tenant`**: the caller's tenant text.
+- **A failing audit hook** hands `on_error` the event (today text only).
+- **A server's clients of consumed services** embed those services' catalogs.
+- The problem document's member order differs from Node and Java (`serde_json` key order); make it the order the other two write if the localisation re-parse allows, else note it.
+- Stale text in `spec/targets/rust.md` about Node and `old()` of a flag-off `ensure`.
