@@ -40,7 +40,7 @@ fn workspace(packages: &[(&str, &str)], consumes: &[(&str, &[&str])]) -> Ir {
                 name: (*name).to_string(),
                 kind: PackageKind::Service,
                 files: vec![SourceFile {
-                    path: format!("{name}.veld"),
+                    path: format!("{}.veld", name.replace('-', "_")),
                     text: (*text).to_string(),
                 }],
                 base_url: None,
