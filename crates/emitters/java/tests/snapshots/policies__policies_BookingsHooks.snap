@@ -9,6 +9,7 @@ import gen.b.bookings.bookings.User;
 import gen.b.runtime.HandlerHooks;
 import gen.b.runtime.RequestContext;
 import gen.b.runtime.RuleWalk;
+import gen.b.runtimeconfig.GenBRuntime;
 import java.time.Clock;
 
 /** The hooks of the `Bookings` service. The constructor takes the hooks its endpoints need. */
@@ -29,7 +30,7 @@ public final class BookingsHooks {
    * @param bearer the bearer-token hook
    */
   public BookingsHooks(BearerAuth bearer) {
-    builder.bearer(bearer::authenticate);
+    builder.bearer(bearer == null ? null : bearer::authenticate);
   }
 
   /** Observes errors that become `Internal`; a failing hook never changes the response. */
@@ -44,16 +45,16 @@ public final class BookingsHooks {
     return this;
   }
 
-  /** What happens when a rule is violated by this server's own output: `STRICT` (default) answers `500 Internal`, `AUDIT` sends the response and reports, `OFF` skips the check. */
-  public BookingsHooks rulesOutput(RuleWalk.OutputMode mode) {
-    builder.rulesOutput(mode);
-    return this;
-  }
-
   /** Observes every violated rule; a failing hook never changes the response. */
   public BookingsHooks onRuleViolation(RuleWalk.Hook hook) {
     builder.onRuleViolation(hook);
     return this;
+  }
+
+  /** The hooks with the rule output mode of the runtime config. */
+  HandlerHooks build(GenBRuntime config) {
+    builder.rulesOutput(config.rulesOutput());
+    return builder.build();
   }
 
   /** The clock `now` reads in endpoint rules, once per request (default: the system clock). */
