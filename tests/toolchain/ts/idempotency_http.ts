@@ -13,6 +13,8 @@ const MIXED = '0000000a-0000-4000-8000-00000000000b';
 const SIG = /^veld:bookings\/Bookings\.[a-zA-Z]+@[0-9a-f]{16}$/;
 const OTHER = 'this idempotency key was used with other parameters';
 const RUNNING = 'a request with this idempotency key is still running';
+/** The `ar` catalog the fixture is generated with (`veld/version` is the text of a refused `If-Match`). */
+const VERSION_AR = 'تغيرت النسخة';
 const KEY_ISSUE = { path: 'header.Idempotency-Key', code: 'type', message: 'must be 1 to 255 visible ASCII characters' };
 
 /** What the store was asked, and failures on demand. */
@@ -163,6 +165,7 @@ interface Answer {
   replay: string | null;
   etag: string | null;
   contentType: string | null;
+  language: string | null;
   doc: Doc;
 }
 
@@ -184,6 +187,7 @@ async function send(
     replay: res.headers.get('veld-idempotent-replay'),
     etag: res.headers.get('etag'),
     contentType: res.headers.get('content-type'),
+    language: res.headers.get('content-language'),
     doc: (text === '' ? {} : JSON.parse(text)) as Doc,
   };
 }
@@ -301,6 +305,22 @@ async function main(): Promise<void> {
   assert.equal(staleAgain.status, 412);
   assert.equal(staleAgain.replay, 'true');
   assert.equal(staleAgain.text, stale.text);
+  assert.deepEqual(calls, []);
+
+  // A stored answer keeps its language (spec/rules.md section 11.12): the replay of a 412 that was written from the
+  // `ar` catalog has `Content-Language: ar` although the retry asks for no language.
+  const arabic = await send(url, 'PUT', `/bookings/rooms/${ID}`, {
+    headers: { 'idempotency-key': 's-lang', 'if-match': '"3"', 'accept-language': 'ar' },
+    body: { name: 'Blue' },
+  });
+  assert.equal(arabic.status, 412);
+  assert.equal(arabic.language, 'ar');
+  assert.equal(arabic.doc.violations?.[0]?.message, VERSION_AR);
+  const arabicAgain = await put('s-lang', '"4"');
+  assert.equal(arabicAgain.status, 412);
+  assert.equal(arabicAgain.replay, 'true');
+  assert.equal(arabicAgain.language, 'ar');
+  assert.equal(arabicAgain.text, arabic.text);
   assert.deepEqual(calls, []);
 
   // A success carries the ETag, and so does its replay; the lookup is before the version guard.
