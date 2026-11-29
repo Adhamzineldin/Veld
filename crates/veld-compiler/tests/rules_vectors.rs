@@ -69,8 +69,13 @@ fn every_rules_contract_compiles_without_errors() {
 
 fn reads_of(ir: &Ir, model: &str, rule: &str) -> Option<Vec<String>> {
     let decl = ir.decls.iter().find(|d| d.name == model)?;
-    let r = decl.rules().iter().find(|r| r.name == rule)?;
-    Some(r.reads.clone())
+    if let Some(r) = decl.rules().iter().find(|r| r.name == rule) {
+        return Some(r.reads.clone());
+    }
+    // A derived field that cannot be computed is reported under its own name, with what its
+    // expression reads (`spec/rules.md` section 17.2).
+    let f = decl.derived_fields().into_iter().find(|f| f.name == rule)?;
+    Some(f.derived_reads())
 }
 
 #[test]
