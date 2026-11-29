@@ -167,8 +167,7 @@ fn a_contract_without_timed_edges_lists_nothing() {
 
 fn core_vectors(name: &str) -> (Ir, String) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/rules/core");
-    let ir =
-        compile_text(&std::fs::read_to_string(dir.join(format!("{name}.veld"))).unwrap());
+    let ir = compile_text(&std::fs::read_to_string(dir.join(format!("{name}.veld"))).unwrap());
     let cases = std::fs::read_to_string(dir.join(format!("{name}.json"))).unwrap();
     (ir, cases)
 }

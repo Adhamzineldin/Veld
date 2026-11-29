@@ -211,8 +211,7 @@ fn a_list_at_the_root_names_its_items_with_an_index() {
 
 fn vectors() -> Ir {
     let text =
-        std::fs::read_to_string(root().join("tests/rules/endpoints/visibility.veld"))
-            .unwrap();
+        std::fs::read_to_string(root().join("tests/rules/endpoints/visibility.veld")).unwrap();
     compile_text("t", &text)
 }
 
