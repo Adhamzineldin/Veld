@@ -10,6 +10,8 @@ import type { Room } from '../models/bookings';
 import { Booking, Mixed, Party, Receipt, Strict } from '../models/bookings';
 import type { InternalData, NotFoundData, ValidationErrorData } from '../prelude';
 import { Internal, NotFound, ValidationError } from '../prelude';
+import type { ApiRuntime } from '../runtime';
+import { checkRuntime } from '../runtime';
 import * as veldRules from '../runtime/rules';
 import * as veld from '../runtime/veld';
 
@@ -63,8 +65,6 @@ export interface PartiesHooks {
   clock?: (ctx: veld.RequestContext) => Date;
   onError?: (err: unknown, ctx: veld.RequestContext) => void;
   validateResponses?: boolean;
-  /** How rules on this server's own output are enforced (default `strict`). */
-  rules?: { output?: veld.RuleOutputMode };
   onRuleViolation?: (event: veld.RuleViolationEvent) => void;
 }
 
@@ -249,7 +249,8 @@ export function partiesEndpoints(impl: PartiesService, loaders: PartiesFactLoade
 }
 
 /** Builds the HTTP handler for `Parties`. Mount it with an adapter from `./adapters`. */
-export function createPartiesHandler(impl: PartiesService, hooks: PartiesHooks): veld.VeldHandler {
+export function createPartiesHandler(impl: PartiesService, hooks: PartiesHooks, runtime?: ApiRuntime): veld.VeldHandler {
+  const config = checkRuntime(runtime);
   const endpoints = partiesEndpoints(impl, hooks.facts);
-  return veld.createHandler(endpoints, { unauthorized: 'about:blank', validation: ValidationError.sig, internal: Internal.sig, notFound: NotFound.sig }, hooks);
+  return veld.createHandler(endpoints, { unauthorized: 'about:blank', validation: ValidationError.sig, internal: Internal.sig, notFound: NotFound.sig }, { ...hooks, rules: { output: config.rules?.output ?? 'strict' } });
 }
