@@ -116,11 +116,22 @@ test starts the receiver, waits for its `READY`, runs the sender, and compares:
 - the metadata `id`, `source`, `type`, `time` and the key (`subject`) with what the sender's
   publisher returned, and `attempt` 1; no message with another signature or rules digest than the
   receiver's own (no contract mismatch); and the same `type` in every row;
-- the dead-letter copy of an event whose handler throws (`@retry(max: 1)`, so two runs): `veldreason`
-  `handler`, `veldattempts` 2, `veldgroup`, the key and the original envelope members and data;
-- on Kafka, the partition of every key (twelve keys, six partitions, read back by a plain consumer),
-  which must be the one of the Java client's `murmur2` partitioner, computed in the test, whichever
-  language published.
+- three dead-letter copies, exactly (`spec/events.md` section 10.5, goldens in
+  `tests/wire/events/dead-letter.json`), each under the key of its original:
+  - `handler`: an event whose handler throws (`@retry(max: 1)`, so two runs): `veldreason`
+    `handler`, `veldattempts` 2, `veldgroup`, and the original envelope members and data;
+  - `malformed`: bytes that are not an envelope (not UTF-8, not JSON), which the sender writes with
+    the broker's own client (`kafkajs`, `kafka-clients`, `rdkafka`; `amqplib`, `amqp-client`,
+    `lapin`), past its generated publisher. The copy must be those bytes, byte for byte, with
+    nothing added (a message that is not a JSON object has nowhere to hold `veld*` members);
+  - `shape`: an envelope of the right event type whose data lacks the required field `customer`,
+    written the same way. The copy must be, byte for byte, the canonical JSON of that envelope plus
+    `veldreason` `shape`, `veldgroup`, `veldattempts` 0 (a rejected message is not retried) and
+    `veldissues` (`[{"code":"required","message":"is required","path":"$.customer"}]` as text);
+  - neither raw message reaches a handler: the count of decoded events is still exact;
+- on Kafka, the partition of every key (the twelve events and the two raw messages, six partitions,
+  read back by a plain consumer), which must be the one of the Java client's `murmur2` partitioner,
+  computed in the test, whichever language published.
 
 Every wait has a limit: a program that is not ready, or not finished, after two minutes is killed
 and the test fails with its output (the Rust build has 45 minutes, for the first librdkafka build).
