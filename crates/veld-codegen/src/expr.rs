@@ -74,6 +74,9 @@ pub trait ExprPrinter {
         arg_types: &[&ExprType],
         out: &ExprType,
     ) -> Printed;
+    /// Called before the list of a comprehension is printed, with the whole comprehension: a
+    /// printer that must know where the list comes from reads it here. It does nothing by default.
+    fn enter_quant(&mut self, _q: &QuantExpr) {}
     /// Called before the body of a comprehension is printed, and after it.
     fn enter_var(&mut self, var: &str, elem: &ExprType);
     fn exit_var(&mut self, var: &str);
@@ -139,6 +142,7 @@ fn print_call<P: ExprPrinter + ?Sized>(p: &mut P, c: &CallExpr, out: &ExprType) 
 }
 
 fn print_quant<P: ExprPrinter + ?Sized>(p: &mut P, q: &QuantExpr) -> Printed {
+    p.enter_quant(q);
     let list = print_expr(p, &q.list);
     let elem = element_type(&q.list.t).unwrap_or(ExprType::Type(Type::Scalar(Scalar::Json)));
     p.enter_var(&q.var, &elem);

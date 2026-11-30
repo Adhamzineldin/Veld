@@ -88,3 +88,42 @@ model Draft {
   rule after: next > 0
   rule doubled: double > 0
 }
+
+// A derived field that fails for one item only (division by zero): a rule of the item is skipped
+// for that item, and a rule of the parent is skipped only when its evaluation reads that item.
+model Part {
+  n: int
+  ratio: int = 100 / n
+  rule small: ratio < 50
+}
+
+// `all` stops at the first item that fails it, so an item after it is never read.
+model Parts {
+  parts: Part[]
+  rule allSmall: all(parts, p => p.ratio < 50)
+  rule noneBig: !any(parts, p => p.ratio >= 50)
+}
+
+// `sum` and `count` read every item.
+model Tally {
+  parts: Part[]
+  rule bounded: sum(parts, p => p.ratio) < 150
+  rule fewBig: count(parts, p => p.ratio >= 50) < 2
+}
+
+// A list in a list.
+model Row {
+  cells: Part[]
+}
+
+model Grid {
+  rows: Row[]
+  rule allSmall: all(rows, r => all(r.cells, c => c.ratio < 50))
+}
+
+// A derived field of a nested model, read after a short circuit.
+model Gate {
+  open: bool
+  part: Part
+  rule gate: open && part.ratio < 50
+}

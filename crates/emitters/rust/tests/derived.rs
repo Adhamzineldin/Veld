@@ -434,7 +434,7 @@ fn vector_crate(ir: &Ir) -> FileSet {
     files
 }
 
-/// The 22 cases of `derived.json`: 21 run through generated Rust (the draft case is the
+/// The 30 cases of `derived.json`: 29 run through generated Rust (the draft case is the
 /// partial check, which only TypeScript and the reference evaluator have), comparing `expect`, the
 /// violations and the `computed` values.
 #[test]
@@ -444,11 +444,11 @@ fn the_derived_vectors_pass_through_generated_rust() {
     }
     let text = std::fs::read_to_string(core_file("derived.json")).unwrap();
     let all = load_cases(&text).unwrap();
-    assert_eq!(all.len(), 22, "the file has 22 cases");
+    assert_eq!(all.len(), 30, "the file has 30 cases");
     let cases: Vec<&Case> = all.iter().filter(|c| !c.partial).collect();
     assert_eq!(
         cases.len(),
-        21,
+        29,
         "one case is the partial check, which Rust does not have"
     );
     let ir = vector_ir();

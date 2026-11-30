@@ -31,6 +31,11 @@ pub enum Fail {
     /// optional value that the compiler proved present and is not. It never happens after
     /// validation; it is reported as `invalid_value`.
     Input,
+    // @if derived
+    /// A read of a derived field of a nested value that has no value (`spec/rules.md` section
+    /// 17.2): the rule is skipped, or the derived field is not computed, and nothing is reported.
+    Missing,
+    // @end
     // #if endpoint_rules
     /// The key of an optional fact reads a value that is absent: there is no such fact.
     Absent,
@@ -50,6 +55,9 @@ impl Fail {
         match self {
             Fail::Eval(e) => e.as_str(),
             Fail::Input => "invalid_value",
+            // @if derived
+            Fail::Missing => "missing",
+            // @end
             // #if endpoint_rules
             Fail::Absent => "absent",
             // #endif
@@ -230,25 +238,30 @@ pub fn run<T: Invariants + DeserializeOwned + super::error::VeldDecl>(node: &Val
 #[must_use]
 pub fn absent_patterns(schema: &Schema, v: &Value) -> Vec<String> {
     let mut found = std::collections::BTreeSet::new();
-    collect_absent(schema, v, "", &mut found);
+    collect_absent(schema, v, ("", ""), &mut found);
     found.into_iter().collect()
 }
 
-fn collect_absent(schema: &Schema, v: &Value, at: &str, out: &mut std::collections::BTreeSet<String>) {
+/// `at` is the pattern and the path of the value (`items[]` and `items[1]`): both of a field with
+/// no value are collected, the pattern for a rule that reads the field of any item and the path
+/// for a read of the item that was reached.
+fn collect_absent(schema: &Schema, v: &Value, at: (&str, &str), out: &mut std::collections::BTreeSet<String>) {
+    let join = |base: &str, wire: &str| if base.is_empty() { wire.to_string() } else { format!("{base}.{wire}") };
     match schema {
         Schema::List(of, _) => {
-            for x in v.as_array().into_iter().flatten() {
-                collect_absent(of, x, &format!("{at}[]"), out);
+            for (i, x) in v.as_array().into_iter().flatten().enumerate() {
+                collect_absent(of, x, (&format!("{}[]", at.0), &format!("{}[{i}]", at.1)), out);
             }
         }
         Schema::Model(m) => {
             let Value::Object(map) = v else { return };
             for f in m.fields {
-                let here = if at.is_empty() { f.wire.to_string() } else { format!("{at}.{}", f.wire) };
+                let here = (join(at.0, f.wire), join(at.1, f.wire));
                 match map.get(f.wire) {
-                    Some(x) => collect_absent(f.schema, x, &here, out),
+                    Some(x) => collect_absent(f.schema, x, (&here.0, &here.1), out),
                     None if f.derived => {
-                        out.insert(here);
+                        out.insert(here.0);
+                        out.insert(here.1);
                     }
                     None => {}
                 }
@@ -261,8 +274,8 @@ fn collect_absent(schema: &Schema, v: &Value, at: &str, out: &mut std::collectio
             }
         }
         Schema::Page(of) => {
-            for x in v.get("items").and_then(Value::as_array).into_iter().flatten() {
-                collect_absent(of, x, &format!("{at}[]"), out);
+            for (i, x) in v.get("items").and_then(Value::as_array).into_iter().flatten().enumerate() {
+                collect_absent(of, x, (&format!("{}[]", at.0), &format!("{}[{i}]", at.1)), out);
             }
         }
         Schema::Scalar(..) | Schema::Enum(_) | Schema::Map(..) => {}
@@ -281,6 +294,16 @@ pub fn absent_in(map: &std::collections::BTreeMap<String, Vec<String>>, param: &
 pub fn is_absent(absent: &[String], pattern: &str) -> bool {
     absent.iter().any(|a| a == pattern)
 }
+
+/// The read of a derived field of a nested value, by its path in the value (`items[1].total`): a
+/// field that has no value ends the evaluation, where the rule is skipped and a derived field is
+/// left without a value (`spec/rules.md` section 17.2). Only the read that is reached fails.
+///
+/// # Errors
+/// [`Fail::Missing`] when the field has no value.
+pub fn seen(absent: &[String], path: &str) -> Res<()> {
+    if is_absent(absent, path) { Err(Fail::Missing) } else { Ok(()) }
+}
 // @end
 
 /// Records the outcome of one rule: nothing when it holds, a violation when it does not or could
@@ -288,6 +311,9 @@ pub fn is_absent(absent: &[String], pattern: &str) -> bool {
 pub fn record(out: &mut Vec<Violation>, path: &str, id: &str, name: &str, fields: &[&str], message: &str, verdict: Res<bool>) {
     let (message, error) = match verdict {
         Ok(true) => return,
+        // @if derived
+        Err(Fail::Missing) => return,
+        // @end
         Ok(false) => (message.to_string(), None),
         Err(f) => (format!("rule {name} could not be evaluated"), Some(f.as_str().to_string())),
     };
@@ -882,6 +908,64 @@ pub fn sum_f64<T>(items: &[T], f: impl Fn(&T) -> Res<f64>) -> Res<f64> {
 pub fn sum_dec<T>(items: &[T], f: impl Fn(&T) -> Res<Decimal>) -> Res<Decimal> {
     items.iter().try_fold(Decimal::from_i64(0), |acc, x| Ok(acc.add(&f(x)?)))
 }
+
+// @if derived
+/// The path of item `k` of the list at `prefix`.
+fn item_at(prefix: &str, k: usize) -> String {
+    format!("{prefix}[{k}]")
+}
+
+/// [`all`] for a body that reads derived fields of the items: `f` is given the path of the item.
+pub fn all_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<bool>) -> Res<bool> {
+    for (k, item) in items.iter().enumerate() {
+        if !f(item, &item_at(prefix, k))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// [`any`] for a body that reads derived fields of the items.
+pub fn any_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<bool>) -> Res<bool> {
+    for (k, item) in items.iter().enumerate() {
+        if f(item, &item_at(prefix, k))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// [`count`] for a body that reads derived fields of the items.
+pub fn count_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<bool>) -> Res<i32> {
+    let mut hits = 0usize;
+    for (k, item) in items.iter().enumerate() {
+        if f(item, &item_at(prefix, k))? {
+            hits += 1;
+        }
+    }
+    len_n(hits)
+}
+
+/// [`sum_i32`] for a body that reads derived fields of the items.
+pub fn sum_i32_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<i32>) -> Res<i32> {
+    items.iter().enumerate().try_fold(0i32, |acc, (k, x)| Ok(num::add_i32(acc, f(x, &item_at(prefix, k))?)?))
+}
+
+/// [`sum_i64`] for a body that reads derived fields of the items.
+pub fn sum_i64_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<i64>) -> Res<i64> {
+    items.iter().enumerate().try_fold(0i64, |acc, (k, x)| Ok(num::add_i64(acc, f(x, &item_at(prefix, k))?)?))
+}
+
+/// [`sum_f64`] for a body that reads derived fields of the items.
+pub fn sum_f64_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<f64>) -> Res<f64> {
+    items.iter().enumerate().try_fold(0.0f64, |acc, (k, x)| Ok(num::add_f64(acc, f(x, &item_at(prefix, k))?)?))
+}
+
+/// [`sum_dec`] for a body that reads derived fields of the items.
+pub fn sum_dec_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<Decimal>) -> Res<Decimal> {
+    items.iter().enumerate().try_fold(Decimal::from_i64(0), |acc, (k, x)| Ok(acc.add(&f(x, &item_at(prefix, k))?)))
+}
+// @end
 
 // ---------------------------------------------------------------------------
 // The server's view

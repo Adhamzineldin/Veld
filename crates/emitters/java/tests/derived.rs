@@ -301,7 +301,7 @@ fn core_ir() -> Ir {
     out.ir.unwrap()
 }
 
-/// The 22 cases of `derived.json` (the partial one is TypeScript only): the violations,
+/// The 30 cases of `derived.json` (the partial one is TypeScript only): the violations,
 /// the values at the paths of `computed` and the same values through the generated public function,
 /// for the client role and for both releases.
 #[test]
@@ -400,8 +400,8 @@ fn the_core_vectors_pass_on_generated_java() {
     assert_eq!(seen, cases.len(), "the driver answered {seen} cases");
     assert_eq!(
         (total, partial),
-        (22, 1),
-        "the vector file has 22 cases, one of them partial"
+        (30, 1),
+        "the vector file has 30 cases, one of them partial"
     );
     assert!(
         failures.is_empty(),
