@@ -82,7 +82,7 @@ Branch `feat/rules-and-events`. The plan is `rules-and-events.md`; the normative
 
 Both items were found in the test run and left open only because there was no time. Neither blocks a feature, and both cost about half a day to a day.
 
-1. Done: the Rust skip of an absent derived field is per read, item by item (`spec/targets/rust.md` section 16), with 13 new shared vector cases in `tests/rules/core/derived.json` that the reference and all three targets pass (commit RUSTPERITEM).
+1. Done: the Rust skip of an absent derived field is per read, item by item (`spec/targets/rust.md` section 16), with 13 new shared vector cases in `tests/rules/core/derived.json` that the reference and all three targets pass (commit b2563274).
 2. Done: the cross-language broker test checks the dead-letter reasons `handler`, `malformed` and `shape` between every pair of languages on both brokers (commit d52dbd13).
 
 ## Decisions waiting for the owner
