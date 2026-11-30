@@ -19,7 +19,7 @@ use edges_server::edges::edges::{Gauge, Kit, Line, Me, Order, Paid, Part, Tick, 
 use edges_server::edges::live_server::{FeedRequest, LiveHandler, LiveService};
 use edges_server::edges::receipts_events::{ReceiptsEventHandlers, subscribe_receipts_events};
 use edges_server::edges::shop_server::{
-    CheckedRequest, ENDPOINTS, GatedRequest, GaugeFacts, GaugeRequest, KitRequest, LineRequest, ManyRequest, MeRequest, PartRequest, PlaceRequest,
+    CheckTagsRequest, CheckedRequest, ENDPOINTS, GatedRequest, GaugeFacts, GaugeRequest, KitRequest, LineRequest, ManyRequest, MeRequest, PartRequest, PlaceRequest,
     ShelfRequest, ShopFactLoaders, ShopHandler, ShopHooks, ShopService, SpendFacts, SpendRequest,
 };
 use edges_server::runtime_config::EdgesServerRuntime;
@@ -90,6 +90,10 @@ impl ShopService for Impl {
     }
 
     async fn many(&self, _request: ManyRequest, _ctx: &RequestContext) -> Result<(), Error> {
+        Ok(())
+    }
+
+    async fn check_tags(&self, _request: CheckTagsRequest, _ctx: &RequestContext) -> Result<(), Error> {
         Ok(())
     }
 
@@ -360,6 +364,20 @@ async fn endpoint_statements_and_pages_read_a_missing_derived_field() {
     // Only the denial of `/gated` was told to the hook (a policy that denies is a rejection,
     // spec/rules.md 11.3); the skipped statements and the page told nothing.
     assert_eq!(heard(&s), vec!["veld:edges/NextPositive/Input/Rejected".to_string()]);
+}
+
+/// A read of a derived field that has no value ends a statement of an endpoint block only where it
+/// is reached (`spec/rules.md` 17.2), not wherever any item lacks the value: `all` stops at a
+/// first tag that is not cheap, so the `next` of the others is never read and the `require` fails.
+async fn a_statement_skips_only_where_the_missing_field_is_read() {
+    let s = serve(None).await;
+    let a = post(&s, "/shop/tags", &[], Some(json!([{ "price": 200 }, { "price": 5 }]))).await;
+    assert_eq!(a.status, 422, "the read of `next` is not reached: {}", a.text);
+    assert!(a.text.contains("Every tag is cheap"), "{}", a.text);
+    let a = post(&s, "/shop/tags", &[], Some(json!([{ "price": 5 }, { "price": 200 }]))).await;
+    assert_eq!(a.status, 204, "the read of `next` of the first tag is reached: skipped: {}", a.text);
+    let a = post(&s, "/shop/tags", &[], Some(json!([{ "price": 5 }]))).await;
+    assert_eq!(a.status, 204, "{}", a.text);
 }
 
 /// The principal is given its derived fields once per request after authentication, for every
@@ -647,6 +665,7 @@ async fn main() {
     a_fact_that_cannot_be_computed_is_internal().await;
     a_derived_field_without_a_value_skips_at_any_depth_in_a_request().await;
     endpoint_statements_and_pages_read_a_missing_derived_field().await;
+    a_statement_skips_only_where_the_missing_field_is_read().await;
     the_principal_is_completed_for_every_endpoint().await;
     a_stream_item_is_computed().await;
     the_output_mode_decides_what_a_failing_result_does().await;
