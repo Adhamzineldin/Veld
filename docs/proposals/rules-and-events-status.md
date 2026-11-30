@@ -86,7 +86,7 @@ Both items were found in the test run and left open only because there was no ti
    - **Where:** the generated rule checks in `crates/emitters/rust` (written as a limit in `spec/targets/rust.md` ~357, "the skip … is by pattern, not by item").
    - **To do:** one guard per item instead of one per pattern. Then a shared vector case under `tests/rules/core/` (one item fails to compute, another violates the rule) that all three targets and `veld-rules` pass, and the snapshots it changes, reviewed.
    - **Then** remove the limit from `rust.md`.
-2. Done: the cross-language broker test checks the dead-letter reasons `handler`, `malformed` and `shape` between every pair of languages on both brokers (commit COMMIT).
+2. Done: the cross-language broker test checks the dead-letter reasons `handler`, `malformed` and `shape` between every pair of languages on both brokers (commit d52dbd13).
 
 ## Decisions waiting for the owner
 
