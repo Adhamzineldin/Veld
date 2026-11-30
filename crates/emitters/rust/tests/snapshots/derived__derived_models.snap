@@ -194,34 +194,26 @@ impl veld::rules::Derive for Order {
     fn derive_fields(&mut self, node: &mut serde_json::Map<String, serde_json::Value>, mode: veld::rules::Mode, path: &str, absent: &[String], out: &mut Vec<veld::rules::Violation>) {
         use veld::rules as vr;
         // subtotal
-        let ok_subtotal = if !vr::is_absent(absent, "items[].total") {
-            match
-                vr::derived(out, path, "veld:chain/Order.subtotal@c511f7ed4c0edcdb", "subtotal", &["items"], (|| -> vr::Res<String> { Ok(vr::sum_dec(&vr::list(&self.items, |e| Ok(&(*e)))?, |v_i| -> vr::Res<vr::Decimal> { Ok(vr::dec(&v_i.total)?) })?.to_string()) })())
-            {
-                Some(v) => {
-                    self.subtotal = v;
-                    vr::put(node, "subtotal", &self.subtotal);
-                    true
-                }
-                None => false,
+        let ok_subtotal = match
+            vr::derived(out, path, "veld:chain/Order.subtotal@c511f7ed4c0edcdb", "subtotal", &["items"], (|| -> vr::Res<String> { Ok(vr::sum_dec_at("items", &vr::list(&self.items, |e| Ok(&(*e)))?, |v_i, at_v_i| -> vr::Res<vr::Decimal> { Ok({ vr::seen(absent, &format!("{}.total", at_v_i))?; vr::dec(&v_i.total)? }) })?.to_string()) })())
+        {
+            Some(v) => {
+                self.subtotal = v;
+                vr::put(node, "subtotal", &self.subtotal);
+                true
             }
-        } else {
-            false
+            None => false,
         };
         // total
-        let ok_total = if ok_subtotal {
-            match
-                vr::derived(out, path, "veld:chain/Order.total@cccefecf29986f06", "total", &["subtotal", "discount"], (|| -> vr::Res<String> { Ok(vr::dec(&self.subtotal)?.sub(&vr::dec(&self.discount)?).to_string()) })())
-            {
-                Some(v) => {
-                    self.total = v;
-                    vr::put(node, "total", &self.total);
-                    true
-                }
-                None => false,
+        let ok_total = match
+            vr::derived(out, path, "veld:chain/Order.total@cccefecf29986f06", "total", &["subtotal", "discount"], (|| -> vr::Res<String> { Ok({ vr::need(ok_subtotal)?; vr::dec(&self.subtotal)? }.sub(&vr::dec(&self.discount)?).to_string()) })())
+        {
+            Some(v) => {
+                self.total = v;
+                vr::put(node, "total", &self.total);
+                true
             }
-        } else {
-            false
+            None => false,
         };
         // count
         let ok_count = match
@@ -263,9 +255,7 @@ impl veld::rules::Invariants for Order {
     fn check_rules_absent(&self, mode: veld::rules::Mode, path: &str, absent: &[String], out: &mut Vec<veld::rules::Violation>) {
         use veld::rules as vr;
         // notNegative
-        if !vr::is_absent(absent, "total") {
-            vr::record(out, path, Self::RULE_NOT_NEGATIVE, "notNegative", &["total"], "violates rule notNegative", (|| -> vr::Res<bool> { Ok(vr::dec(&self.total)?.compare(&vr::dec("0")?).is_ge()) })());
-        }
+        vr::record(out, path, Self::RULE_NOT_NEGATIVE, "notNegative", &["total"], "violates rule notNegative", (|| -> vr::Res<bool> { Ok({ vr::seen(absent, "total")?; vr::dec(&self.total)? }.compare(&vr::dec("0")?).is_ge()) })());
     }
 }
 

@@ -3,10 +3,11 @@
 //! field is among them.
 //!
 //! A read is named by a **pattern**: the wire names from the declaration down, with `[]` for a
-//! list (`total`, `customer.total`, `items[].total`). The runtime collects the patterns of the
-//! derived fields that have no value in a value (`veld::rules::collect_absent`), and generated
-//! code skips a rule or a derived field whose reads include one of them, as the reference
-//! evaluator skips a read of a field that has no value.
+//! list (`total`, `customer.total`, `items[].total`). The runtime collects the patterns and the
+//! paths (`items[1].total`) of the derived fields that have no value in a value
+//! (`veld::rules::absent_patterns`). The patterns serve the endpoint blocks, which skip a statement
+//! whose reads include one; a rule or a derived field checks the path of each read where it
+//! happens (`vr::seen`), as the reference evaluator skips a read of a field that has no value.
 
 use std::collections::BTreeSet;
 

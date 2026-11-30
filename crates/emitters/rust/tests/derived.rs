@@ -101,9 +101,10 @@ fn a_derived_field_gets_a_schema_flag_a_derive_function_and_a_public_function() 
     let at = |needle: &str| order.find(needle).unwrap_or_else(|| panic!("{needle}"));
     assert!(at("// subtotal") < at("// total"));
     assert!(at("// total") < at("// count"));
-    assert!(order.contains("let ok_total = if ok_subtotal"), "{order}");
-    // A rule that reads a derived field is skipped when the field has no value.
-    assert!(models.contains("!vr::is_absent(absent, \"total\")"));
+    // A read of a derived field of the object is checked where it happens (spec/targets/rust.md
+    // section 16), not by a condition in front of the field or the rule.
+    assert!(order.contains("vr::need(ok_subtotal)?"), "{order}");
+    assert!(models.contains("vr::seen(absent, \"total\")?"));
 }
 
 /// A contract without a derived field does not get one word of the feature: no flag in a schema,
@@ -198,7 +199,7 @@ service Kits at \"/kits\" {
 ";
 
 #[test]
-fn a_read_of_a_nested_derived_field_is_guarded_by_its_pattern() {
+fn a_read_of_a_nested_derived_field_is_guarded_where_it_is_read() {
     let ir = compile_text(NESTED, "nested");
     let files = run(
         &ir,
@@ -210,24 +211,27 @@ fn a_read_of_a_nested_derived_field_is_guarded_by_its_pattern() {
     );
     let models = text(&files, "src/nested/nested.rs");
     let rules = &models[models.find("impl veld::rules::Invariants for Kit").unwrap()..];
-    // The rules: the patterns of the derived fields they read, at any depth.
+    // The rules: the path of each derived field of a nested value is checked where it is read
+    // (spec/targets/rust.md section 16: the skip is by read, item by read, not by pattern).
     assert!(
-        rules.contains("if !vr::is_absent(absent, \"parts[].next\")"),
+        rules.contains("vr::seen(absent, &format!(\"{}.next\", at_v_p))?"),
         "{rules}"
     );
     assert!(
-        rules.contains("if !vr::is_absent(absent, \"box.part.next\")"),
+        rules.contains("vr::seen(absent, \"box.part.next\")?"),
+        "{rules}"
+    );
+    assert!(rules.contains("vr::all_at(\"parts\", &"), "{rules}");
+    assert!(
+        !rules.contains("is_absent(absent, \"parts[].next\")"),
         "{rules}"
     );
     assert!(rules.contains("absent: &[String]"), "{rules}");
-    // The derived fields: blocked by an absent nested value, and by a `@readonly` field below the
-    // first level, which is absent in a request.
+    // The derived fields: the same read-site check, and a `@readonly` field below the first level,
+    // which is absent in a request, still blocks statically.
     let derive = &models[models.find("impl veld::rules::Derive for Kit").unwrap()..];
     let at = |name: &str| &derive[derive.find(&format!("// {name}\n")).unwrap()..];
-    assert!(
-        at("bump").contains("let ok_bump = if !vr::is_absent(absent, \"parts[].next\") {"),
-        "{derive}"
-    );
+    assert!(at("bump").contains("vr::seen(absent, "), "{derive}");
     assert!(
         at("serials").contains("let ok_serials = if mode != vr::Mode::Request {"),
         "{derive}"
@@ -434,7 +438,7 @@ fn vector_crate(ir: &Ir) -> FileSet {
     files
 }
 
-/// The 30 cases of `derived.json`: 29 run through generated Rust (the draft case is the
+/// The 35 cases of `derived.json`: 34 run through generated Rust (the draft case is the
 /// partial check, which only TypeScript and the reference evaluator have), comparing `expect`, the
 /// violations and the `computed` values.
 #[test]
@@ -444,11 +448,11 @@ fn the_derived_vectors_pass_through_generated_rust() {
     }
     let text = std::fs::read_to_string(core_file("derived.json")).unwrap();
     let all = load_cases(&text).unwrap();
-    assert_eq!(all.len(), 30, "the file has 30 cases");
+    assert_eq!(all.len(), 35, "the file has 35 cases");
     let cases: Vec<&Case> = all.iter().filter(|c| !c.partial).collect();
     assert_eq!(
         cases.len(),
-        29,
+        34,
         "one case is the partial check, which Rust does not have"
     );
     let ir = vector_ir();
