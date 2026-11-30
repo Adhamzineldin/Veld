@@ -4,11 +4,14 @@
 //   node out/cross.js receiver <kafka|rabbitmq> <a|b> <events.json>
 //
 // The sender publishes the events of the file through the generated `SenderPublisher` and a
-// broker adapter, one line `SENT {..}` for each (what the publisher returned). The receiver
+// broker adapter, one line `SENT {..}` for each (what the publisher returned). Then it writes two
+// messages that the generated publisher would never produce, straight to the topic or exchange
+// with the broker's own client (kafkajs, amqplib): bytes that are not an envelope and an envelope
+// whose data lacks a required field, one line `RAW {kind, key, hex}` for each. The receiver
 // subscribes with the generated `ReceiverSubscriber`, prints `READY`, then one line `EVENT {..}`
 // for each event it decodes (the metadata and the canonical text of the decoded value), one line
 // `MISMATCH {..}` for a message whose signature or rules digest is not the receiver's own,
-// `DEAD {..}` for the copy on the dead-letter destination and, on Kafka, `PARTITIONS {..}`
+// `DEAD {key, hex}` for each copy on the dead-letter destination (its bytes in hex) and, on Kafka, `PARTITIONS {..}`
 // (the partition of every key, read back with a consumer of its own); then `DONE`.
 // The topic names are in the generated code, which the test makes new for each run.
 import * as fs from 'fs';
@@ -30,6 +33,8 @@ if (role === undefined || brokerName === undefined || (channel !== 'a' && channe
 }
 const events = JSON.parse(fs.readFileSync(eventsPath, 'utf8')) as InvoiceSettled[];
 const expected = events.filter((e) => e.memo !== 'boom').length;
+/** The keys of the two raw messages (the events use `...1000` to `...100b`). */
+const key = (i: number): string => `5d2b3a0e-1c11-4a52-8d0f-${(0x1000 + i).toString(16).padStart(12, '0')}`;
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const say = (tag: string, value?: unknown): void => {
   console.log(value === undefined ? tag : `${tag} ${JSON.stringify(value)}`);
@@ -44,7 +49,10 @@ async function until(what: string, done: () => boolean, ms = 60000): Promise<voi
   }
 }
 
-const decoder = new TextDecoder();
+const CONTENT_TYPE = 'application/cloudevents+json; charset=UTF-8';
+/** Not UTF-8 and not JSON: "not an envelope " and the bytes ff fe 7b. */
+const MALFORMED_HEX = '6e6f7420616e20656e76656c6f706520fffe7b';
+const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
 
 interface Broker {
   transport: Transport;
@@ -52,6 +60,8 @@ interface Broker {
   prepare(topics: string[]): Promise<void>;
   /** The partition of every key of `topic`, or null where the broker has none. */
   partitions(topic: string, count: number): Promise<Record<string, number> | null>;
+  /** Writes exact bytes to the topic (the exchange, on RabbitMQ) with the key, past the generated publisher. */
+  raw(topic: string, key: string, bytes: Uint8Array): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -84,6 +94,12 @@ async function kafkaBroker(): Promise<Broker> {
       await consumer.disconnect();
       return seen;
     },
+    async raw(topic, key, bytes) {
+      const producer = kafka.producer();
+      await producer.connect();
+      await producer.send({ topic, messages: [{ key, value: Buffer.from(bytes), headers: { 'content-type': CONTENT_TYPE } }] });
+      await producer.disconnect();
+    },
     close: () => transport.close(),
   };
 }
@@ -97,6 +113,14 @@ async function rabbitBroker(): Promise<Broker> {
     transport,
     prepare: () => Promise.resolve(),
     partitions: () => Promise.resolve(null),
+    async raw(topic, key, bytes) {
+      const channel = await connection.createConfirmChannel();
+      await channel.assertExchange(topic, 'fanout', { durable: true });
+      await new Promise<void>((resolve, reject) => {
+        channel.publish(topic, key, Buffer.from(bytes), { persistent: true, contentType: CONTENT_TYPE }, (e) => (e ? reject(e instanceof Error ? e : new Error(String(e))) : resolve()));
+      });
+      await channel.close();
+    },
     async close() {
       await transport.close();
       await connection.close();
@@ -107,9 +131,29 @@ async function rabbitBroker(): Promise<Broker> {
 async function sender(broker: Broker): Promise<void> {
   const publisher = createSenderPublisher(broker.transport);
   const channelOf = channel === 'a' ? publisher.crossA : publisher.crossB;
+  let first: { source: string; type: string; time: string } | undefined;
   for (const event of events) {
-    say('SENT', await channelOf.invoiceSettled(event));
+    const sent = await channelOf.invoiceSettled(event);
+    say('SENT', sent);
+    first ??= sent;
   }
+  if (first === undefined) throw new Error('no events to send');
+  const topic = `veld.cross.${process.env['VELD_CROSS_RUN'] ?? ''}.${channel}`;
+  // Bytes that are not an envelope: the consumer rejects them as `malformed` and copies them as they are.
+  const malformed = Buffer.from(MALFORMED_HEX, 'hex');
+  await broker.raw(topic, key(100), malformed);
+  say('RAW', { kind: 'malformed', key: key(100), hex: hex(malformed) });
+  // An envelope of the right event whose data lacks the required `customer`: rejected as `shape`.
+  const { customer: _gone, ...data } = events[0] as unknown as Record<string, unknown>;
+  const envelope = Buffer.from(
+    JSON.stringify({
+      specversion: '1.0', id: 'cross-shape-1', source: first.source, type: first.type, subject: key(101),
+      time: first.time, datacontenttype: 'application/json', data,
+    }),
+    'utf8',
+  );
+  await broker.raw(topic, key(101), envelope);
+  say('RAW', { kind: 'shape', key: key(101), hex: hex(envelope) });
 }
 
 async function receiver(broker: Broker): Promise<void> {
@@ -124,7 +168,7 @@ async function receiver(broker: Broker): Promise<void> {
   };
   const copies: Record<string, unknown>[] = [];
   const dead = await broker.transport.subscribe(`${topic}.dlq`, `cross-dlq-reader-${run}-${channel}`, (m) => {
-    copies.push({ key: m.key, ...(JSON.parse(decoder.decode(m.bytes)) as Record<string, unknown>) });
+    copies.push({ key: m.key, hex: hex(m.bytes) });
     return Promise.resolve<Outcome>('done');
   });
   const subscribe = channel === 'a' ? subscribeReceiverAEvents : subscribeReceiverBEvents;
@@ -133,10 +177,11 @@ async function receiver(broker: Broker): Promise<void> {
   const options: ConsumerOptions = { onContractMismatch: (m) => say('MISMATCH', m) };
   const sub = await subscribe(broker.transport, { settled: handler }, options);
   say('READY');
-  const wantCopies = events.length - expected;
+  // The handler's copy, the malformed message and the shape message of the sender.
+  const wantCopies = events.length - expected + 2;
   await until(`${expected} events and ${wantCopies} dead letters`, () => handled >= expected && copies.length >= wantCopies);
   for (const copy of copies) say('DEAD', copy);
-  const parts = await broker.partitions(topic, events.length);
+  const parts = await broker.partitions(topic, events.length + 2);
   if (parts !== null) say('PARTITIONS', parts);
   await sub.close();
   await dead.close();

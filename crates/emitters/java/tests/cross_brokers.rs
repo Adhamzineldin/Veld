@@ -10,8 +10,10 @@
 //! `tests/toolchain/cross/rust/cross.rs`, each have a `sender` and a `receiver` role; this
 //! test starts the receiver, waits for `READY`, runs the sender, and compares what the receiver
 //! decoded with what was sent: the canonical text of every event, the metadata (`id`, `source`,
-//! `type`, `time`, key), the dead-letter copy of an event whose handler throws, and (Kafka) the
-//! partition of every key, which must be the one of the Java client's `murmur2` partitioner.
+//! `type`, `time`, key), the three dead-letter copies (an event whose handler throws, bytes that
+//! are not an envelope, and an envelope whose data lacks a required field; the last two are written
+//! past the generated publisher, with the broker's own client) and (Kafka) the partition of every
+//! key, which must be the one of the Java client's `murmur2` partitioner.
 //!
 //! It runs when `VELD_KAFKA` (bootstrap servers) or `VELD_RABBITMQ` (an AMQP URL) name a broker,
 //! the broker named; `VELD_REQUIRE_BROKERS=1` turns a missing variable into a failure. It needs
@@ -615,7 +617,15 @@ fn direction(b: &Build, broker: &str, from: Lang, to: Lang, channel: &str) -> (P
         "{label}: the receiver saw another signature or rules digest than its own: {mismatches:?}"
     );
     check_events(&label, &wire, &sent, &receiver.tagged("EVENT"));
-    check_dead_letter(&label, b, channel, &wire, &sent, &receiver.tagged("DEAD"));
+    check_dead_letter(
+        &label,
+        b,
+        channel,
+        &wire,
+        &sent,
+        &sender.tagged("RAW"),
+        &receiver.tagged("DEAD"),
+    );
     let mut parts = Partitions::new();
     if let Some(map) = receiver.tagged("PARTITIONS").first() {
         for (k, v) in map.as_object().unwrap() {
@@ -685,40 +695,110 @@ fn check_events(label: &str, wire: &[Value], sent: &[Value], got: &[Value]) {
     }
 }
 
-/// The handler of the event with the memo `boom` throws: with `@retry(max: 1)` it runs twice,
-/// then the original is copied to `<topic>.dlq` with the reason (`spec/events.md` section 10.5).
+/// The bytes of a hex string.
+fn unhex(text: &str) -> Vec<u8> {
+    assert!(text.len().is_multiple_of(2), "odd hex: {text}");
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+/// The keys of the two raw messages the sender writes past its generated publisher: one that is
+/// not an envelope and one whose data lacks a required field. The events use `key(0)` to `key(11)`.
+const RAW_KEYS: [usize; 2] = [100, 101];
+
+/// A dead-letter copy as the receiver read it: the key and the bytes.
+struct Copy {
+    key: Option<String>,
+    bytes: Vec<u8>,
+}
+
+impl Copy {
+    fn of(line: &Value) -> Copy {
+        Copy {
+            key: field(line, "key").map(str::to_string),
+            bytes: unhex(field(line, "hex").expect("a copy line has `hex`")),
+        }
+    }
+
+    /// The copy as a JSON object, or `None` when the bytes are not one.
+    fn object(&self) -> Option<Value> {
+        let v: Value = serde_json::from_slice(&self.bytes).ok()?;
+        v.is_object().then_some(v)
+    }
+}
+
+/// Three messages must reach `<topic>.dlq` (`spec/events.md` section 10.5), each copied once:
+///
+/// - the event with the memo `boom`: its handler throws, and with `@retry(max: 1)` it runs twice,
+///   then the original is copied with the reason `handler`;
+/// - the bytes the sender wrote that are not an envelope: reason `malformed`, so the copy is
+///   those bytes as they are, with nothing added, and no retry (the receiver is not asked twice);
+/// - the envelope the sender wrote whose data lacks a required field: reason `shape`, so the copy
+///   is the envelope with `veldreason`, `veldgroup`, `veldattempts` 0 and `veldissues`, written as
+///   canonical JSON. The golden of each is in `tests/wire/events/dead-letter.json`.
+///
+/// None of the last two reaches the handler (`check_events` counts what the handler decoded).
 fn check_dead_letter(
     label: &str,
     b: &Build,
     channel: &str,
     wire: &[Value],
     sent: &[Value],
+    raw: &[Value],
     copies: &[Value],
 ) {
-    assert_eq!(copies.len(), 1, "{label}: one dead-letter copy: {copies:?}");
-    let copy = &copies[0];
+    assert_eq!(
+        copies.len(),
+        3,
+        "{label}: three dead-letter copies (handler, malformed, shape): {copies:?}"
+    );
+    let copies: Vec<Copy> = copies.iter().map(Copy::of).collect();
+    let group = format!("recv-{channel}-{}", b.run);
+    let raw_of = |kind: &str| -> &Value {
+        let found: Vec<&Value> = raw
+            .iter()
+            .filter(|r| field(r, "kind") == Some(kind))
+            .collect();
+        assert_eq!(
+            found.len(),
+            1,
+            "{label}: one raw `{kind}` message sent: {raw:?}"
+        );
+        found[0]
+    };
+    check_handler_copy(label, &group, wire, sent, &copies);
+    check_malformed_copy(label, raw_of("malformed"), &copies);
+    check_shape_copy(label, &group, raw_of("shape"), &copies);
+}
+
+fn check_handler_copy(label: &str, group: &str, wire: &[Value], sent: &[Value], copies: &[Copy]) {
     let boom = wire.iter().find(|e| e["memo"] == "boom").unwrap();
     let invoice = field(boom, "invoiceId").unwrap();
+    let found: Vec<&Copy> = copies
+        .iter()
+        .filter(|c| c.key.as_deref() == Some(invoice))
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "{label}: one copy with the key of the failed event"
+    );
+    let copy = found[0]
+        .object()
+        .unwrap_or_else(|| panic!("{label}: the handler copy is not a JSON object"));
     let original = sent
         .iter()
         .find(|s| field(s, "subject") == Some(invoice))
         .unwrap();
     assert_eq!(
-        field(copy, "veldreason"),
+        field(&copy, "veldreason"),
         Some("handler"),
         "{label}: reason {copy}"
     );
     assert_eq!(copy["veldattempts"], 2, "{label}: runs of the handler");
-    assert_eq!(
-        field(copy, "veldgroup"),
-        Some(format!("recv-{channel}-{}", b.run).as_str()),
-        "{label}: group"
-    );
-    assert_eq!(
-        field(copy, "key"),
-        Some(invoice),
-        "{label}: the copy has the key of the original"
-    );
+    assert_eq!(field(&copy, "veldgroup"), Some(group), "{label}: group");
     for name in ["id", "source", "type", "time"] {
         assert_eq!(
             copy.get(name),
@@ -730,6 +810,60 @@ fn check_dead_letter(
         veld_codegen::canonical::canonical(&copy["data"]),
         veld_codegen::canonical::canonical(boom),
         "{label}: the copy keeps the data"
+    );
+}
+
+/// Bytes that are not a JSON object are copied as they are, under the key of the original.
+fn check_malformed_copy(label: &str, raw: &Value, copies: &[Copy]) {
+    let key = field(raw, "key").unwrap();
+    let sent = unhex(field(raw, "hex").unwrap());
+    assert!(
+        serde_json::from_slice::<Value>(&sent).is_err(),
+        "{label}: the malformed message is JSON after all"
+    );
+    let found: Vec<&Copy> = copies
+        .iter()
+        .filter(|c| c.key.as_deref() == Some(key))
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "{label}: one copy with the key {key} of the malformed message"
+    );
+    assert_eq!(
+        found[0].bytes, sent,
+        "{label}: the malformed copy is the original bytes, as they are (section 10.5)"
+    );
+}
+
+/// The envelope of the original with `veld*` members added, as canonical JSON.
+fn check_shape_copy(label: &str, group: &str, raw: &Value, copies: &[Copy]) {
+    let key = field(raw, "key").unwrap();
+    let sent: Value = serde_json::from_slice(&unhex(field(raw, "hex").unwrap())).unwrap();
+    let found: Vec<&Copy> = copies
+        .iter()
+        .filter(|c| c.key.as_deref() == Some(key))
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "{label}: one copy with the key {key} of the shape message"
+    );
+    let mut want = sent.as_object().unwrap().clone();
+    want.insert("veldreason".into(), json!("shape"));
+    want.insert("veldgroup".into(), json!(group));
+    want.insert("veldattempts".into(), json!(0));
+    // `customer` is the field the sender left out; the golden of a missing field is
+    // `{"code":"required","message":"is required","path":"$.<field>"}`.
+    want.insert(
+        "veldissues".into(),
+        json!("[{\"code\":\"required\",\"message\":\"is required\",\"path\":\"$.customer\"}]"),
+    );
+    let want = veld_codegen::canonical::canonical(&Value::Object(want));
+    assert_eq!(
+        String::from_utf8_lossy(&found[0].bytes),
+        want,
+        "{label}: the shape copy is the envelope plus veldreason, veldgroup, veldattempts, veldissues"
     );
 }
 
@@ -830,10 +964,14 @@ fn a_child_that_outlives_its_limit_is_killed_and_its_output_is_in_the_failure() 
 
 /// One key goes to one partition, whichever language published it (`spec/events.md` section 10.1).
 fn check_partitions(label: &str, got: &Partitions) {
-    let want: Partitions = events()
-        .iter()
-        .map(|e| {
-            let k = field(e, "invoiceId").unwrap().to_string();
+    // The keys of the events and of the two raw messages, which the clients of Node, Java and
+    // Rust each wrote with their own producer.
+    let keys = events()
+        .into_iter()
+        .map(|e| field(&e, "invoiceId").unwrap().to_string())
+        .chain(RAW_KEYS.iter().map(|i| key(*i)));
+    let want: Partitions = keys
+        .map(|k| {
             let p = partition_of(&k, PARTITIONS);
             (k, p)
         })

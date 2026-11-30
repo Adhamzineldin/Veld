@@ -86,8 +86,7 @@ Both items were found in the test run and left open only because there was no ti
    - **Where:** the generated rule checks in `crates/emitters/rust` (written as a limit in `spec/targets/rust.md` ~357, "the skip … is by pattern, not by item").
    - **To do:** one guard per item instead of one per pattern. Then a shared vector case under `tests/rules/core/` (one item fails to compute, another violates the rule) that all three targets and `veld-rules` pass, and the snapshots it changes, reviewed.
    - **Then** remove the limit from `rust.md`.
-2. **The cross-language broker test checks only the dead-letter reason `handler`.** `crates/emitters/java/tests/cross_brokers.rs` does not check `malformed` (bytes that are not an envelope) or `shape` (an envelope whose data does not fit the contract) between languages. Each target tests those reasons on its own.
-   - **To do:** give each driver (`tests/toolchain/cross/{node/cross.ts,java/Cross.java,rust/cross.rs}`) a raw publish of exact bytes, send one malformed and one shape message in at least one direction per broker pair, and change the dead-letter accounting (`check_dead_letter` asserts exactly one copy). Spec: `spec/events.md` 10.5.
+2. Done: the cross-language broker test checks the dead-letter reasons `handler`, `malformed` and `shape` between every pair of languages on both brokers (commit COMMIT).
 
 ## Decisions waiting for the owner
 

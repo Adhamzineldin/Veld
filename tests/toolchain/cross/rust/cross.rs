@@ -7,7 +7,11 @@
 //! the sender publishes the events of the file through the generated `SenderPublisher` and prints
 //! `SENT {..}` for each; the receiver subscribes with the generated handlers, prints `READY`, then
 //! `EVENT {..}` (metadata and the canonical text of the decoded value), `MISMATCH {..}`,
-//! `DEAD {..}` (the copy on the dead-letter destination), on Kafka `PARTITIONS {..}`, and `DONE`.
+//! `DEAD {key, hex}` (each copy on the dead-letter destination, its bytes in hex), on Kafka `PARTITIONS {..}`, and `DONE`.
+//! After the events the sender writes two messages that the generated publisher would never
+//! produce, straight to the topic or exchange with the broker's own client (`rdkafka`, `lapin`):
+//! bytes that are not an envelope and an envelope whose data lacks a required field, one line
+//! `RAW {kind, key, hex}` for each.
 //! The topic names are in the generated code, which the test makes new for each run.
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,12 +26,30 @@ use cross_server::bookings::t::InvoiceSettled;
 use cross_server::veld::canonical::canonical;
 use cross_server::veld::events::{ChannelOptions, ConsumerOptions, Deliver, EventMeta, Outcome, PublisherOptions, Transport};
 use cross_server::veld::{Error, VeldDecl};
-use lapin::{Connection, ConnectionProperties};
+use lapin::options::{BasicPublishOptions, ConfirmSelectOptions, ExchangeDeclareOptions};
+use lapin::types::FieldTable;
+use lapin::{BasicProperties, Connection, ConnectionProperties, ExchangeKind};
+use rdkafka::message::{Header, OwnedHeaders};
+use rdkafka::producer::{FutureProducer, FutureRecord};
+use rdkafka::util::Timeout;
 use rdkafka::admin::{AdminClient, AdminOptions, NewTopic, TopicReplication};
 use rdkafka::client::DefaultClientContext;
 use rdkafka::consumer::{Consumer, StreamConsumer};
 use rdkafka::{ClientConfig, Message};
 use serde_json::{Map, Value, json};
+
+const CONTENT_TYPE: &str = "application/cloudevents+json; charset=UTF-8";
+/// Not UTF-8 and not JSON: "not an envelope " and the bytes ff fe 7b.
+const MALFORMED: &[u8] = b"not an envelope \xff\xfe{";
+
+/// The keys of the two raw messages (the events use `...1000` to `...100b`).
+fn key(i: usize) -> String {
+    format!("5d2b3a0e-1c11-4a52-8d0f-{:012x}", 0x1000 + i)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
 
 fn say(tag: &str, value: Option<&Value>) {
     match value {
@@ -111,6 +133,31 @@ impl Broker {
         Ok(Some(Value::Object(seen)))
     }
 
+    /// Writes exact bytes to the topic (the exchange, on RabbitMQ) with the key, past the generated publisher.
+    async fn raw(&self, topic: &str, key: &str, bytes: &[u8]) -> Result<(), String> {
+        match self {
+            Broker::Kafka { servers, .. } => {
+                let producer: FutureProducer = kafka_config(servers).set("partitioner", "murmur2_random").create().map_err(|e| e.to_string())?;
+                let headers = OwnedHeaders::new().insert(Header { key: "content-type", value: Some(CONTENT_TYPE) });
+                let record: FutureRecord<'_, str, [u8]> = FutureRecord::to(topic).key(key).payload(bytes).headers(headers);
+                producer.send(record, Timeout::After(Duration::from_secs(30))).await.map(|_| ()).map_err(|(e, _)| e.to_string())
+            }
+            Broker::Rabbit { connection, .. } => {
+                let channel = connection.create_channel().await.map_err(|e| e.to_string())?;
+                channel.confirm_select(ConfirmSelectOptions::default()).await.map_err(|e| e.to_string())?;
+                let options = ExchangeDeclareOptions { durable: true, ..ExchangeDeclareOptions::default() };
+                channel.exchange_declare(topic.into(), ExchangeKind::Fanout, options, FieldTable::default()).await.map_err(|e| e.to_string())?;
+                let properties = BasicProperties::default().with_content_type(CONTENT_TYPE.into()).with_delivery_mode(2);
+                let wait = Duration::from_secs(30);
+                let publish = async {
+                    channel.basic_publish(topic.into(), key.into(), BasicPublishOptions::default(), bytes, properties).await?.await.map(|_| ())
+                };
+                tokio::time::timeout(wait, publish).await.map_err(|_| "the broker did not confirm the raw message".to_string())?.map_err(|e| e.to_string())?;
+                channel.close(200, "done".into()).await.map_err(|e| e.to_string())
+            }
+        }
+    }
+
     async fn close(&self) -> Result<(), String> {
         match self {
             Broker::Kafka { transport, .. } => transport.close().await,
@@ -127,17 +174,20 @@ fn chrono_free_stamp() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
 }
 
-/// The events of the file (wire form) as the typed values the generated publisher takes.
-fn load(path: &str) -> Result<Vec<InvoiceSettled>, String> {
+/// The events of the file (wire form) and as the typed values the generated publisher takes.
+fn load(path: &str) -> Result<(Vec<Value>, Vec<InvoiceSettled>), String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let wire: Vec<Value> = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    wire.iter()
+    let typed = wire
+        .iter()
         .map(|w| serde_json::from_value(InvoiceSettled::schema().from_wire(w, false)).map_err(|e| e.to_string()))
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((wire, typed))
 }
 
-async fn sender(broker: &Broker, channel: &str, events: &[InvoiceSettled]) -> Result<(), String> {
+async fn sender(broker: &Broker, channel: &str, events: &[InvoiceSettled], first_wire: &Value) -> Result<(), String> {
     let publisher = create_sender_publisher(broker.transport(), PublisherOptions::new());
+    let mut first: Option<Value> = None;
     for event in events {
         let sent = if channel == "a" { publisher.cross_a().invoice_settled(event).await } else { publisher.cross_b().invoice_settled(event).await };
         let sent = sent.map_err(|e| format!("publish: {e:?}"))?;
@@ -146,7 +196,27 @@ async fn sender(broker: &Broker, channel: &str, events: &[InvoiceSettled]) -> Re
             line["subject"] = json!(subject);
         }
         say("SENT", Some(&line));
+        first.get_or_insert(line);
     }
+    let first = first.ok_or("no events to send")?;
+    let run = std::env::var("VELD_CROSS_RUN").unwrap_or_default();
+    if run.is_empty() {
+        return Err("VELD_CROSS_RUN is not set".into());
+    }
+    let topic = format!("veld.cross.{run}.{channel}");
+    // Bytes that are not an envelope: the consumer rejects them as `malformed` and copies them as they are.
+    broker.raw(&topic, &key(100), MALFORMED).await?;
+    say("RAW", Some(&json!({ "kind": "malformed", "key": key(100), "hex": hex(MALFORMED) })));
+    // An envelope of the right event whose data lacks the required `customer`: rejected as `shape`.
+    let mut data = first_wire.as_object().cloned().ok_or("the first event is not an object")?;
+    data.remove("customer");
+    let envelope = json!({
+        "specversion": "1.0", "id": "cross-shape-1", "source": first["source"], "type": first["type"], "subject": key(101),
+        "time": first["time"], "datacontenttype": "application/json", "data": data,
+    });
+    let bytes = serde_json::to_vec(&envelope).map_err(|e| e.to_string())?;
+    broker.raw(&topic, &key(101), &bytes).await?;
+    say("RAW", Some(&json!({ "kind": "shape", "key": key(101), "hex": hex(&bytes) })));
     Ok(())
 }
 
@@ -202,13 +272,16 @@ async fn receiver(broker: &Broker, channel: &str, events: &[InvoiceSettled]) -> 
     let dlq = format!("{topic}.dlq");
     broker.prepare(&[topic.clone(), dlq.clone()]).await?;
     let expected = events.iter().filter(|e| e.memo.as_deref() != Some("boom")).count();
-    let want_copies = events.len() - expected;
+    // The handler's copy, the malformed message and the shape message of the sender.
+    let want_copies = events.len() - expected + 2;
     let handlers = Arc::new(Handlers::default());
     let copies: Arc<Mutex<Vec<Value>>> = Arc::default();
     let mismatches: Arc<Mutex<Vec<Value>>> = Arc::default();
     let sink = copies.clone();
     let deliver: Deliver = Arc::new(move |m| {
-        if let (Ok(Value::Object(mut copy)), Ok(mut all)) = (serde_json::from_slice::<Value>(&m.bytes), sink.lock()) {
+        if let Ok(mut all) = sink.lock() {
+            let mut copy = Map::new();
+            copy.insert("hex".into(), json!(hex(&m.bytes)));
             if let Some(key) = m.key {
                 copy.insert("key".into(), json!(key));
             }
@@ -255,7 +328,7 @@ async fn receiver(broker: &Broker, channel: &str, events: &[InvoiceSettled]) -> 
     for copy in copies.lock().map(|c| c.clone()).unwrap_or_default() {
         say("DEAD", Some(&copy));
     }
-    if let Some(parts) = broker.partitions(&topic, events.len()).await? {
+    if let Some(parts) = broker.partitions(&topic, events.len() + 2).await? {
         say("PARTITIONS", Some(&parts));
     }
     sub.close().await;
@@ -272,9 +345,9 @@ async fn run() -> Result<(), String> {
     if channel != "a" && channel != "b" {
         return Err("the channel is a or b".into());
     }
-    let events = load(events_path)?;
+    let (wire, events) = load(events_path)?;
     let broker = Broker::open(broker_name).await?;
-    let result = if role == "sender" { sender(&broker, channel, &events).await } else { receiver(&broker, channel, &events).await };
+    let result = if role == "sender" { sender(&broker, channel, &events, wire.first().unwrap_or(&Value::Null)).await } else { receiver(&broker, channel, &events).await };
     let closed = broker.close().await;
     result.and(closed)
 }
