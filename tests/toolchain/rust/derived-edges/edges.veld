@@ -73,6 +73,14 @@ policy NextPositive(user: User, part: Part) {
   permit when part.next > 0
 }
 
+// A read of such a field is skipped only where the read is reached: `all` stops at the first tag
+// that is not cheap, before it reads `next`.
+model Tag {
+  price: int
+  seq: int @readonly
+  next: int = seq + 1
+}
+
 model Cell {
   seq: int @readonly
   next: int = seq + 1
@@ -117,6 +125,10 @@ service Shop at "/shop" {
 
   post "/many" many(body: Part[]) -> 204 {
     require all(body, p => p.next > 0)
+  }
+
+  post "/tags" checkTags(body: Tag[]) -> 204 {
+    require all(body, t => t.price < 100 && t.next > 0) message "Every tag is cheap"
   }
 
   post "/gated" gated(body: Part) -> 204 {

@@ -139,32 +139,6 @@ fn scope(svc: &Service, ep: &Endpoint, result: bool) -> Scope {
     }
 }
 
-/// The Rust condition that says that an expression of the endpoint block reads a derived field of
-/// a request parameter that has no value (`spec/rules.md` section 17.2), or `None` when it reads
-/// none (always, without derived fields). `map` is the place of the patterns of step 5:
-/// `ctx.absent` in step 6, `state.absent` in step 9.
-pub(crate) fn absent_condition(
-    ctx: &Ctx<'_, '_>,
-    ep: &Endpoint,
-    exprs: &[&Expr],
-    map: &str,
-) -> Option<String> {
-    if !ctx.tree.derived {
-        return None;
-    }
-    let params: Vec<(String, Type)> = ep
-        .params
-        .iter()
-        .filter(|p| !p.stream)
-        .map(|p| (p.name.clone(), p.ty.clone()))
-        .collect();
-    let mut reads = std::collections::BTreeSet::new();
-    for e in exprs {
-        reads.extend(crate::rules::reach::reach_params(ctx.tree.ir, &params, e).params);
-    }
-    absent_terms(ctx, &reads, map)
-}
-
 /// The condition of an `allow`: its arguments read a derived field without a value, or the policy
 /// reads one inside an argument that is a parameter, or a part of one.
 pub(crate) fn allow_absent_condition(
@@ -252,9 +226,26 @@ pub(crate) fn first_problem(p: &RustPrinter<'_, '_, '_>) -> Result<(), String> {
     }
 }
 
-/// The printed Rust of a rule expression of a block (`bool`, or any type).
-fn print(ctx: &Ctx<'_, '_>, scope: &Scope, expr: &Expr) -> Result<Printed, String> {
+/// The printed Rust of a `require` or an `ensure`: a read of a derived field of a parameter that
+/// has no value (`map` holds the absent paths of step 5) ends the statement where it is reached,
+/// as the reference evaluator skips it (`spec/rules.md` section 17.2).
+fn print_reading(
+    ctx: &Ctx<'_, '_>,
+    scope: &Scope,
+    ep: &Endpoint,
+    expr: &Expr,
+    map: &str,
+) -> Result<Printed, String> {
     let mut p = RustPrinter::for_block(ctx, scope.clone());
+    if ctx.tree.derived {
+        let params = ep
+            .params
+            .iter()
+            .filter(|p| !p.stream)
+            .map(|p| (p.name.clone(), p.ty.clone()))
+            .collect();
+        p = p.reading_absent_params(map, params);
+    }
     let printed = print_expr(&mut p, &mark_old(expr));
     first_problem(&p)?;
     Ok(printed)
@@ -758,7 +749,7 @@ fn require(
     r: &EndpointRequire,
     sc: &Scope,
 ) -> Result<(), String> {
-    let body = print(ctx, sc, &r.expr)?.code;
+    let body = print_reading(ctx, sc, ep, &r.expr, "ctx.absent")?.code;
     let message = message_of(
         r.name.as_deref(),
         r.message.as_deref(),
@@ -769,11 +760,7 @@ fn require(
         r.name.as_deref().unwrap_or("(unnamed)")
     ));
     // A read of a derived field that has no value skips the statement.
-    let skip = skip_condition(
-        absent_condition(ctx, ep, &[&r.expr], "ctx.absent"),
-        r.flag.as_deref(),
-        "ctx.flags",
-    );
+    let skip = skip_condition(None, r.flag.as_deref(), "ctx.flags");
     let call = violated_call(
         &r.id,
         r.name.as_deref(),
@@ -1008,7 +995,7 @@ fn ensure_line(
     e: &EndpointEnsure,
     sc: &Scope,
 ) -> Result<(), String> {
-    let body = print(ctx, sc, &e.expr)?.code;
+    let body = print_reading(ctx, sc, ep, &e.expr, "state.absent")?.code;
     let message = message_of(
         e.name.as_deref(),
         e.message.as_deref(),
@@ -1019,11 +1006,7 @@ fn ensure_line(
         "// ensure {}",
         e.name.as_deref().unwrap_or("(unnamed)")
     ));
-    let skip = skip_condition(
-        absent_condition(ctx, ep, &[&e.expr], "state.absent"),
-        e.flag.as_deref(),
-        "state.flags",
-    );
+    let skip = skip_condition(None, e.flag.as_deref(), "state.flags");
     if let Some(c) = &skip {
         w.open(format!("if !({c})"));
     }
