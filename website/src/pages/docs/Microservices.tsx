@@ -5,27 +5,24 @@ export default function Microservices() {
     <>
       <Section id="microservices" title="Microservices: workspaces and consumes">
         <P>
-          A workspace lists services, and each service says which others it calls with{' '}
+          A workspace is a root <code>veld.toml</code> that lists its members, and one{' '}
+          <code>veld.toml</code> per member next to its code. Each service says which others it calls with{' '}
           <code>consumes</code>. <strong>Cycles are legal</strong>: services may call each other, and
           modules may import each other's types across services.
         </P>
-        <CodeBlock title="examples/microservices/veld.toml (excerpt)" lang="toml">{`[project]
+        <CodeBlock title="examples/microservices/veld.toml" lang="toml">{`[workspace]
 name = "nexusbank"
+members = ["backend/*", "web"]
 
-[services.iam]
-contracts = "contracts/iam"
-base-url = "http://iam-service:3001"
-
-# accounts and transactions consume each other. Cycles are legal.
-[services.accounts]
-contracts = "contracts/accounts"
-base-url = "http://account-service:3002"
+# Node servers use Express unless a service says otherwise.
+[workspace.defaults.server.node]
+framework = "express"`}</CodeBlock>
+        <CodeBlock title="examples/microservices/backend/account-service/veld.toml" lang="toml">{`# accounts and transactions consume each other. Cycles are legal.
+[service]
+name = "accounts"
+contracts = "../../contracts/accounts"
 consumes = ["iam", "transactions"]
-
-[services.transactions]
-contracts = "contracts/transactions"
-base-url = "http://transaction-service:3003"
-consumes = ["iam", "accounts"]`}</CodeBlock>
+owners = ["team-accounts"]`}</CodeBlock>
         <P>
           The contracts import across services with <code>use</code>.{' '}
           <code>accounts</code> declares a <code>Statement</code> that holds{' '}
@@ -47,37 +44,34 @@ model Statement {
           <code>accounts</code> service, which raises <code>NotFound</code>. Java turns it into its own{' '}
           <code>NotFound</code>, and the React app receives the typed class.
         </P>
-        <CodeBlock title="Targets (excerpt)" lang="toml">{`[[targets]]
+        <CodeBlock title="Targets (excerpts, each in the veld.toml of its member)" lang="toml">{`# backend/account-service/veld.toml: the framework comes from the workspace defaults
+[server]
 name = "accounts-api"
-service = "accounts"
-role = "server"
 emitter = "node"
-framework = "express"
-out = "backend/account-service/src/generated"
+out = "src/generated"
 
-# The transactions service is a Java server (JDK HTTP server adapter, no dependencies).
-[[targets]]
+# backend/transaction-service/veld.toml: a Java server (JDK HTTP server adapter, no dependencies)
+[server]
 name = "transactions-api"
-service = "transactions"
-role = "server"
 emitter = "java"
 framework = "jdk"
-out = "backend/transaction-service/src/main/java"
+out = "src/main/java"
 
-[targets.options]
+[server.options]
 package = "com.nexusbank.transactions"
 
-# One TypeScript client with React hooks for the web app, covering every service.
-[[targets]]
+# web/veld.toml: one TypeScript client with React hooks for the web app, covering every service
+[app]
+
+[client]
 name = "web"
-role = "client"
 emitter = "typescript"
 framework = "react"
-out = "web/src/generated"`}</CodeBlock>
+out = "src/generated"`}</CodeBlock>
         <List>
           <li><code>consumes</code> entries must name existing services (<code>E0702</code>). Listing the service itself is the warning <code>W0701</code>.</li>
-          <li>A server target needs <code>service</code>. A client target takes <code>services = [...]</code> and defaults to all of them.</li>
-          <li><code>veld generate accounts-api</code> generates one target by name.</li>
+          <li>A server serves its own service. An app&apos;s clients take <code>uses = [...]</code> and default to every service.</li>
+          <li><code>veld generate accounts-api</code> generates one target by name. In a member&apos;s directory <code>veld generate</code> works on that member; <code>-p accounts</code> picks one from anywhere, and <code>--affected --since origin/master</code> takes the members a change can have affected.</li>
         </List>
       </Section>
 
@@ -85,13 +79,20 @@ out = "web/src/generated"`}</CodeBlock>
         <P>
           Every server target also gets a generated client for each consumed service, in the server's own
           language, under <code>&lt;out&gt;/clients/&lt;service&gt;/</code>. Set <code>clients = false</code> on
-          the target to opt out. In TypeScript they come through the same package as namespaces:
+          the target to opt out. In TypeScript <code>createClients(runtime, options)</code> builds all of them, each
+          with its address from the <a href="#runtime-config">runtime config</a>:
         </P>
-        <CodeBlock title="examples/microservices/backend/account-service" lang="ts">{`import { createAccountsHandler, iam, transactions } from '@veld/accounts-api';
+        <CodeBlock title="examples/microservices/backend/account-service" lang="ts">{`import { createAccountsHandler, createClients, fromEnv } from '@veld/accounts-api';
 
-const profile = await new iam.IamClient({ auth: { bearer: () => token } }).getProfile({});
-const page = await new transactions.TransactionsClient({ auth: { bearer: () => token } })
-  .getHistory({ accountId, query: { page: 1, size: 5 } });`}</CodeBlock>
+// The addresses are settings of the runtime config; the variable names are yours.
+const runtime = fromEnv({
+  'services.iam.url': 'IAM_URL',
+  'services.transactions.url': 'TRANSACTIONS_URL',
+});
+
+const { iam, transactions } = createClients(runtime, { auth: { bearer: () => token } });
+const profile = await iam.getProfile({});
+const page = await transactions.getHistory({ accountId, query: { page: 1, size: 5 } });`}</CodeBlock>
         <P>
           In Java the same clients are packages under <code>&lt;base&gt;.clients.&lt;service&gt;</code>, imported
           like any other class.
@@ -100,36 +101,45 @@ const page = await new transactions.TransactionsClient({ auth: { bearer: () => t
 import com.nexusbank.transactions.transactions.server.TransactionsService;`}</CodeBlock>
       </Section>
 
-      <Section id="ms-base-urls" title="Base URLs">
-        <P>A generated client resolves its base URL in this order, highest priority first.</P>
+      <Section id="ms-base-urls" title="Service addresses">
+        <P>
+          A generated client is told where its service is. There is one way, and it is explicit: the{' '}
+          <code>baseUrl</code> option of the client is required, and the runtime config fills it.
+        </P>
         <Table
-          head={['#', 'Source', 'Example']}
+          head={['How', 'Example']}
           rows={[
-            ['1', 'The constructor argument', <code>new OrdersClient(&#123; baseUrl: '...' &#125;)</code>],
-            ['2', <>The environment variable <code>VELD_&lt;SERVICE&gt;_URL</code> (service name in UPPER_SNAKE)</>, <code>VELD_ORDERS_URL=http://127.0.0.1:3001</code>],
-            ['3', <>The <code>base-url</code> in <code>veld.toml</code></>, <code>base-url = "http://orders:3001"</code>],
-            ['4', 'Otherwise', <>An error at client construction (<code>VeldTransportError</code>)</>],
+            ['The runtime config of the target, from names you choose', <code>createClients(fromEnv(&#123; 'services.orders.url': 'ORDERS_URL' &#125;))</code>],
+            ['Straight into the client', <code>new OrdersClient(&#123; baseUrl: 'http://orders:3001' &#125;)</code>],
           ]}
         />
         <Info>
-          Without Docker, every service of the example reads <code>PORT</code> and the{' '}
-          <code>VELD_&lt;SERVICE&gt;_URL</code> variables for the services it calls, so one set of contracts
-          runs in Compose, in Kubernetes or on a laptop.
+          Generated code reads no environment variable on its own: an earlier beta looked at{' '}
+          <code>VELD_&lt;SERVICE&gt;_URL</code> and at a <code>base-url</code> compiled into the client, and a client could be
+          built without any address. All three are gone. <code>base-url</code> in <code>veld.toml</code> now only feeds the{' '}
+          <code>servers</code> entry of the OpenAPI export. See <a href="#runtime-config">Runtime config</a> for the check, which
+          reports every missing or malformed address when the application starts.
         </Info>
       </Section>
 
       <Section id="ms-libraries" title="Shared libraries">
         <P>
-          Shared contracts live in a <code>[libraries.&lt;name&gt;]</code> package. A library has no endpoints
+          Shared contracts live in a <code>[library]</code> member. A library has no endpoints
           and no target. Its declarations are generated into every target that uses them. Because a shared
           error is declared once, it has one signature everywhere.
         </P>
-        <CodeBlock title="examples/library-package/veld.toml (excerpt)" lang="toml">{`[libraries.common]
-contracts = "contracts/common"
+        <CodeBlock title="examples/library-package (excerpts)" lang="toml">{`# veld.toml (the root)
+[workspace]
+name = "shop"
+members = ["contracts/common", "orders", "invoices", "web"]
 
-[services.orders]
-contracts = "contracts/orders"
-base-url = "http://orders:3001"`}</CodeBlock>
+# contracts/common/veld.toml
+[library]
+contracts = "."
+
+# orders/veld.toml
+[service]
+contracts = "../contracts/orders"`}</CodeBlock>
         <CodeBlock title="contracts/orders/orders.veld (excerpt)" lang="veld">{`use common:errors.{PlanLimitReached, Unavailable}
 use common:money.{Money, PageQuery}
 

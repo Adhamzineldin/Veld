@@ -136,10 +136,8 @@ const liveSinkOp: veld.EndpointSpec = {
 export class LiveClient {
   readonly #core: veld.ClientCore;
 
-  constructor(opts: veld.ClientOptions = {}) {
+  constructor(opts: veld.ClientOptions) {
     this.#core = new veld.ClientCore(opts, {
-      envVar: 'VELD_LIVE_URL',
-      baseUrl: null,
       validation: (issues) => new ValidationError({ issues }),
     });
   }
@@ -221,10 +219,8 @@ const vaultEchoOp: veld.EndpointSpec = {
 export class VaultClient {
   readonly #core: veld.ClientCore;
 
-  constructor(opts: veld.ClientOptions = {}) {
+  constructor(opts: veld.ClientOptions) {
     this.#core = new veld.ClientCore(opts, {
-      envVar: 'VELD_VAULT_URL',
-      baseUrl: null,
       validation: (issues) => new ValidationError({ issues }),
     });
   }

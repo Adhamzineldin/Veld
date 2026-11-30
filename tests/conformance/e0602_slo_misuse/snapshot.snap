@@ -1,0 +1,83 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0602]: state at least one objective: `p50`, `p90`, `p95`, `p99` or `errors`
+ --> app/app.veld:7:3
+  |
+7 |   @slo
+  |   ^^^^
+  = help: usage: @slo(p99: ms(300), errors: 0.1)
+
+error[E0602]: state at least one objective: `p50`, `p90`, `p95`, `p99` or `errors`
+ --> app/app.veld:10:3
+   |
+10 |   @slo()
+   |   ^^^^^^
+  = help: usage: @slo(p99: ms(300), errors: 0.1)
+
+error[E0602]: every argument is named: `p99: ms(300)`
+ --> app/app.veld:13:3
+   |
+13 |   @slo(ms(300))
+   |   ^^^^^^^^^^^^^
+  = help: usage: @slo(p99: ms(300), errors: 0.1)
+
+error[E0602]: `p98` is not an objective: use p50, p90, p95, p99 or errors
+ --> app/app.veld:16:3
+   |
+16 |   @slo(p98: ms(300))
+   |   ^^^^^^^^^^^^^^^^^^
+  = help: usage: @slo(p99: ms(300), errors: 0.1)
+
+error[E0602]: expected a duration such as `seconds(2)` or `ms(300)`
+ --> app/app.veld:19:3
+   |
+19 |   @slo(p99: 300)
+   |   ^^^^^^^^^^^^^^
+  = help: usage: @slo(p99: ms(300), errors: 0.1)
+
+error[E0602]: `p99` must be a positive duration
+ --> app/app.veld:22:3
+   |
+22 |   @slo(p99: ms(0))
+   |   ^^^^^^^^^^^^^^^^
+  = help: usage: @slo(p99: ms(300), errors: 0.1)
+
+error[E0602]: `p99` is given twice
+ --> app/app.veld:25:3
+   |
+25 |   @slo(p99: ms(1), p99: ms(2))
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @slo(p99: ms(300), errors: 0.1)
+
+error[E0602]: `errors` is above 0 and below 100 (percent)
+ --> app/app.veld:28:3
+   |
+28 |   @slo(errors: 0)
+   |   ^^^^^^^^^^^^^^^
+  = help: usage: @slo(p99: ms(300), errors: 0.1)
+
+error[E0602]: `errors` is above 0 and below 100 (percent)
+ --> app/app.veld:31:3
+   |
+31 |   @slo(errors: 100)
+   |   ^^^^^^^^^^^^^^^^^
+  = help: usage: @slo(p99: ms(300), errors: 0.1)
+
+error[E0602]: `p95` (500 ms) is slower than `p99` (300 ms): a share that is further out cannot be faster
+ --> app/app.veld:34:3
+   |
+34 |   @slo(p95: ms(500), p99: ms(300))
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @slo(p99: ms(300), errors: 0.1)
+
+error[E0602]: `@slo` cannot be applied to an endpoint that streams
+ --> app/app.veld:37:3
+   |
+37 |   @slo(errors: 1)
+   |   ^^^^^^^^^^^^^^^
+  = help: usage: @slo(p99: ms(300), errors: 0.1)
+
+== ir ==
+(no IR: compilation failed)

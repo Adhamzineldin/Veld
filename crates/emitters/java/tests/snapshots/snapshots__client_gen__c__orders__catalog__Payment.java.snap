@@ -30,7 +30,7 @@ public sealed interface Payment permits Card, BankTransfer {
     if (value instanceof BankTransfer v) {
       return v.toWire().with("kind", Json.of("bank"));
     }
-    throw new IllegalArgumentException("unknown Payment arm: " + value);
+    throw new IllegalArgumentException("unknown Payment arm");
   }
 
   /** Reads an arm by its discriminator. */
@@ -42,7 +42,7 @@ public sealed interface Payment permits Card, BankTransfer {
       case "bank":
         return BankTransfer.fromWire(json);
       default:
-        throw new IllegalArgumentException("unknown Payment arm: " + label);
+        throw new IllegalArgumentException("unknown Payment arm");
     }
   }
 

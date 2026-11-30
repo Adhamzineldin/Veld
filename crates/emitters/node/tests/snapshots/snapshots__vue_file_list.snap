@@ -3,7 +3,6 @@ source: crates/emitters/node/tests/snapshots.rs
 expression: "fs.paths().collect::<Vec<_>>().join(\"\\n\")"
 ---
 README.md
-clients.ts
 iam/client.ts
 iam/errors/users.ts
 iam/models/users.ts
@@ -16,5 +15,6 @@ orders/models/orders.ts
 orders/vue.ts
 package.json
 prelude.ts
+runtime.ts
 runtime/veld.ts
 runtime/vue.ts

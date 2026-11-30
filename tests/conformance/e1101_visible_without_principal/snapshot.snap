@@ -1,0 +1,13 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1101]: `@visible` needs a caller, and package `app` declares no principal
+ --> app/app.veld:5:23
+  |
+5 |   guestPhone?: string @visible(when: has(guestPhone))
+  |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: declare one: `principal User`
+
+== ir ==
+(no IR: compilation failed)

@@ -553,7 +553,11 @@ pub struct OrdersHandler;
 impl OrdersHandler {
     /// The handler for `service`, with `hooks`. Mount it with an adapter, for example
     /// `crate::adapters::axum::router(handler)`.
-    pub fn create<S: OrdersService, H: OrdersHooks>(service: S, hooks: H) -> veld::server::Handler<OrdersDispatch<S, H>> {
-        veld::server::Handler::new(OrdersDispatch { service, hooks })
+    ///
+    /// # Errors
+    /// [`ConfigError`](crate::runtime_config::ConfigError) with every problem of `runtime`.
+    pub fn create<S: OrdersService, H: OrdersHooks>(service: S, hooks: H, runtime: &crate::runtime_config::OrdersServerRuntime) -> Result<veld::server::Handler<OrdersDispatch<S, H>>, crate::runtime_config::ConfigError> {
+        runtime.check()?;
+        Ok(veld::server::Handler::new(OrdersDispatch { service, hooks }))
     }
 }

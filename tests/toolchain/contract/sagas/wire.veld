@@ -1,0 +1,33 @@
+// A saga whose first step answers a model whose JSON names differ from its field names (`@wire`):
+// the orchestrator keeps the value of a step in wire form (spec/platform.md 18.1 item 13) and
+// decodes it when a later call reads it. The test (`tests/toolchain/ts/sagas_wire.ts`) gives the
+// orchestrator fake clients, so no service is served.
+
+model Stamp {
+  id: string
+  takenAt: datetime @wire("taken_at")
+  seq: long @wire("seq_no")
+}
+
+model StampBody { ref: string }
+model RedeemBody { id: string, takenAt: datetime }
+model Receipt { id: string }
+
+service Clock at "/clock" {
+  @idempotent
+  post "/stamp" stamp(body: StampBody) -> Stamp
+
+  @idempotent
+  post "/redeem" redeem(body: RedeemBody) -> Receipt
+
+  @idempotent
+  post "/drop/{id}" drop(id: string) -> 204
+}
+
+service Wire at "/wire" {
+  saga post "/go" go(body: StampBody) -> Receipt {
+    step stamp = Clock.stamp(body: { ref: body.ref }) compensate Clock.drop(id: stamp.id)
+    step redeem = Clock.redeem(body: { id: stamp.id, takenAt: stamp.takenAt })
+    timeout seconds(30)
+  }
+}

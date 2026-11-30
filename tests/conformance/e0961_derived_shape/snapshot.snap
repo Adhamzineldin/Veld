@@ -1,0 +1,27 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0961]: derived field `maybe` cannot be optional
+ --> app/app.veld:5:3
+  |
+5 |   maybe?: int = a + 1
+  |   ^^^^^^^^^^^^^^^^^^^
+  = help: nobody supplies a derived value: the server computes it
+
+error[E0961]: derived field `fixed` cannot be `@readonly`
+ --> app/app.veld:7:3
+  |
+7 |   fixed: int = a + 1
+  |   ^^^^^^^^^^^^^^^^^^
+  = help: nobody supplies a derived value: the server computes it
+
+error[E0961]: derived field `shown` cannot have an `@example`
+ --> app/app.veld:9:3
+  |
+9 |   shown: int = a + 1
+  |   ^^^^^^^^^^^^^^^^^^
+  = help: nobody supplies a derived value: the server computes it
+
+== ir ==
+(no IR: compilation failed)

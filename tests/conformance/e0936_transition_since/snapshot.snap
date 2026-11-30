@@ -1,0 +1,51 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0936]: `pending -> cancelled` is a timed edge (86400000 ms): the transition needs `since`
+ --> app/app.veld:26:5
+   |
+26 |     transition booking.status: pending -> cancelled
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: write `since fact.field`, the field that holds when the value entered its state
+
+error[E0936]: `since` on `pending -> paid`, which is not a timed edge
+ --> app/app.veld:31:5
+   |
+31 |     transition booking.status: pending -> paid since booking.pendingSince
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: `since` belongs to a transition over an edge declared with `flow a -> b after d`
+
+error[E0936]: a transition with `since` has exactly one source state
+ --> app/app.veld:36:5
+   |
+36 |     transition booking.status: pending, paid -> cancelled since booking.pendingSince
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: `since` belongs to a transition over an edge declared with `flow a -> b after d`
+
+error[E0936]: field `maybeSince` is optional and may be absent
+ --> app/app.veld:41:67
+   |
+41 |     transition booking.status: pending -> cancelled since booking.maybeSince
+   |                                                                   ^^^^^^^^^^
+
+error[E0936]: the field after `since` must be a `datetime`
+ --> app/app.veld:46:67
+   |
+46 |     transition booking.status: pending -> cancelled since booking.day
+   |                                                                   ^^^
+
+error[E0936]: `since` starts at `other`, but the transition is over the fact `booking`
+ --> app/app.veld:52:59
+   |
+52 |     transition booking.status: pending -> cancelled since other.pendingSince
+   |                                                           ^^^^^
+
+error[E0936]: the field after `since` must be a `datetime`
+ --> app/app.veld:57:74
+   |
+57 |     transition booking.status: pending -> cancelled since booking.stamps.label
+   |                                                                          ^^^^^
+
+== ir ==
+(no IR: compilation failed)

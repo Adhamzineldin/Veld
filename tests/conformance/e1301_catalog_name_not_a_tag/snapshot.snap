@@ -1,0 +1,13 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1301]: `pt_BR.toml` is not the name of a catalog: `pt_BR` is not a language tag
+ --> app/messages/pt_BR.toml:1:1
+  |
+1 | "app/Stay.atLeastOne" = "x"
+  | ^
+  = help: name the file after a lower case language tag: `ar.toml`, `pt-br.toml`
+
+== ir ==
+(no IR: compilation failed)

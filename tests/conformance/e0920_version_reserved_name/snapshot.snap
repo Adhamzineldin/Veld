@@ -1,0 +1,20 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0920]: a fact is called `version`, the name the handler gets the checked version under
+ --> app/app.veld:15:10
+   |
+15 |     fact version: Room = id
+   |          ^^^^^^^
+  = help: rename it: an endpoint with a version guard reserves the name
+
+error[E0920]: a parameter is called `version`, the name the handler gets the checked version under
+ --> app/app.veld:18:50
+   |
+18 |   put "/{id}/p" parameter_named(id: uuid, @query version: int) -> Room {
+   |                                                  ^^^^^^^
+  = help: rename it: an endpoint with a version guard reserves the name
+
+== ir ==
+(no IR: compilation failed)

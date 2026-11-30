@@ -1,0 +1,25 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+warning[W1201]: step `a` has no `compensate`
+ --> app/app.veld:11:10
+   |
+11 |     step a = Rooms.hold(body: { roomId: "notauuid" })
+   |          ^
+  = help: once it has run, the saga cannot be undone past it: a failure of a later step leaves its effect
+
+error[E1201]: `roomId` is `string`, the parameter takes `uuid`
+ --> app/app.veld:11:41
+   |
+11 |     step a = Rooms.hold(body: { roomId: "notauuid" })
+   |                                         ^^^^^^^^^^
+
+error[E1201]: `Req` needs the field `roomId`
+ --> app/app.veld:12:31
+   |
+12 |     step b = Rooms.hold(body: { note: "x" })
+   |                               ^^^^^^^^^^^^^
+
+== ir ==
+(no IR: compilation failed)

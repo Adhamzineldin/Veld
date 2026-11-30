@@ -1,0 +1,87 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+warning[W0931]: state `c` of `Several` is not final and has no way out
+ --> app/app.veld:15:9
+   |
+15 |   a, b, c
+   |         ^
+  = help: add a flow from `c`, or write `final c`
+
+error[E1011]: `emits` stands on a flow with one edge, and this flow has several
+ --> app/app.veld:16:26
+   |
+16 |   flow a -> b -> c emits BookingPaid
+   |                          ^^^^^^^^^^^
+  = help: write one `flow a -> b emits Event` line per edge
+
+warning[W0931]: state `c` of `NotAnEvent` is not final and has no way out
+ --> app/app.veld:20:9
+   |
+20 |   a, b, c
+   |         ^
+  = help: add a flow from `c`, or write `final c`
+
+error[E1011]: `emits` names `Several`, which is not an event
+ --> app/app.veld:21:21
+   |
+21 |   flow a -> b emits Several
+   |                     ^^^^^^^
+
+error[E1011]: `emits` names no event `Missing`
+ --> app/app.veld:22:21
+   |
+22 |   flow b -> c emits Missing
+   |                     ^^^^^^^
+
+warning[W0931]: state `b` of `Twice` is not final and has no way out
+ --> app/app.veld:26:6
+   |
+26 |   a, b
+   |      ^
+  = help: add a flow from `b`, or write `final b`
+
+warning[W0930]: the flow `a -> b` is declared twice
+ --> app/app.veld:28:8
+   |
+28 |   flow a -> b emits BookingCancelled
+   |        ^^^^^^
+ --> app/app.veld:27:8
+   |
+27 |   flow a -> b emits BookingPaid
+   |        ------ first declared here
+
+error[E1011]: the flow `a -> b` is declared twice, and this line says another `emits`
+ --> app/app.veld:28:21
+   |
+28 |   flow a -> b emits BookingCancelled
+   |                     ^^^^^^^^^^^^^^^^
+ --> app/app.veld:27:8
+   |
+27 |   flow a -> b emits BookingPaid
+   |        ------ first declared here
+
+warning[W0931]: state `refunded` of `Status` is not final and has no way out
+ --> app/app.veld:32:18
+   |
+32 |   pending, paid, refunded
+   |                  ^^^^^^^^
+  = help: add a flow from `refunded`, or write `final refunded`
+
+error[E1011]: endpoint `refund` moves along a flow that emits `Refunded`, and its service publishes no channel that carries it
+ --> app/app.veld:50:5
+   |
+50 |     transition booking.status: paid -> refunded
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: add `publishes <Channel>` to the service, for a channel that carries the event
+
+error[E1011]: endpoint `pay` moves along a flow that emits `BookingPaid`, and its service publishes no channel that carries it
+ --> app/app.veld:58:5
+   |
+58 |     transition booking.status: pending -> paid
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: add `publishes <Channel>` to the service, for a channel that carries the event
+
+== ir ==
+(no IR: compilation failed)

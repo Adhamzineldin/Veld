@@ -7,19 +7,38 @@
 // ordering and hashing never change, and lsp-types itself uses it as a map key.
 #![allow(clippy::mutable_key_type)]
 
+mod annot;
 pub mod complete;
+mod complete_events;
+mod complete_platform;
+mod complete_rules;
 pub mod context;
 pub mod diag;
+mod flags;
 pub mod hover;
+mod hover_events;
+mod hover_platform;
+mod hover_rules;
 pub mod nav;
 pub mod outline;
+#[cfg(test)]
+mod platform_tests;
 pub mod query;
+pub mod rfind;
+mod rfind_platform;
+#[cfg(test)]
+mod rules_tests;
+mod scan;
+mod scope;
 pub mod server;
 pub mod text;
 pub mod uri;
+pub mod words;
 pub mod workspace;
 
 pub use server::{ServerError, capabilities, run_stdio, serve};
 
+#[cfg(test)]
+mod event_tests;
 #[cfg(test)]
 mod testutil;

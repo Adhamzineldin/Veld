@@ -1,0 +1,15 @@
+[package]
+name = "sagas-world-harness"
+version = "0.0.0"
+edition = "2021"
+publish = false
+default-run = "sagas-world-harness"
+
+[[bin]]
+name = "sagas-world-harness"
+path = "src/main.rs"
+
+[dependencies]
+checkout-server = { path = "../server" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }

@@ -3,6 +3,7 @@ source: crates/emitters/java/tests/snapshots.rs
 expression: "fs.paths().collect::<Vec<_>>().join(\"\n\")"
 ---
 README.md
+gen/a/adapters/GenARuntimeProperties.java
 gen/a/adapters/SpringAdapter.java
 gen/a/adapters/orders/OrdersController.java
 gen/a/clients/iam/iam/client/GetUserRequest.java
@@ -58,10 +59,12 @@ gen/a/runtime/JsonWriter.java
 gen/a/runtime/Page.java
 gen/a/runtime/RequestContext.java
 gen/a/runtime/Router.java
+gen/a/runtime/RuntimeCheck.java
 gen/a/runtime/Schema.java
 gen/a/runtime/ServerEndpoint.java
 gen/a/runtime/UntypedError.java
 gen/a/runtime/Veld.java
+gen/a/runtime/VeldConfigException.java
 gen/a/runtime/VeldError.java
 gen/a/runtime/VeldHandler.java
 gen/a/runtime/VeldHttpError.java
@@ -69,3 +72,5 @@ gen/a/runtime/VeldRequest.java
 gen/a/runtime/VeldResponse.java
 gen/a/runtime/VeldTransportError.java
 gen/a/runtime/Wire.java
+gen/a/runtimeconfig/GenAClients.java
+gen/a/runtimeconfig/GenARuntime.java

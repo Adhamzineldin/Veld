@@ -1,0 +1,35 @@
+model User {
+  id: uuid
+  tenantId?: uuid @tenant
+  roles: string[]
+}
+principal User
+model Room { id: string, open: bool }
+model Order { roomId: string }
+model Hold { id: string, bookingId: string }
+model Booking { id: string }
+error RoomFull 409 { capacity: int }
+
+service Rooms at "/rooms" {
+  @idempotent
+  post "/hold" hold(body: HoldBody) -> Hold | RoomFull
+  @idempotent
+  post "/release/{id}" release(id: string) -> 204
+}
+model HoldBody { roomId: string }
+
+@auth(bearer)
+service Desk at "/desk" {
+  post "/{id}/book" bookRoom(id: uuid) -> Room {
+    fact room: Room = id
+    require room.open when flag("openOnly")
+  }
+}
+
+@auth(bearer)
+service Checkout at "/checkout" {
+  saga post "/" checkout(body: Order) -> Hold | RoomFull {
+    step hold = Rooms.hold(body: { roomId: body.roomId }) compensate Rooms.release(id: hold.id)
+    timeout seconds(30)
+  }
+}

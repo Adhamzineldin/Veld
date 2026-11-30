@@ -42,7 +42,7 @@ public enum AccountStatus {
         return v;
       }
     }
-    throw new IllegalArgumentException("unknown AccountStatus: " + value);
+    throw new IllegalArgumentException("unknown AccountStatus");
   }
 
   /** A codec for use in composite types. */

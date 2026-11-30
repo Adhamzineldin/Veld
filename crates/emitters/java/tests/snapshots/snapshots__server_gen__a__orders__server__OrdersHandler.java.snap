@@ -21,6 +21,7 @@ import gen.a.runtime.Router;
 import gen.a.runtime.Schema;
 import gen.a.runtime.ServerEndpoint;
 import gen.a.runtime.VeldHandler;
+import gen.a.runtimeconfig.GenARuntime;
 import java.util.List;
 
 /** Builds the HTTP handler for `Orders`. Mount it with an adapter. */
@@ -150,8 +151,9 @@ public final class OrdersHandler {
       List.of(
           new EndpointSpec.Declared(500, Internal.VELD_SIG, Internal.SCHEMA, Internal::fromWire)));
 
-  /** Builds the handler. */
-  public static VeldHandler create(OrdersService impl, OrdersHooks hooks) {
+  /** Builds the handler. The runtime config is checked first: `null` means no value, which fails when a path is required. */
+  public static VeldHandler create(OrdersService impl, OrdersHooks hooks, GenARuntime runtime) {
+    GenARuntime config = GenARuntime.ensure(runtime);
     List<ServerEndpoint> endpoints = List.of(
         new ServerEndpoint(
             GET_ORDER,

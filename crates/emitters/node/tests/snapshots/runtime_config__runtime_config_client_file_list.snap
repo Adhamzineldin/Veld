@@ -1,0 +1,15 @@
+---
+source: crates/emitters/node/tests/runtime_config.rs
+expression: "files.paths().collect::<Vec<_>>().join(\"\\n\")"
+---
+README.md
+bookings/client.ts
+bookings/models/bookings.ts
+iam/client.ts
+iam/models/iam.ts
+index.ts
+package.json
+prelude.ts
+runtime.ts
+runtime/rules.ts
+runtime/veld.ts

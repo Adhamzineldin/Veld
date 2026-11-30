@@ -1,0 +1,24 @@
+---
+source: crates/emitters/java/tests/events.rs
+expression: "file_list(&bookings_files(\"spring\"))"
+---
+README.md
+gen/e/adapters/GenERuntimeProperties.java
+gen/e/adapters/SpringAdapter.java
+gen/e/adapters/bookings/BookingsController.java
+gen/e/bookings/server/BookingsHandler.java
+gen/e/bookings/server/BookingsHooks.java
+gen/e/bookings/server/BookingsPublisher.java
+gen/e/bookings/server/BookingsService.java
+gen/e/bookings/server/LedgerEventHandlers.java
+gen/e/bookings/server/LedgerSubscriber.java
+gen/e/bookings/server/NotificationsEventHandlers.java
+gen/e/bookings/server/NotificationsSubscriber.java
+gen/e/bookings/server/PingRequest.java
+gen/e/bookings/t/BookingArchived.java
+gen/e/bookings/t/BookingCancelled.java
+gen/e/bookings/t/BookingPaid.java
+gen/e/bookings/t/Reason.java
+gen/e/prelude/Internal.java
+gen/e/runtimeconfig/GenEClients.java
+gen/e/runtimeconfig/GenERuntime.java

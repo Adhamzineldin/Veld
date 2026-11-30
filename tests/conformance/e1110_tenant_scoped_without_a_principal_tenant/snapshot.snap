@@ -1,0 +1,13 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1110]: endpoint `listBookings` loads or returns `Booking`, which is tenant-scoped (`tenantId`): the principal `User` has no `@tenant` field
+ --> app/app.veld:17:11
+   |
+17 |   get "/" listBookings() -> Booking[]
+   |           ^^^^^^^^^^^^
+  = help: the caller's tenant comes from the principal: declare `principal User`, give `User` a `@tenant` field of the same type, and put `@auth` on the endpoint
+
+== ir ==
+(no IR: compilation failed)

@@ -1,0 +1,64 @@
+---
+source: crates/veld-tools/src/rulebook/tests.rs
+expression: book()
+---
+# Rule book
+
+## Package `app`
+
+### Declarations
+
+#### NewBooking (model)
+
+What a guest asks for.
+
+- smallParty: `guests <= 6` (audited, not enforced)
+  Parties above six need a call.
+- At least one guest: `guests >= 1`
+- limit: `guests <= 20` (deprecated: use smallParty)
+  The old limit.
+
+#### Paid (event)
+
+- positive: `amount > 0`
+
+### State machines
+
+#### Status
+
+| From | To |
+|---|---|
+| pending | paid |
+| pending | cancelled |
+
+Final states: paid, cancelled
+
+### Policies
+
+#### ManageBooking(user, booking)
+
+Who may manage a booking.
+
+- permit when `booking.guestId == user.id`
+- forbid when `user.suspended`: A suspended account cannot manage bookings
+
+### Endpoints
+
+#### POST /bookings/{id}/pay (Bookings.payBooking)
+
+Pays a booking.
+
+- Loads: `booking: Booking = id`
+- Who may call it: `ManageBooking(principal, booking)`
+- Move: `booking.status`: pending -> paid
+- Requires:
+  - fits: `body.guests <= 4`, answers `RoomFull`
+  - At least one guest: `body.guests >= 1`, answers `ValidationError`
+- Promises:
+  - ensure #1: `result.total >= 0` (audited, not enforced)
+  - ensure #2: `result.status == .paid`
+
+### Examples
+
+- a party of five is turned away: RoomFull
+- a pending booking is paid: ok

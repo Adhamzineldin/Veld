@@ -1,0 +1,33 @@
+---
+source: crates/emitters/rust/tests/events.rs
+expression: file_list(&bookings_files())
+---
+Cargo.toml
+README.md
+src/adapters/axum.rs
+src/adapters/mod.rs
+src/bookings/bookings_events.rs
+src/bookings/bookings_server.rs
+src/bookings/ledger_events.rs
+src/bookings/mod.rs
+src/bookings/notifications_events.rs
+src/bookings/t.rs
+src/lib.rs
+src/prelude.rs
+src/runtime_config.rs
+src/veld/canonical.rs
+src/veld/config.rs
+src/veld/error.rs
+src/veld/events.rs
+src/veld/mod.rs
+src/veld/page.rs
+src/veld/regex.rs
+src/veld/rules/decimal.rs
+src/veld/rules/instant.rs
+src/veld/rules/mod.rs
+src/veld/rules/num.rs
+src/veld/rules/text.rs
+src/veld/schema.rs
+src/veld/server.rs
+src/veld/spec.rs
+src/veld/util.rs

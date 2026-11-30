@@ -5,7 +5,7 @@ export default function UsingGenerated() {
     <>
       <Section id="using" title="Using generated code">
         <P>
-          Veld has three built-in emitters. You write the business logic against the generated types, and
+          Veld has four built-in emitters. You write the business logic against the generated types, and
           the generated runtime does routing, auth, validation and error mapping.
         </P>
         <Table
@@ -14,6 +14,7 @@ export default function UsingGenerated() {
             [<code>node</code>, 'server', <>TypeScript: handler, service interface, adapters for <code>express</code>, <code>fastify</code>, <code>hono</code> and <code>node:http</code>, and a <code>nest</code> module</>],
             [<code>typescript</code>, 'client', <>Typed client classes, models, errors and validators. Add <code>framework = "react"</code> or <code>"vue"</code> for hooks or composables</>],
             [<code>java</code>, 'server and client', <>Java 17 records, sealed interfaces, a <code>java.net.http</code> client, and a JDK HTTP server or Spring Boot 3 adapter</>],
+            [<code>rust</code>, 'server and client', <>A crate: <code>serde</code> models, an <code>axum</code> server adapter (the default), and a client on <code>reqwest</code> (the default) or the blocking <code>ureq</code>. Rust 1.75 or newer</>],
             [<code>plugin:&lt;name&gt;</code>, 'any', 'Whatever an external emitter plugin produces'],
           ]}
         />
@@ -76,6 +77,57 @@ interface OrdersHooks {
   onError?: (err: unknown, ctx: RequestContext) => void;
   validateResponses?: boolean; // default false; true turns an invalid response into a 500
 }`}</CodeBlock>
+        <Sub id="using-rules">Handlers with rules</Sub>
+        <P>
+          When a service has <a href="#rules-endpoint">endpoint rules</a>, the generated code adds three things to what you
+          implement. The facts an endpoint loads are handed to your handler next to its parameters. The state
+          change of a <code>transition</code> is handed over as data. And the handler options gain the loaders, the
+          output mode and the violation hook. This is the generated code for the bookings preset of the playground (
+          <code>createBooking</code> has the fact <code>room</code>, <code>payBooking</code> has the fact <code>booking</code> and a
+          transition).
+        </P>
+        <CodeBlock title="Generated server/bookings.ts for the playground's bookings preset (excerpt)" lang="ts">{`export interface PayBookingRequest {
+  id: string;
+  body: Payment;
+}
+
+/** The facts the loaders found, handed to the handler with the parameters. */
+export interface PayBookingFacts {
+  booking: Booking;
+}
+
+export interface BookingsService<Ctx = veld.RequestContext> {
+  createBooking(req: CreateBookingRequest & CreateBookingFacts, ctx: Ctx): Promise<Booking>;
+  payBooking(req: PayBookingRequest & PayBookingFacts & PayBookingTransition, ctx: Ctx): Promise<Booking>;
+}
+
+/** One loader per fact of \`Bookings\`. A loader resolves to \`null\` or \`undefined\` when it finds nothing. */
+export interface BookingsFactLoaders {
+  booking(key: string, ctx: veld.RequestContext): Promise<Booking | null | undefined>;
+  room(key: string, ctx: veld.RequestContext): Promise<Room | null | undefined>;
+}
+
+export interface BookingsHooks {
+  facts: BookingsFactLoaders;
+  clock?: (ctx: veld.RequestContext) => Date;
+  auth: { bearer: (token: string, ctx: veld.RequestContext) => Promise<User | null> };
+  onError?: (err: unknown, ctx: veld.RequestContext) => void;
+  validateResponses?: boolean;
+  onRuleViolation?: (event: veld.RuleViolationEvent) => void;
+}`}</CodeBlock>
+        <List>
+          <li><strong>Facts.</strong> <code>facts</code> is required by the type system when the service has facts. The handler gets the loaded value, so it does not load it again. A fact that is not found is a <code>404</code> before the handler runs.</li>
+          <li><strong>The principal.</strong> The auth hook returns the generated type of the contract's <code>principal</code> (<code>User</code> here), or <code>null</code> for a <code>401</code>. A handler reads it as <code>ctx.principal</code>, typed <code>unknown</code>, so narrow it once: <code>ctx.principal as User</code>.</li>
+          <li><strong>The transition.</strong> <code>transition</code> is <code>{"{ field, from, to }"}</code>, typed with the enum. Write the change only while the row still holds <code>from</code>, and throw <code>InvalidTransition</code> if it does not. See <a href="#rules-states">State machines</a>.</li>
+          <li><strong>The clock.</strong> <code>now</code> in a rule is read once per request from <code>clock</code>. The default is the system clock.</li>
+          <li><strong>The hooks and the runtime config.</strong> <code>onRuleViolation</code> is a hook, and the output mode is the setting <code>rules.output</code> of the <a href="#runtime-config">runtime config</a>, the last argument of the handler. Both are described under <a href="#rules-output">Output mode and hook</a>.</li>
+        </List>
+        <P>
+          With <code>testing = true</code> on the target (<a href="#config">veld.toml</a>), a second file{' '}
+          <code>server/&lt;service&gt;-test-handler.ts</code> exports <code>create&lt;Service&gt;TestHandler</code>, which{' '}
+          <code>veld test --live</code> talks to. It is never exported from <code>index.ts</code> and must never be mounted in
+          production. See <a href="#rules-testing">Examples and veld test</a>.
+        </P>
       </Section>
 
       <Section id="using-adapters" title="Server adapters">
@@ -135,19 +187,19 @@ class AppModule {}`}</CodeBlock>
 
       <Section id="using-client" title="The TypeScript client">
         <P>
-          The <code>typescript</code> emitter generates one client class per service. Base URLs come from the
-          constructor, an environment variable or <code>veld.toml</code> (see{' '}
-          <a href="#ms-base-urls">Base URLs</a>). The client validates the request before sending it, and
-          throws typed errors.
+          The <code>typescript</code> emitter generates one client class per service. The <code>baseUrl</code>{' '}
+          option is required: pass it, or build the clients from the{' '}
+          <a href="#runtime-config">runtime config</a> (see <a href="#ms-base-urls">Service addresses</a>). The
+          client validates the request before sending it, and throws typed errors.
         </P>
         <CodeBlock title="examples/library-package/web/src/report.ts" lang="ts">{`// \`@veld/web\` is the generated client package (see \`veld setup\`). The errors from the
 // \`common\` library are imported from it like every other generated type.
 import { InvoicesClient, OrdersClient, PlanLimitReached, Unavailable } from '@veld/web';
 
 const auth = { bearer: () => process.env.API_TOKEN ?? 'demo-token' };
-// Base URLs come from VELD_ORDERS_URL and VELD_INVOICES_URL.
-const orders = new OrdersClient({ auth });
-const invoices = new InvoicesClient({ auth });
+// The addresses are yours to supply: here two variables, or use createClients with the runtime config.
+const orders = new OrdersClient({ baseUrl: process.env.ORDERS_URL ?? 'http://127.0.0.1:3001', auth });
+const invoices = new InvoicesClient({ baseUrl: process.env.INVOICES_URL ?? 'http://127.0.0.1:3002', auth });
 
 try {
   const order = await orders.createOrder({ body: { total: { amount: '49.90', currency: 'EUR' }, note: 'report' } });

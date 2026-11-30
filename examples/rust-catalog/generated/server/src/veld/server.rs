@@ -92,6 +92,7 @@ pub struct RequestContext {
     pub principal: Option<Principal>,
 }
 
+
 impl RequestContext {
     /// The first header named `name` (case-insensitive).
     #[must_use]
@@ -180,8 +181,8 @@ pub trait Endpoints: Send + Sync + 'static {
 /// # Errors
 /// [`Error::Invalid`] when they do not fit (only possible with `validate_requests` off).
 pub fn decode_args<T: DeserializeOwned>(args: Map<String, Value>) -> Result<T, Error> {
-    serde_json::from_value(Value::Object(args)).map_err(|e| {
-        Error::Invalid(vec![Issue { path: "request".into(), code: "type".into(), message: e.to_string() }])
+    serde_json::from_value(Value::Object(args)).map_err(|_| {
+        Error::Invalid(vec![Issue { path: "request".into(), code: "type".into(), message: "the parameters do not fit the types of the endpoint".into() }])
     })
 }
 
@@ -333,6 +334,7 @@ struct Bound {
     issues: Vec<Issue>,
     check: bool,
 }
+
 
 impl Bound {
     fn required(&mut self, p: &ParamSpec) {

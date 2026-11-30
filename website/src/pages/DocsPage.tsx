@@ -6,10 +6,24 @@ import styles from './DocsPage.module.css';
 import { nav } from './docs/nav';
 import GettingStarted from './docs/GettingStarted';
 import Language from './docs/Language';
+import Rules from './docs/Rules';
+import EndpointRules from './docs/EndpointRules';
+import StateMachines from './docs/StateMachines';
+import Policies from './docs/Policies';
+import VersionIdempotency from './docs/VersionIdempotency';
+import DerivedFields from './docs/DerivedFields';
+import RulesTesting from './docs/RulesTesting';
+import RulesTools from './docs/RulesTools';
 import UsingGenerated from './docs/UsingGenerated';
 import Microservices from './docs/Microservices';
+import Events from './docs/Events';
+import PlatformSecurity from './docs/PlatformSecurity';
+import PlatformTime from './docs/PlatformTime';
+import PlatformMessages from './docs/PlatformMessages';
+import Sagas from './docs/Sagas';
 import ErrorsEquality from './docs/ErrorsEquality';
 import Configuration from './docs/Configuration';
+import RuntimeConfig from './docs/RuntimeConfig';
 import CliReference from './docs/CliReference';
 import Diagnostics from './docs/Diagnostics';
 import Registry from './docs/Registry';
@@ -95,10 +109,24 @@ export default function DocsPage() {
 
           <GettingStarted />
           <Language />
+          <Rules />
+          <EndpointRules />
+          <StateMachines />
+          <Policies />
+          <VersionIdempotency />
+          <DerivedFields />
+          <RulesTesting />
+          <RulesTools />
           <UsingGenerated />
           <Microservices />
+          <Events />
+          <PlatformSecurity />
+          <PlatformTime />
+          <PlatformMessages />
+          <Sagas />
           <ErrorsEquality />
           <Configuration />
+          <RuntimeConfig />
           <CliReference />
           <Registry />
           <Editors />

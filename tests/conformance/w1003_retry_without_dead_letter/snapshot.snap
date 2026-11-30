@@ -1,0 +1,315 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+warning[W1003]: channel `Retried` has `@retry` and no `@deadLetter`: a message whose retries are used up is gone
+ --> app/app.veld:6:1
+  |
+6 | @retry(max: 3)
+  | ^^^^^^^^^^^^^^
+  = help: add `@deadLetter` to keep such messages on the topic `<topic>.dlq`
+
+== ir ==
+{
+  "ir_version": "1.1",
+  "packages": [
+    {
+      "id": 0,
+      "name": "app",
+      "kind": "service"
+    }
+  ],
+  "decls": [
+    {
+      "id": 0,
+      "package": 0,
+      "module": "app",
+      "name": "Paid",
+      "qualified": "app:app.Paid",
+      "sig": "veld:app/Paid@37528998c157b125",
+      "docs": null,
+      "deprecated": null,
+      "origin": {
+        "file": "app.veld",
+        "line": 4,
+        "col": 7
+      },
+      "kind": "event",
+      "fields": [
+        {
+          "name": "id",
+          "wire": "id",
+          "type": {
+            "scalar": "uuid"
+          },
+          "optional": false,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "app.veld",
+            "line": 4,
+            "col": 14
+          }
+        }
+      ]
+    }
+  ],
+  "services": [
+    {
+      "id": 0,
+      "package": 0,
+      "name": "Consumer",
+      "prefix": "",
+      "base_url": null,
+      "docs": null,
+      "auth": {
+        "kind": "none",
+        "header": null
+      },
+      "middleware": [],
+      "endpoints": [],
+      "subscriptions": [
+        {
+          "channel": 3,
+          "group": "g",
+          "handlers": [
+            {
+              "event": 0,
+              "name": "a",
+              "docs": null,
+              "origin": {
+                "file": "app.veld",
+                "line": 22,
+                "col": 31
+              }
+            }
+          ],
+          "origin": {
+            "file": "app.veld",
+            "line": 22,
+            "col": 3
+          }
+        },
+        {
+          "channel": 0,
+          "group": "g",
+          "handlers": [
+            {
+              "event": 0,
+              "name": "b",
+              "docs": null,
+              "origin": {
+                "file": "app.veld",
+                "line": 23,
+                "col": 28
+              }
+            }
+          ],
+          "origin": {
+            "file": "app.veld",
+            "line": 23,
+            "col": 3
+          }
+        },
+        {
+          "channel": 1,
+          "group": "g",
+          "handlers": [
+            {
+              "event": 0,
+              "name": "c",
+              "docs": null,
+              "origin": {
+                "file": "app.veld",
+                "line": 24,
+                "col": 38
+              }
+            }
+          ],
+          "origin": {
+            "file": "app.veld",
+            "line": 24,
+            "col": 3
+          }
+        },
+        {
+          "channel": 2,
+          "group": "g",
+          "handlers": [
+            {
+              "event": 0,
+              "name": "d",
+              "docs": null,
+              "origin": {
+                "file": "app.veld",
+                "line": 25,
+                "col": 35
+              }
+            }
+          ],
+          "origin": {
+            "file": "app.veld",
+            "line": 25,
+            "col": 3
+          }
+        }
+      ],
+      "origin": {
+        "file": "app.veld",
+        "line": 21,
+        "col": 9
+      }
+    },
+    {
+      "id": 1,
+      "package": 0,
+      "name": "Publisher",
+      "prefix": "",
+      "base_url": null,
+      "docs": null,
+      "auth": {
+        "kind": "none",
+        "header": null
+      },
+      "middleware": [],
+      "endpoints": [],
+      "publishes": [
+        {
+          "channel": 3,
+          "origin": {
+            "file": "app.veld",
+            "line": 19,
+            "col": 31
+          }
+        },
+        {
+          "channel": 0,
+          "origin": {
+            "file": "app.veld",
+            "line": 19,
+            "col": 40
+          }
+        },
+        {
+          "channel": 1,
+          "origin": {
+            "file": "app.veld",
+            "line": 19,
+            "col": 46
+          }
+        },
+        {
+          "channel": 2,
+          "origin": {
+            "file": "app.veld",
+            "line": 19,
+            "col": 62
+          }
+        }
+      ],
+      "origin": {
+        "file": "app.veld",
+        "line": 19,
+        "col": 9
+      }
+    }
+  ],
+  "consumes": {},
+  "channels": [
+    {
+      "name": "Kept",
+      "package": 0,
+      "module": "app",
+      "qualified": "app:app.Kept",
+      "topic": "app.Kept",
+      "events": [
+        0
+      ],
+      "key": null,
+      "docs": null,
+      "deprecated": null,
+      "retry": {
+        "max": 3,
+        "backoff": "exponential"
+      },
+      "dead_letter": true,
+      "origin": {
+        "file": "app.veld",
+        "line": 11,
+        "col": 9
+      }
+    },
+    {
+      "name": "OnlyDeadLetter",
+      "package": 0,
+      "module": "app",
+      "qualified": "app:app.OnlyDeadLetter",
+      "topic": "app.OnlyDeadLetter",
+      "events": [
+        0
+      ],
+      "key": null,
+      "docs": null,
+      "deprecated": null,
+      "dead_letter": true,
+      "origin": {
+        "file": "app.veld",
+        "line": 14,
+        "col": 9
+      }
+    },
+    {
+      "name": "OnlyOrdered",
+      "package": 0,
+      "module": "app",
+      "qualified": "app:app.OnlyOrdered",
+      "topic": "app.OnlyOrdered",
+      "events": [
+        0
+      ],
+      "key": null,
+      "docs": null,
+      "deprecated": null,
+      "ordered": true,
+      "origin": {
+        "file": "app.veld",
+        "line": 17,
+        "col": 9
+      }
+    },
+    {
+      "name": "Retried",
+      "package": 0,
+      "module": "app",
+      "qualified": "app:app.Retried",
+      "topic": "app.Retried",
+      "events": [
+        0
+      ],
+      "key": null,
+      "docs": null,
+      "deprecated": null,
+      "retry": {
+        "max": 3,
+        "backoff": "exponential"
+      },
+      "origin": {
+        "file": "app.veld",
+        "line": 7,
+        "col": 9
+      }
+    }
+  ]
+}

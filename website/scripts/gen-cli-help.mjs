@@ -18,10 +18,12 @@ const run = (args) =>
 
 const commands = [
   [],
-  ['init'], ['check'], ['generate'], ['clean'], ['setup'], ['fmt'], ['diff'],
-  ['export'], ['export', 'openapi'], ['export', 'ir'],
+  ['init'], ['check'], ['generate'], ['clean'], ['setup'], ['doctor'], ['fmt'], ['diff'], ['test'],
+  ['export'], ['export', 'openapi'], ['export', 'asyncapi'], ['export', 'rules'], ['export', 'runtime-schema'],
+  ['export', 'slo'], ['export', 'retention'], ['export', 'ir'],
   ['plugin'], ['plugin', 'new'], ['plugin', 'test'],
   ['add'], ['install'], ['publish'], ['login'], ['logout'],
+  ['registry'], ['registry', 'info'], ['registry', 'search'], ['registry', 'versions'], ['registry', 'token'],
 ];
 
 const entries = commands.map((c) => [['veld', ...c].join(' '), run(c)]);

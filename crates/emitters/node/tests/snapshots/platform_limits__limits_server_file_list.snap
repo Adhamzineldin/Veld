@@ -1,0 +1,17 @@
+---
+source: crates/emitters/node/tests/platform_limits.rs
+expression: "server.paths().collect::<Vec<_>>().join(\"\\n\")"
+---
+README.md
+index.ts
+models/bookings.ts
+package.json
+prelude.ts
+runtime/veld.ts
+server/adapters.ts
+server/desks-test-handler.ts
+server/desks.ts
+server/public-test-handler.ts
+server/public.ts
+server/rooms-test-handler.ts
+server/rooms.ts

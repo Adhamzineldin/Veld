@@ -36,6 +36,7 @@ gen/sf/runtime/Page.java
 gen/sf/runtime/Reconnect.java
 gen/sf/runtime/RequestContext.java
 gen/sf/runtime/Router.java
+gen/sf/runtime/RuntimeCheck.java
 gen/sf/runtime/Schema.java
 gen/sf/runtime/ServerEndpoint.java
 gen/sf/runtime/SseEvent.java
@@ -45,6 +46,7 @@ gen/sf/runtime/SseParser.java
 gen/sf/runtime/SseStream.java
 gen/sf/runtime/UntypedError.java
 gen/sf/runtime/Veld.java
+gen/sf/runtime/VeldConfigException.java
 gen/sf/runtime/VeldError.java
 gen/sf/runtime/VeldHandler.java
 gen/sf/runtime/VeldHttpError.java
@@ -56,3 +58,5 @@ gen/sf/runtime/WsChannel.java
 gen/sf/runtime/WsConnection.java
 gen/sf/runtime/WsSession.java
 gen/sf/runtime/WsSocket.java
+gen/sf/runtimeconfig/GenSfClients.java
+gen/sf/runtimeconfig/GenSfRuntime.java

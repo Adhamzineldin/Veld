@@ -1,0 +1,30 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1310]: `@retain`: `NoSuchField` has no field `missing`
+ --> app/app.veld:3:26
+  |
+3 | @retain(days(30), since: missing, then: delete)
+  |                          ^^^^^^^
+  = help: `since:` names the `datetime` or `date` field the time counts from
+
+error[E1310]: `@retain`: `since: count` must be a `datetime` or a `date` field
+ --> app/app.veld:8:26
+  |
+8 | @retain(days(30), since: count, then: delete)
+  |                          ^^^^^
+ --> app/app.veld:10:3
+   |
+10 |   count: int
+   |   ----- this field has another type
+
+error[E1310]: `@retain`: `then: anonymize` needs a `@pii` field in `NothingToAnonymize`, and it has none
+ --> app/app.veld:13:1
+   |
+13 | @retain(days(30), since: seen, then: anonymize)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: mark the fields that hold personal data with `@pii`, or use `then: delete`
+
+== ir ==
+(no IR: compilation failed)

@@ -1,0 +1,27 @@
+// A WebSocket endpoint whose messages hold a `@visible` field and a tenant-scoped value
+// (spec/platform.md section 9.2, spec/targets/rust.md section 18): each message the server sends is
+// shown to the caller and tenant-checked as a response is, and each violation of a message the
+// client sent has its `messageKey`. Compiled as the package `room` with one catalog, by
+// crates/emitters/rust/tests/platform_ws_shapes.rs (tests/toolchain/rust/ws-shapes-harness).
+
+model User {
+  id: uuid
+  roles: string[]
+  tenantId?: uuid @tenant
+}
+
+principal User
+
+model Note {
+  text: string
+  tenantId: uuid @tenant
+  // Only an admin sees it.
+  secret?: string @visible(when: "admin" in user.roles)
+  rule shortText: len(text) <= 5 message "too long"
+}
+
+@auth(bearer)
+service Room at "/room" {
+  // Echoes every message.
+  ws "/talk" talk(body: stream Note) -> stream Note
+}
