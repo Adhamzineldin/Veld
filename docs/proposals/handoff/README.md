@@ -58,7 +58,7 @@ Decided by the owner; the status file has the dated record.
 - **Speed matters most.** Run as many agents in parallel as the machine carries; the main session orchestrates, writes specs and briefs, reviews and merges; Sonnet agents write the code, each in its own git worktree.
 - **Snapshots:** the main session may store new snapshots and update existing ones without asking, when the change is exactly what the work intends and after reading the difference; every changed snapshot from before the branch is listed in the status file. Agents do not store snapshots (a permission check blocks them): they list them.
 - **Open choices** were all answered with the recommended option; they are recorded in the status file under "Decided by the owner".
-- **Small commits, pushed often.** Commit messages end with the two trailer lines the session uses (`Co-Authored-By`, `Claude-Session`).
+- **Small commits, pushed often.** Commit messages carry no `Co-Authored-By` Claude line or other Claude attribution (owner, 30 Nov 2026: removed from all history).
 - **Clean up:** remove every worktree and build folder as soon as its work is merged; never delete through a link.
 - **Do not publish** to npm or pip; never merge PR #8 (held until the owner merged it on 30 Nov 2026); propose nothing that touches databases; build no emitter other than Rust, Java, Node and TypeScript.
 
