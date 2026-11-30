@@ -185,6 +185,12 @@ impl Walker<'_> {
             Root::Principal | Root::Result | Root::Fact(_) => return None,
         };
         for step in &p.steps {
+            if let Some(Type::Page(item)) = &ty {
+                ty = Some(super::page_field(item, &step.name)?);
+                pattern = pattern.map(|base| join(&base, &step.name));
+                nested = true;
+                continue;
+            }
             let Some(Type::Decl(id)) = ty.clone() else {
                 return None;
             };

@@ -275,8 +275,9 @@ fn collect_absent(schema: &Schema, v: &Value, at: (&str, &str), out: &mut std::c
             }
         }
         Schema::Page(of) => {
+            // The items of a page are named `items`: `page.items[]` and `page.items[1]`.
             for (i, x) in v.get("items").and_then(Value::as_array).into_iter().flatten().enumerate() {
-                collect_absent(of, x, (&format!("{}[]", at.0), &format!("{}[{i}]", at.1)), out);
+                collect_absent(of, x, (&join(at.0, "items[]"), &join(at.1, &format!("items[{i}]"))), out);
             }
         }
         Schema::Scalar(..) | Schema::Enum(_) | Schema::Map(..) => {}
