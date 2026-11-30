@@ -153,3 +153,12 @@ model PageHold {
   tot: int = sum(page.items, p => p.ratio)
   rule totIs: tot == 12345
 }
+
+// An audited rule that does not read the failing derived field is still reported, whatever the
+// output mode that refuses or sends the answer; one that reads it is skipped.
+model AuditGap {
+  open: bool
+  q: Part
+  @rollout(audit)
+  rule quiet: !(open || q.ratio < 50)
+}

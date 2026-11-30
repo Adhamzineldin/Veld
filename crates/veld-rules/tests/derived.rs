@@ -46,10 +46,10 @@ fn vector_text(group: &str, file: &str) -> String {
 // --- the vector files --------------------------------------------------------------------------
 
 #[test]
-fn the_pending_core_vectors_hold_their_thirty_seven_cases() {
+fn the_pending_core_vectors_hold_their_thirty_nine_cases() {
     let ir = compile_text(&vector_text("core", "derived.veld"));
     let cases = load_cases(&vector_text("core", "derived.json")).unwrap();
-    assert_eq!(cases.len(), 37);
+    assert_eq!(cases.len(), 39);
     let failures: Vec<String> = cases
         .iter()
         .filter_map(|c| run_case(&ir, c).err().map(|m| m.to_string()))
