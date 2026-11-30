@@ -6,7 +6,7 @@ Branch `feat/rules-and-events`. The plan is `rules-and-events.md`; the normative
 
 > **29 Nov 2026: every feature of the queue is built and the whole suite passes.** The one full test run started at tag `run1-start`, and failures were fixed until none were left.
 >
-> The last run is at tag `run5-final` (`e0e5d2a3`): `cargo test --workspace`, **3930 passed, 0 failed, 0 ignored**. Every skip site in the tests is behind a `VELD_REQUIRE_*` variable that the run set, so nothing was skipped. It ran with Kafka, RabbitMQ and PostgreSQL in docker (`VELD_KAFKA`, `VELD_RABBITMQ`, `VELD_PG_URL`, `VELD_REQUIRE_BROKERS=1`, `VELD_REQUIRE_TOOLCHAINS=1`, `VELD_REQUIRE_SOLVER=1`) and `INSTA_UPDATE=no`.
+> The last run is at tag `run7-final` (`e42fd57f`): `cargo test --workspace`, **3932 passed, 0 failed, 0 ignored**, and CI on PR #8 is green on Linux, macOS and Windows. Every skip site in the tests is behind a `VELD_REQUIRE_*` variable that the run set, so nothing was skipped. It ran with Kafka, RabbitMQ and PostgreSQL in docker (`VELD_KAFKA`, `VELD_RABBITMQ`, `VELD_PG_URL`, `VELD_REQUIRE_BROKERS=1`, `VELD_REQUIRE_TOOLCHAINS=1`, `VELD_REQUIRE_SOLVER=1`) and `INSTA_UPDATE=no`.
 >
 > The run found real bugs, all fixed with tests:
 > - the flag context lost the caller's tenant (Node, Java);
