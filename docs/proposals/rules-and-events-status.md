@@ -82,10 +82,7 @@ Branch `feat/rules-and-events`. The plan is `rules-and-events.md`; the normative
 
 Both items were found in the test run and left open only because there was no time. Neither blocks a feature, and both cost about half a day to a day.
 
-1. **Rust skips an absent derived field per pattern, not per item.** Example: a rule over a list item, such as `rule positive: total > 0`, where `total` is derived. When `total` cannot be computed for one item (an overflow, a division by zero), Rust skips the rule for **every** item. `spec/rules.md` 17.2, the reference evaluator, Node and Java skip only that item and still check the others. So Rust can miss a real violation in another item of the same value.
-   - **Where:** the generated rule checks in `crates/emitters/rust` (written as a limit in `spec/targets/rust.md` ~357, "the skip … is by pattern, not by item").
-   - **To do:** one guard per item instead of one per pattern. Then a shared vector case under `tests/rules/core/` (one item fails to compute, another violates the rule) that all three targets and `veld-rules` pass, and the snapshots it changes, reviewed.
-   - **Then** remove the limit from `rust.md`.
+1. Done: the Rust skip of an absent derived field is per read, item by item (`spec/targets/rust.md` section 16), with 13 new shared vector cases in `tests/rules/core/derived.json` that the reference and all three targets pass (commit RUSTPERITEM).
 2. Done: the cross-language broker test checks the dead-letter reasons `handler`, `malformed` and `shape` between every pair of languages on both brokers (commit d52dbd13).
 
 ## Decisions waiting for the owner

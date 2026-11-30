@@ -9,8 +9,8 @@ use veld_codegen::{
     CodeWriter, ExprPrinter, GenDiagnostic, Printed, ValueKind, naming, print_expr,
 };
 use veld_ir::{
-    BinExpr, Builtin, CallExpr, Decl, Expr, ExprKind, ExprLit, ExprType, Field, Ir, Model, Op,
-    PathRef, QuantExpr, Quantifier, Root, Rule, Type,
+    BinExpr, Builtin, CallExpr, Decl, DeclId, Expr, ExprKind, ExprLit, ExprType, Field, Ir, Model,
+    Op, PathRef, QuantExpr, Quantifier, Root, Rule, Type,
 };
 
 use crate::types::{Ctx, rust_type};
@@ -34,6 +34,57 @@ pub struct RustPrinter<'p, 't, 'a> {
     /// The helper that reads an optional value known to be present: `some`, or `absent` for the
     /// key of an optional fact, where an absent value means "no fact" (`spec/rules.md` 9.2).
     some_fn: &'static str,
+    /// The declaration whose rule or derived field is printed, for the reads of derived fields of
+    /// nested values (`spec/rules.md` 17.2): each is guarded where it is read.
+    decl: Option<DeclId>,
+    /// The comprehensions whose list has been printed and whose variable is not yet entered.
+    pending: Vec<Option<(Place, Type)>>,
+    /// The variables in scope: where each one's element lives in the value, and whether a
+    /// guard reads its path at run time.
+    places: Vec<VarPlace>,
+    /// The variable that `exit_var` took off, for the `quant` that follows.
+    exited: Option<VarPlace>,
+}
+
+/// Where a value lives, as the absent patterns name it: the wire names from the declaration
+/// down, below a variable's element when `var` is set (the element's path is known at run time).
+#[derive(Debug, Clone)]
+struct Place {
+    var: Option<String>,
+    tail: String,
+}
+
+impl Place {
+    /// The Rust expression of the path of this place, as a `&str`.
+    fn code(&self) -> String {
+        match &self.var {
+            None => lit(&self.tail),
+            Some(v) if self.tail.is_empty() => format!("&{}", at_ident(v)),
+            Some(v) => format!("&format!(\"{{}}.{}\", {})", self.tail, at_ident(v)),
+        }
+    }
+}
+
+/// What [`RustPrinter::walk`] found.
+struct Walked {
+    place: Place,
+    ty: Option<Type>,
+    guards: Vec<Place>,
+}
+
+#[derive(Debug, Clone)]
+struct VarPlace {
+    name: String,
+    /// The place of the list the variable ranges over; `None` when it is not a path.
+    list: Option<Place>,
+    /// The type of the elements, when the list is a path.
+    elem: Option<Type>,
+    /// A guard reads the path of the element.
+    used: bool,
+}
+
+fn at_ident(var: &str) -> String {
+    format!("at_{}", var_ident(var))
 }
 
 /// What an endpoint block reads (`spec/rules.md` section 9.1): the parameters and facts by name
@@ -125,6 +176,10 @@ impl<'p, 't, 'a> RustPrinter<'p, 't, 'a> {
             unsupported: Vec::new(),
             scope: None,
             some_fn: "some",
+            decl: None,
+            pending: Vec::new(),
+            places: Vec::new(),
+            exited: None,
         }
     }
 
@@ -137,11 +192,104 @@ impl<'p, 't, 'a> RustPrinter<'p, 't, 'a> {
         }
     }
 
+    /// Prints the expressions of `decl`: a read of a derived field of a nested value is guarded.
+    #[must_use]
+    pub fn in_decl(mut self, decl: &Decl) -> Self {
+        self.decl = Some(decl.id);
+        self
+    }
+
     /// Reads optional values through `absent`: the key of an optional fact.
     #[must_use]
     pub fn reading_absent(mut self) -> Self {
         self.some_fn = "absent";
         self
+    }
+
+    fn mark_used(&mut self, var: &str) {
+        let parent = match self.places.iter_mut().rev().find(|p| p.name == var) {
+            Some(p) => {
+                p.used = true;
+                p.list.as_ref().and_then(|l| l.var.clone())
+            }
+            None => None,
+        };
+        if let Some(parent) = parent {
+            self.mark_used(&parent);
+        }
+    }
+
+    /// Follows a path of a rule or a derived expression from `self` or a variable: the place it
+    /// ends at and its type, and the places of the derived fields of nested values it passes.
+    fn walk(&self, path: &PathRef) -> Option<Walked> {
+        let (mut place, mut ty, mut nested) = match &path.root {
+            Root::SelfValue => (
+                Place {
+                    var: None,
+                    tail: String::new(),
+                },
+                Some(Type::Decl(self.decl?)),
+                false,
+            ),
+            Root::Var(name) => {
+                let v = self.places.iter().rev().find(|v| &v.name == name)?;
+                v.list.as_ref()?;
+                (
+                    Place {
+                        var: Some(name.clone()),
+                        tail: String::new(),
+                    },
+                    v.elem.clone(),
+                    true,
+                )
+            }
+            Root::Param(_) | Root::Fact(_) | Root::Principal | Root::Result => return None,
+        };
+        let mut guards = Vec::new();
+        for step in &path.steps {
+            let Some(Type::Decl(id)) = ty.clone() else {
+                return None;
+            };
+            let field = self
+                .ir()
+                .decl(id)
+                .fields()
+                .iter()
+                .find(|f| f.name == step.name)?;
+            if !place.tail.is_empty() {
+                place.tail.push('.');
+            }
+            place.tail.push_str(&field.wire);
+            let below = nested || place.tail.contains('.');
+            if field.derived.is_some() && below {
+                guards.push(place.clone());
+            }
+            ty = Some(field.ty.clone());
+            nested = true;
+        }
+        Some(Walked { place, ty, guards })
+    }
+
+    /// `read`, preceded by the check of each derived field of a nested value that the path
+    /// passes: a read of one that has no value ends the rule (it is skipped), only when it is
+    /// reached, as the reference evaluator does (`spec/rules.md` section 17.2).
+    fn guarded(&mut self, path: &PathRef, read: Printed) -> Printed {
+        let Some(walked) = self.walk(path) else {
+            return read;
+        };
+        if walked.guards.is_empty() {
+            return read;
+        }
+        let mut code = String::from("{ ");
+        for g in &walked.guards {
+            if let Some(var) = &g.var {
+                self.mark_used(var);
+            }
+            code.push_str(&format!("vr::seen(absent, {})?; ", g.code()));
+        }
+        code.push_str(&read.code);
+        code.push_str(" }");
+        Printed::atom(code)
     }
 
     fn ir(&self) -> &'t Ir {
@@ -565,13 +713,15 @@ impl ExprPrinter for RustPrinter<'_, '_, '_> {
             Root::SelfValue => {
                 let (expr, optional) = self.field_chain("self", path);
                 let place = if optional { format!("(*{expr})") } else { expr };
-                self.read(t, &place)
+                let read = self.read(t, &place);
+                self.guarded(path, read)
             }
             Root::Var(name) if path.steps.is_empty() => self.var_value(name),
             Root::Var(name) => {
                 let (expr, optional) = self.field_chain(&var_ident(name), path);
                 let place = if optional { format!("(*{expr})") } else { expr };
-                self.read(t, &place)
+                let read = self.read(t, &place);
+                self.guarded(path, read)
             }
             Root::Result | Root::Param(_) | Root::Fact(_) | Root::Principal => {
                 match self.block_chain(path) {
@@ -713,12 +863,31 @@ impl ExprPrinter for RustPrinter<'_, '_, '_> {
         }
     }
 
+    fn enter_quant(&mut self, q: &QuantExpr) {
+        let found = match &q.list.e {
+            ExprKind::Path(p) => self.walk(p).and_then(|w| match w.ty {
+                Some(Type::List(t) | Type::Page(t)) => Some((w.place, *t)),
+                Some(Type::Scalar(_) | Type::Map(_) | Type::Decl(_)) | None => None,
+            }),
+            _ => None,
+        };
+        self.pending.push(found.map(|(place, ty)| (place, ty)));
+    }
+
     fn enter_var(&mut self, var: &str, elem: &ExprType) {
         self.vars.push((var.to_string(), elem.clone()));
+        let found = self.pending.pop().flatten();
+        self.places.push(VarPlace {
+            name: var.to_string(),
+            list: found.as_ref().map(|(p, _)| p.clone()),
+            elem: found.map(|(_, t)| t),
+            used: false,
+        });
     }
 
     fn exit_var(&mut self, _var: &str) {
         self.vars.pop();
+        self.exited = self.places.pop();
     }
 
     fn quant(
@@ -731,6 +900,7 @@ impl ExprPrinter for RustPrinter<'_, '_, '_> {
         body_ty: &ExprType,
     ) -> Printed {
         let v = var_ident(var);
+        let exited = self.exited.take().filter(|e| e.name == var);
         let (func, ret) = match q {
             Quantifier::All => ("all", "bool"),
             Quantifier::Any => ("any", "bool"),
@@ -756,6 +926,24 @@ impl ExprPrinter for RustPrinter<'_, '_, '_> {
                 | ValueKind::Page => return self.no("`sum` of something that is not a number"),
             },
         };
+        // A body that reads a derived field below the element knows the path of the element.
+        if let Some(VarPlace {
+            used: true,
+            list: Some(place),
+            ..
+        }) = exited
+        {
+            if let Some(parent) = &place.var {
+                self.mark_used(parent);
+            }
+            return Printed::atom(format!(
+                "vr::{func}_at({}, &{}, |{v}, {}| -> vr::Res<{ret}> {{ Ok({}) }})?",
+                place.code(),
+                list.code,
+                at_ident(var),
+                body.code
+            ));
+        }
         Printed::atom(format!(
             "vr::{func}(&{}, |{v}| -> vr::Res<{ret}> {{ Ok({}) }})?",
             list.code, body.code
@@ -800,8 +988,8 @@ impl ExprPrinter for RustPrinter<'_, '_, '_> {
 }
 
 /// The printed Rust of one rule's expression.
-fn print_rule(ctx: &Ctx<'_, '_>, rule: &Rule) -> Result<String, String> {
-    let mut printer = RustPrinter::new(ctx);
+fn print_rule(ctx: &Ctx<'_, '_>, decl: &Decl, rule: &Rule) -> Result<String, String> {
+    let mut printer = RustPrinter::new(ctx).in_decl(decl);
     let printed = print_expr(&mut printer, &rule.expr);
     match printer.unsupported.first() {
         Some(what) => Err(format!("rule `{}`: {what}", rule.name)),
@@ -854,7 +1042,7 @@ pub fn emit(
     let mut bodies = Vec::new();
     for rule in &m.rules {
         bodies.push(
-            print_rule(ctx, rule).map_err(|e| unsupported(format!("generator `rust`: {e}")))?,
+            print_rule(ctx, d, rule).map_err(|e| unsupported(format!("generator `rust`: {e}")))?,
         );
     }
     w.open(format!("impl {name}"));
@@ -915,8 +1103,8 @@ pub fn emit(
         w.open("fn check_rules(&self, mode: veld::rules::Mode, path: &str, out: &mut Vec<veld::rules::Violation>)");
     }
     w.line("use veld::rules as vr;");
-    for (((rule, c), body), patterns) in m.rules.iter().zip(&consts).zip(&bodies).zip(&nested) {
-        rule_statement(w, m, rule, c, (body, &derived, patterns));
+    for ((rule, c), body) in m.rules.iter().zip(&consts).zip(&bodies) {
+        rule_statement(w, m, rule, c, (body, &derived));
     }
     w.close().close().blank();
     Ok(())
@@ -927,7 +1115,7 @@ fn rule_statement(
     m: &Model,
     rule: &Rule,
     id_const: &str,
-    (body, derived, nested): (&str, &[&Field], &[String]),
+    (body, derived): (&str, &[&Field]),
 ) {
     let fields: Vec<String> = wire_names(m, rule).iter().map(|f| lit(f)).collect();
     let message = rule
@@ -948,9 +1136,6 @@ fn rule_statement(
     }
     for f in derived.iter().filter(|f| rule.reads.contains(&f.name)) {
         conditions.push(format!("!vr::is_absent(absent, {})", lit(&f.wire)));
-    }
-    for pattern in nested {
-        conditions.push(format!("!vr::is_absent(absent, {})", lit(pattern)));
     }
     let guarded = !conditions.is_empty();
     if guarded {
@@ -985,8 +1170,8 @@ fn ok_ident(f: &Field) -> String {
 
 /// The value of a derived expression as the field's type: the widening the language allows at
 /// the root, then the conversion from the value form to the field.
-fn derived_value(ctx: &Ctx<'_, '_>, f: &Field, expr: &Expr) -> Result<String, String> {
-    let mut printer = RustPrinter::new(ctx);
+fn derived_value(ctx: &Ctx<'_, '_>, d: &Decl, f: &Field, expr: &Expr) -> Result<String, String> {
+    let mut printer = RustPrinter::new(ctx).in_decl(d);
     let mut printed = print_expr(&mut printer, expr);
     let ty = ExprType::Type(f.ty.clone());
     let (from, to) = (printer.kind(&expr.t), printer.kind(&ty));
@@ -1073,7 +1258,7 @@ pub fn emit_derived(
     for f in &fields {
         let Some(expr) = &f.derived else { continue };
         bodies.push(
-            derived_value(ctx, f, expr)
+            derived_value(ctx, d, f, expr)
                 .map_err(|e| unsupported(format!("generator `rust`: {}: {e}", d.name)))?,
         );
     }
@@ -1127,10 +1312,6 @@ fn derived_statement(w: &mut CodeWriter, ctx: &Ctx<'_, '_>, d: &Decl, f: &Field,
             .any(|r| d.fields().iter().any(|o| &o.name == r && o.server_set()))
     {
         conditions.push("mode != vr::Mode::Request".to_string());
-    }
-    // A derived field of a nested value that has no value blocks this one as well.
-    for pattern in &reached.patterns {
-        conditions.push(format!("!vr::is_absent(absent, {})", lit(pattern)));
     }
     for r in &reads {
         if let Some(o) = d
