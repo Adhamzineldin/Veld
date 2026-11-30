@@ -531,62 +531,6 @@ pub fn sum_dec<T>(items: &[T], f: impl Fn(&T) -> Res<Decimal>) -> Res<Decimal> {
     items.iter().try_fold(Decimal::from_i64(0), |acc, x| Ok(acc.add(&f(x)?)))
 }
 
-/// The path of item `k` of the list at `prefix`.
-fn item_at(prefix: &str, k: usize) -> String {
-    format!("{prefix}[{k}]")
-}
-
-/// [`all`] for a body that reads derived fields of the items: `f` is given the path of the item.
-pub fn all_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<bool>) -> Res<bool> {
-    for (k, item) in items.iter().enumerate() {
-        if !f(item, &item_at(prefix, k))? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// [`any`] for a body that reads derived fields of the items.
-pub fn any_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<bool>) -> Res<bool> {
-    for (k, item) in items.iter().enumerate() {
-        if f(item, &item_at(prefix, k))? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// [`count`] for a body that reads derived fields of the items.
-pub fn count_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<bool>) -> Res<i32> {
-    let mut hits = 0usize;
-    for (k, item) in items.iter().enumerate() {
-        if f(item, &item_at(prefix, k))? {
-            hits += 1;
-        }
-    }
-    len_n(hits)
-}
-
-/// [`sum_i32`] for a body that reads derived fields of the items.
-pub fn sum_i32_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<i32>) -> Res<i32> {
-    items.iter().enumerate().try_fold(0i32, |acc, (k, x)| Ok(num::add_i32(acc, f(x, &item_at(prefix, k))?)?))
-}
-
-/// [`sum_i64`] for a body that reads derived fields of the items.
-pub fn sum_i64_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<i64>) -> Res<i64> {
-    items.iter().enumerate().try_fold(0i64, |acc, (k, x)| Ok(num::add_i64(acc, f(x, &item_at(prefix, k))?)?))
-}
-
-/// [`sum_f64`] for a body that reads derived fields of the items.
-pub fn sum_f64_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<f64>) -> Res<f64> {
-    items.iter().enumerate().try_fold(0.0f64, |acc, (k, x)| Ok(num::add_f64(acc, f(x, &item_at(prefix, k))?)?))
-}
-
-/// [`sum_dec`] for a body that reads derived fields of the items.
-pub fn sum_dec_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<Decimal>) -> Res<Decimal> {
-    items.iter().enumerate().try_fold(Decimal::from_i64(0), |acc, (k, x)| Ok(acc.add(&f(x, &item_at(prefix, k))?)))
-}
-
 // ---------------------------------------------------------------------------
 // The server's view
 // ---------------------------------------------------------------------------
@@ -652,6 +596,62 @@ impl Stopwatch {
 // ---------------------------------------------------------------------------
 // Derived fields (`spec/rules.md` section 17.2)
 // ---------------------------------------------------------------------------
+
+/// The path of item `k` of the list at `prefix`.
+fn item_at(prefix: &str, k: usize) -> String {
+    format!("{prefix}[{k}]")
+}
+
+/// [`all`] for a body that reads derived fields of the items: `f` is given the path of the item.
+pub fn all_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<bool>) -> Res<bool> {
+    for (k, item) in items.iter().enumerate() {
+        if !f(item, &item_at(prefix, k))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// [`any`] for a body that reads derived fields of the items.
+pub fn any_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<bool>) -> Res<bool> {
+    for (k, item) in items.iter().enumerate() {
+        if f(item, &item_at(prefix, k))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// [`count`] for a body that reads derived fields of the items.
+pub fn count_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<bool>) -> Res<i32> {
+    let mut hits = 0usize;
+    for (k, item) in items.iter().enumerate() {
+        if f(item, &item_at(prefix, k))? {
+            hits += 1;
+        }
+    }
+    len_n(hits)
+}
+
+/// [`sum_i32`] for a body that reads derived fields of the items.
+pub fn sum_i32_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<i32>) -> Res<i32> {
+    items.iter().enumerate().try_fold(0i32, |acc, (k, x)| Ok(num::add_i32(acc, f(x, &item_at(prefix, k))?)?))
+}
+
+/// [`sum_i64`] for a body that reads derived fields of the items.
+pub fn sum_i64_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<i64>) -> Res<i64> {
+    items.iter().enumerate().try_fold(0i64, |acc, (k, x)| Ok(num::add_i64(acc, f(x, &item_at(prefix, k))?)?))
+}
+
+/// [`sum_f64`] for a body that reads derived fields of the items.
+pub fn sum_f64_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<f64>) -> Res<f64> {
+    items.iter().enumerate().try_fold(0.0f64, |acc, (k, x)| Ok(num::add_f64(acc, f(x, &item_at(prefix, k))?)?))
+}
+
+/// [`sum_dec`] for a body that reads derived fields of the items.
+pub fn sum_dec_at<T>(prefix: &str, items: &[T], f: impl Fn(&T, &str) -> Res<Decimal>) -> Res<Decimal> {
+    items.iter().enumerate().try_fold(Decimal::from_i64(0), |acc, (k, x)| Ok(acc.add(&f(x, &item_at(prefix, k))?)))
+}
 
 /// The derived fields of one object of a generated declaration.
 pub trait Derive {
