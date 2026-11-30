@@ -2,6 +2,8 @@
 
 > **29 Nov 2026, end of the test run: every feature is built and the whole suite passes** (tag `run7-final`, 3932 passed, 0 failed, CI green on three OSes, with Kafka, RabbitMQ and PostgreSQL in docker). What the run found, the snapshots it changed, the decisions it made without asking and the ones it left to the owner are at the top of `docs/proposals/rules-and-events-status.md`. The rules of the fix phase are in `common-fix.md` next to this file, and the notes the run left are in `final-run-notes.md`. The sections below are history: the `saved/*` branches are merged and the queue is done.
 
+> **30 Nov 2026: the owner had PR #8 merged into `master`.** The "never merge PR #8" rule below held until then; it is lifted. The owner decisions listed in the status file are still open.
+
 > **The two ASAP items of 30 Nov are done** (the Rust per-read skip of an absent derived field; the malformed/shape rows of the cross-language broker test). What is left for the owner is under "Decisions waiting for the owner" in the status file.
 
 > **Continued on Fedora, 26 Nov 2026.** The three `saved/*` branches are merged into `feat/rules-and-events` (their work was complete and compiled). The rules every agent follows on the Fedora machine are in `agents-on-fedora.md` next to this file; the briefs written there are `brief-version-idempotent-generators.md`, `brief-phase6-tools.md` and `brief-events-e2-compiler.md`. The repository sits on the Windows disk (slow through FUSE), so agents build in worktrees under `~/veld-work/` on the native disk. `git push origin` over SSH fails on that machine; the push goes over HTTPS with the `gh` login. The status file has the state of every item.
@@ -58,7 +60,7 @@ Decided by the owner; the status file has the dated record.
 - **Open choices** were all answered with the recommended option; they are recorded in the status file under "Decided by the owner".
 - **Small commits, pushed often.** Commit messages end with the two trailer lines the session uses (`Co-Authored-By`, `Claude-Session`).
 - **Clean up:** remove every worktree and build folder as soon as its work is merged; never delete through a link.
-- **Do not publish** to npm or pip; never merge PR #8; propose nothing that touches databases; build no emitter other than Rust, Java, Node and TypeScript.
+- **Do not publish** to npm or pip; never merge PR #8 (held until the owner merged it on 30 Nov 2026); propose nothing that touches databases; build no emitter other than Rust, Java, Node and TypeScript.
 
 ## What wasted time on Windows, so that it is not repeated
 

@@ -4,6 +4,8 @@ Branch `feat/rules-and-events`. The plan is `rules-and-events.md`; the normative
 
 > **Handoff, 26 Nov 2026.** The work moved from Windows to Fedora. A new session starts at `docs/proposals/handoff/README.md`: what is built, the three `saved/*` branches with unfinished agent work, the queue, and how the owner wants the work done. **New rule from the owner (26 Nov): build every feature first, with its tests written and the code compiling, and run the whole test suite once at the end, then fix until nothing fails.** Until then no test suites and no toolchain round trips are run while features are built.
 
+> **30 Nov 2026: the owner had PR #8 merged into `master`** (CI green on head `345a52cc`). The decisions under "Decisions waiting for the owner" are still open.
+
 > **29 Nov 2026: every feature of the queue is built and the whole suite passes.** The one full test run started at tag `run1-start`, and failures were fixed until none were left.
 >
 > The last run is at tag `run7-final` (`e42fd57f`): `cargo test --workspace`, **3932 passed, 0 failed, 0 ignored**, and CI on PR #8 is green on Linux, macOS and Windows. Every skip site in the tests is behind a `VELD_REQUIRE_*` variable that the run set, so nothing was skipped. It ran with Kafka, RabbitMQ and PostgreSQL in docker (`VELD_KAFKA`, `VELD_RABBITMQ`, `VELD_PG_URL`, `VELD_REQUIRE_BROKERS=1`, `VELD_REQUIRE_TOOLCHAINS=1`, `VELD_REQUIRE_SOLVER=1`) and `INSTA_UPDATE=no`.
