@@ -1010,6 +1010,12 @@ impl<E: Endpoints> RuleSink for Inner<E> {
             for v in &super::rules::check_typed(schema, &value, "$", Mode::Full) {
                 self.report(ep, v, Position::Output, outcome, watch.micros());
             }
+            // The audited rules that do not read the field are reported as audited, as in `audit`.
+            // @if rollout
+            let root = if what == "declared error" { "error" } else { "result" };
+            let audited = super::rules::audit_typed(schema, &value, "$", Mode::Full);
+            self.report_audited(ep, audited, Position::Output, watch.micros(), (Some(root), None));
+            // @end
             return Err(format!("{}: {} derived field(s) of the {what} could not be computed", ep.name, found.len()));
         }
         Ok(value)

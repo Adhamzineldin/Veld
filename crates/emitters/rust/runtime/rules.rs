@@ -1399,4 +1399,15 @@ pub fn check_typed(schema: &Schema, typed: &Value, path: &str, mode: Mode) -> Ve
     walk(schema, typed, path, mode, &mut out);
     out
 }
+// @if rollout
+
+/// [`audit_wire`] for a typed value whose derived fields are computed, where one that could not be
+/// computed has no member: the audited rules that do not read it (`spec/rules.md` section 17.2).
+#[must_use]
+pub fn audit_typed(schema: &Schema, typed: &Value, path: &str, mode: Mode) -> Vec<Violation> {
+    SINK.with(|sink| *sink.borrow_mut() = Some(Vec::new()));
+    let _ = check_typed(schema, typed, path, mode);
+    SINK.with(|sink| sink.borrow_mut().take()).unwrap_or_default()
+}
+// @end
 // @end
