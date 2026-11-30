@@ -148,6 +148,16 @@
                 { "rule": "below", "path": "$.named.y", "fields": ["sum"] },
                 { "rule": "below", "path": "$.page.items[1]", "fields": ["sum"] } ] },
 
+  { "name": "a page: an item whose derived field fails skips the rules and the derived field that read it", "type": "PageHold",
+    "value": { "page": { "items": [ { "n": 0 } ], "total": "1", "page": 1, "size": 10 } },
+    "computed": { "$.tot": null },
+    "expect": [ { "rule": "ratio", "path": "$.page.items[0]", "fields": ["n"], "error": "division_by_zero" } ] },
+  { "name": "a page: a failing item that is not reached does not skip the rule that stops before it", "type": "PageHold",
+    "value": { "page": { "items": [ { "n": 5 }, { "n": 0 } ], "total": "2", "page": 1, "size": 10 } },
+    "computed": { "$.tot": null },
+    "expect": [ { "rule": "allBig", "path": "$", "fields": ["page"] },
+                { "rule": "ratio", "path": "$.page.items[1]", "fields": ["n"], "error": "division_by_zero" } ] },
+
   { "name": "a draft computes what it can and skips what reads an absent field", "type": "Draft", "partial": true,
     "value": { "qty": 4 },
     "computed": { "$.double": 8, "$.next": null }, "expect": [] }

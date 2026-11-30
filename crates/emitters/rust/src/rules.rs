@@ -10,7 +10,7 @@ use veld_codegen::{
 };
 use veld_ir::{
     BinExpr, Builtin, CallExpr, Decl, DeclId, Expr, ExprKind, ExprLit, ExprType, Field, Ir, Model,
-    Op, PathRef, QuantExpr, Quantifier, Root, Rule, Type,
+    Op, PathRef, QuantExpr, Quantifier, Root, Rule, Scalar, Type,
 };
 
 use crate::types::{Ctx, rust_type};
@@ -137,6 +137,16 @@ fn old_path(p: &PathRef) -> PathRef {
     }
 }
 
+/// The type of the field `name` of a `Page<item>`.
+pub(super) fn page_field(item: &Type, name: &str) -> Option<Type> {
+    match name {
+        "items" => Some(Type::List(Box::new(item.clone()))),
+        "total" => Some(Type::Scalar(Scalar::Long)),
+        "page" | "size" => Some(Type::Scalar(Scalar::Int)),
+        _ => None,
+    }
+}
+
 fn walk_old(e: &Expr, inside: bool) -> Expr {
     let kind = match &e.e {
         ExprKind::Path(p) if inside => ExprKind::Path(old_path(p)),
@@ -252,6 +262,16 @@ impl<'p, 't, 'a> RustPrinter<'p, 't, 'a> {
         };
         let mut guards = Vec::new();
         for step in &path.steps {
+            if let Some(Type::Page(item)) = &ty {
+                // A `Page<T>` has the fields `items`, `total`, `page` and `size`, none derived.
+                ty = Some(page_field(item, &step.name)?);
+                if !place.tail.is_empty() {
+                    place.tail.push('.');
+                }
+                place.tail.push_str(&step.name);
+                nested = true;
+                continue;
+            }
             let Some(Type::Decl(id)) = ty.clone() else {
                 return None;
             };

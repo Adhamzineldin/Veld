@@ -144,3 +144,12 @@ model Sums {
   rule calm: !firstBig
   rule modest: total < 1000
 }
+
+// A `Page<Part>`: its items are read like a list, by a rule and by a derived field of the parent.
+model PageHold {
+  page: Page<Part>
+  rule allBig: all(page.items, p => p.ratio >= 50)
+  rule fewSmall: count(page.items, p => p.ratio < 50) == 7
+  tot: int = sum(page.items, p => p.ratio)
+  rule totIs: tot == 12345
+}
