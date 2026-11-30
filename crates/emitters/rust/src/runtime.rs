@@ -181,6 +181,7 @@ impl Features {
             "idempotency" => self.idempotency,
             "conditional" => self.conditional,
             "derived" => self.derived,
+            "rollout" => self.rollout,
             "flags" => self.flags,
             "event_flags" => self.event_flags,
             "timed" => self.timed,

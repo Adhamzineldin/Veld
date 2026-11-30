@@ -158,6 +158,17 @@
     "expect": [ { "rule": "allBig", "path": "$", "fields": ["page"] },
                 { "rule": "ratio", "path": "$.page.items[1]", "fields": ["n"], "error": "division_by_zero" } ] },
 
+  { "name": "an audited rule that does not read the failing derived field is reported", "type": "AuditGap",
+    "value": { "open": true, "q": { "n": 0 } },
+    "computed": { "$.q.ratio": null },
+    "expect": [ { "rule": "ratio", "path": "$.q", "fields": ["n"], "error": "division_by_zero" } ],
+    "audited": [ { "rule": "quiet", "path": "$", "fields": ["open", "q"] } ] },
+  { "name": "an audited rule that reads the failing derived field is skipped", "type": "AuditGap",
+    "value": { "open": false, "q": { "n": 0 } },
+    "computed": { "$.q.ratio": null },
+    "expect": [ { "rule": "ratio", "path": "$.q", "fields": ["n"], "error": "division_by_zero" } ],
+    "audited": [] },
+
   { "name": "a draft computes what it can and skips what reads an absent field", "type": "Draft", "partial": true,
     "value": { "qty": 4 },
     "computed": { "$.double": 8, "$.next": null }, "expect": [] }
