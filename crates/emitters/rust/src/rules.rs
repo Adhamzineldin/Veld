@@ -37,6 +37,8 @@ pub struct RustPrinter<'p, 't, 'a> {
     /// The declaration whose rule or derived field is printed, for the reads of derived fields of
     /// nested values (`spec/rules.md` 17.2): each is guarded where it is read.
     decl: Option<DeclId>,
+    /// The derived fields of the object are being computed: a first-level read is by `ok_<field>`.
+    derive_ok: bool,
     /// The comprehensions whose list has been printed and whose variable is not yet entered.
     pending: Vec<Option<(Place, Type)>>,
     /// The variables in scope: where each one's element lives in the value, and whether a
@@ -69,7 +71,9 @@ impl Place {
 struct Walked {
     place: Place,
     ty: Option<Type>,
-    guards: Vec<Place>,
+    /// The derived fields the path passes, each with the `ok_` local of the field when it is one of
+    /// the object itself (first level).
+    guards: Vec<(Place, Option<String>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -177,6 +181,7 @@ impl<'p, 't, 'a> RustPrinter<'p, 't, 'a> {
             scope: None,
             some_fn: "some",
             decl: None,
+            derive_ok: false,
             pending: Vec::new(),
             places: Vec::new(),
             exited: None,
@@ -262,7 +267,9 @@ impl<'p, 't, 'a> RustPrinter<'p, 't, 'a> {
             place.tail.push_str(&field.wire);
             let below = nested || place.tail.contains('.');
             if field.derived.is_some() && below {
-                guards.push(place.clone());
+                guards.push((place.clone(), None));
+            } else if field.derived.is_some() {
+                guards.push((place.clone(), Some(ok_ident(field))));
             }
             ty = Some(field.ty.clone());
             nested = true;
@@ -281,11 +288,15 @@ impl<'p, 't, 'a> RustPrinter<'p, 't, 'a> {
             return read;
         }
         let mut code = String::from("{ ");
-        for g in &walked.guards {
+        for (g, ok) in &walked.guards {
             if let Some(var) = &g.var {
                 self.mark_used(var);
             }
-            code.push_str(&format!("vr::seen(absent, {})?; ", g.code()));
+            match ok {
+                // A derived field of this object while its fields are computed: its local says it.
+                Some(ok) if self.derive_ok => code.push_str(&format!("vr::need({ok})?; ")),
+                _ => code.push_str(&format!("vr::seen(absent, {})?; ", g.code())),
+            }
         }
         code.push_str(&read.code);
         code.push_str(" }");
@@ -1104,19 +1115,13 @@ pub fn emit(
     }
     w.line("use veld::rules as vr;");
     for ((rule, c), body) in m.rules.iter().zip(&consts).zip(&bodies) {
-        rule_statement(w, m, rule, c, (body, &derived));
+        rule_statement(w, m, rule, c, body);
     }
     w.close().close().blank();
     Ok(())
 }
 
-fn rule_statement(
-    w: &mut CodeWriter,
-    m: &Model,
-    rule: &Rule,
-    id_const: &str,
-    (body, derived): (&str, &[&Field]),
-) {
+fn rule_statement(w: &mut CodeWriter, m: &Model, rule: &Rule, id_const: &str, body: &str) {
     let fields: Vec<String> = wire_names(m, rule).iter().map(|f| lit(f)).collect();
     let message = rule
         .message
@@ -1133,9 +1138,6 @@ fn rule_statement(
     }
     if rule.reads_readonly {
         conditions.push("mode != vr::Mode::Request".to_string());
-    }
-    for f in derived.iter().filter(|f| rule.reads.contains(&f.name)) {
-        conditions.push(format!("!vr::is_absent(absent, {})", lit(&f.wire)));
     }
     let guarded = !conditions.is_empty();
     if guarded {
@@ -1172,6 +1174,7 @@ fn ok_ident(f: &Field) -> String {
 /// the root, then the conversion from the value form to the field.
 fn derived_value(ctx: &Ctx<'_, '_>, d: &Decl, f: &Field, expr: &Expr) -> Result<String, String> {
     let mut printer = RustPrinter::new(ctx).in_decl(d);
+    printer.derive_ok = true;
     let mut printed = print_expr(&mut printer, expr);
     let ty = ExprType::Type(f.ty.clone());
     let (from, to) = (printer.kind(&expr.t), printer.kind(&ty));
@@ -1312,15 +1315,6 @@ fn derived_statement(w: &mut CodeWriter, ctx: &Ctx<'_, '_>, d: &Decl, f: &Field,
             .any(|r| d.fields().iter().any(|o| &o.name == r && o.server_set()))
     {
         conditions.push("mode != vr::Mode::Request".to_string());
-    }
-    for r in &reads {
-        if let Some(o) = d
-            .fields()
-            .iter()
-            .find(|o| &o.name == r && o.derived.is_some())
-        {
-            conditions.push(ok_ident(o));
-        }
     }
     w.line(format!("// {}", f.name));
     let guarded = !conditions.is_empty();

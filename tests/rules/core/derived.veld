@@ -127,3 +127,20 @@ model Gate {
   part: Part
   rule gate: open && part.ratio < 50
 }
+
+// A rule of the object itself, read after a short circuit, and a derived field of the parent over
+// the items that has a value when `any` stops before the failing item.
+model Own {
+  open: bool
+  n: int
+  ratio: int = 100 / n
+  rule gate: open && ratio < 50
+}
+
+model Sums {
+  parts: Part[]
+  total: int = sum(parts, p => p.ratio)
+  firstBig: bool = any(parts, p => p.ratio >= 50)
+  rule calm: !firstBig
+  rule modest: total < 1000
+}

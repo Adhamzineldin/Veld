@@ -200,8 +200,9 @@ pub trait Invariants {
     fn check_rules(&self, mode: Mode, path: &str, out: &mut Vec<Violation>);
 
     // @if derived
-    /// Like [`Self::check_rules`] for a value whose derived fields in `absent` (patterns: wire names
-    /// from this value down, `[]` for a list, `items[].total`) could not be computed: a rule that reads one of them is skipped, the cause is already reported
+    /// Like [`Self::check_rules`] for a value whose derived fields in `absent` (patterns such as
+    /// `items[].total` and paths such as `items[1].total`, [`absent_patterns`]) could not be
+    /// computed: a rule whose evaluation reads one of them is skipped, the cause is already reported
     /// (`spec/rules.md` section 17.2). A declaration with derived fields overrides it.
     fn check_rules_absent(&self, mode: Mode, path: &str, absent: &[String], out: &mut Vec<Violation>) {
         let _ = absent;
@@ -293,6 +294,15 @@ pub fn absent_in(map: &std::collections::BTreeMap<String, Vec<String>>, param: &
 #[must_use]
 pub fn is_absent(absent: &[String], pattern: &str) -> bool {
     absent.iter().any(|a| a == pattern)
+}
+
+/// The read of a derived field of the object itself while its derived fields are computed: `ok` says
+/// whether it has a value.
+///
+/// # Errors
+/// [`Fail::Missing`] when it has none.
+pub fn need(ok: bool) -> Res<()> {
+    if ok { Ok(()) } else { Err(Fail::Missing) }
 }
 
 /// The read of a derived field of a nested value, by its path in the value (`items[1].total`): a
@@ -1097,8 +1107,8 @@ pub trait Derive {
     /// Computes the derived fields of this value, in dependency order. Each value is written to
     /// `self` (so the next one can read it) and to `node`, the typed JSON of the object; a field
     /// that could not be computed is left out of `node`. `path` is the path of this value.
-    /// `absent` holds the patterns of the derived fields of nested values that have no value
-    /// ([`absent_patterns`]); a field that reads one of them is not computed.
+    /// `absent` holds the patterns and paths of the derived fields of nested values that have no
+    /// value ([`absent_patterns`]); a field whose evaluation reads one of them is not computed.
     fn derive_fields(&mut self, node: &mut serde_json::Map<String, Value>, mode: Mode, path: &str, absent: &[String], out: &mut Vec<Violation>);
 }
 
