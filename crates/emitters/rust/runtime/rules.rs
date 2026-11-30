@@ -315,6 +315,15 @@ pub fn need(ok: bool) -> Res<()> {
 pub fn seen(absent: &[String], path: &str) -> Res<()> {
     if is_absent(absent, path) { Err(Fail::Missing) } else { Ok(()) }
 }
+
+/// Ends the evaluation of a statement of an endpoint block that reads a derived field of the
+/// parameter `param` that has no value at `path` (step 5), where the read is reached.
+///
+/// # Errors
+/// [`Fail::Missing`] when the field has no value.
+pub fn seen_in(map: &std::collections::BTreeMap<String, Vec<String>>, param: &str, path: &str) -> Res<()> {
+    if absent_in(map, param, path) { Err(Fail::Missing) } else { Ok(()) }
+}
 // @end
 
 /// Records the outcome of one rule: nothing when it holds, a violation when it does not or could

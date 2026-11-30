@@ -46,6 +46,10 @@ pub struct RustPrinter<'p, 't, 'a> {
     places: Vec<VarPlace>,
     /// The variable that `exit_var` took off, for the `quant` that follows.
     exited: Option<VarPlace>,
+    /// An endpoint block that reads the derived fields of its parameters without a value, each
+    /// where it is reached: the place of the absent paths of step 5 (`ctx.absent`) and the type
+    /// of each parameter.
+    absent_params: Option<(String, std::collections::BTreeMap<String, Type>)>,
 }
 
 /// Where a value lives, as the absent patterns name it: the wire names from the declaration
@@ -54,6 +58,8 @@ pub struct RustPrinter<'p, 't, 'a> {
 struct Place {
     var: Option<String>,
     tail: String,
+    /// The parameter of an endpoint block the path is from: `tail` is relative to it.
+    param: Option<String>,
 }
 
 impl Place {
@@ -195,6 +201,7 @@ impl<'p, 't, 'a> RustPrinter<'p, 't, 'a> {
             pending: Vec::new(),
             places: Vec::new(),
             exited: None,
+            absent_params: None,
         }
     }
 
@@ -211,6 +218,18 @@ impl<'p, 't, 'a> RustPrinter<'p, 't, 'a> {
     #[must_use]
     pub fn in_decl(mut self, decl: &Decl) -> Self {
         self.decl = Some(decl.id);
+        self
+    }
+
+    /// Reads the derived fields of the parameters of an endpoint block that have no value
+    /// (`absent` is the place of the absent paths of step 5) where the read is reached.
+    #[must_use]
+    pub fn reading_absent_params(
+        mut self,
+        absent: &str,
+        params: std::collections::BTreeMap<String, Type>,
+    ) -> Self {
+        self.absent_params = Some((absent.to_string(), params));
         self
     }
 
@@ -242,10 +261,24 @@ impl<'p, 't, 'a> RustPrinter<'p, 't, 'a> {
                 Place {
                     var: None,
                     tail: String::new(),
+                    param: None,
                 },
                 Some(Type::Decl(self.decl?)),
                 false,
             ),
+            Root::Param(n) => {
+                let (name, _) = split_old(n);
+                let ty = self.absent_params.as_ref()?.1.get(&name)?.clone();
+                (
+                    Place {
+                        var: None,
+                        tail: String::new(),
+                        param: Some(name),
+                    },
+                    Some(ty),
+                    true,
+                )
+            }
             Root::Var(name) => {
                 let v = self.places.iter().rev().find(|v| &v.name == name)?;
                 v.list.as_ref()?;
@@ -253,12 +286,13 @@ impl<'p, 't, 'a> RustPrinter<'p, 't, 'a> {
                     Place {
                         var: Some(name.clone()),
                         tail: String::new(),
+                        param: v.list.as_ref().and_then(|l| l.param.clone()),
                     },
                     v.elem.clone(),
                     true,
                 )
             }
-            Root::Param(_) | Root::Fact(_) | Root::Principal | Root::Result => return None,
+            Root::Fact(_) | Root::Principal | Root::Result => return None,
         };
         let mut guards = Vec::new();
         for step in &path.steps {
@@ -315,7 +349,14 @@ impl<'p, 't, 'a> RustPrinter<'p, 't, 'a> {
             match ok {
                 // A derived field of this object while its fields are computed: its local says it.
                 Some(ok) if self.derive_ok => code.push_str(&format!("vr::need({ok})?; ")),
-                _ => code.push_str(&format!("vr::seen(absent, {})?; ", g.code())),
+                _ => match (&g.param, &self.absent_params) {
+                    (Some(param), Some((map, _))) => code.push_str(&format!(
+                        "vr::seen_in(&{map}, {}, {})?; ",
+                        lit(param),
+                        g.code()
+                    )),
+                    _ => code.push_str(&format!("vr::seen(absent, {})?; ", g.code())),
+                },
             }
         }
         code.push_str(&read.code);
@@ -758,7 +799,8 @@ impl ExprPrinter for RustPrinter<'_, '_, '_> {
                 match self.block_chain(path) {
                     Some((expr, optional)) => {
                         let place = if optional { format!("(*{expr})") } else { expr };
-                        self.read(t, &place)
+                        let read = self.read(t, &place);
+                        self.guarded(path, read)
                     }
                     None => self.no("a name that is not in scope"),
                 }
