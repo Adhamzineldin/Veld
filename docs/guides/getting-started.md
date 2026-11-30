@@ -47,30 +47,30 @@ Without `--yes`, `veld init` asks what you want (server and client targets, fram
 workspace). Flags answer the questions up front: `--server node:express`, `--client typescript:react`,
 `--workspace users,orders`. A workspace also asks, per service, for its base URL and which of the other
 services it calls (`--base-url users=http://localhost:3001`, `--consumes orders=users`); nothing is
-consumed unless you say so. `veld init` never overwrites an existing file.
+consumed unless you say so. The base URL is written to `veld.toml` for the OpenAPI export only: generated
+clients are given their address when your program starts, see [the runtime config](runtime-config.md). `veld init` never overwrites an existing file.
 
 You now have a config and one contract:
 
 ```toml
 # veld.toml
-[project]
+[service]
 name = "shop"
-contracts = "contracts"
 
-[[targets]]
+[server]
 name = "api"
-role = "server"
 emitter = "node"
 framework = "express"
-service = "shop"
 out = "generated/server"
 
-[[targets]]
+[client]
 name = "web"
-role = "client"
 emitter = "typescript"
 out = "generated/client"
 ```
+
+One `veld.toml` with one `[service]` is a whole project. A larger project is a workspace, with a
+`veld.toml` per service or app: see [Workspaces](workspaces.md).
 
 ```veld
 // contracts/hello.veld
@@ -91,8 +91,9 @@ as `method "path" name(params) -> success | errors`. `NotFound` is a built-in er
 declare it. The whole language is in [`spec/language.md`](../../spec/language.md); every
 `veld.toml` key is in [`spec/config.md`](../../spec/config.md).
 
-Each `[[targets]]` entry is one generated output: a `role` (`server` or `client`), an `emitter`
-(`node`, `typescript` or `java`) and the folder `out` it writes into. Veld writes only inside `out`.
+Each `[server]` or `[client]` table is one generated output: the table name is the role, and an
+`emitter` (`node`, `typescript`, `java` or `rust`) and the folder `out` it writes into. Veld writes
+only inside `out`.
 
 ## 3. Check the contract
 
@@ -178,6 +179,7 @@ validates every request, so `greet` only ever sees a well-typed `name`.
 ```ts
 import { HelloClient, NotFound } from '@veld/web';
 
+// A client has no address of its own: you give it one.
 const client = new HelloClient({ baseUrl: 'http://localhost:3000' });
 try {
   const greeting = await client.greet({ name: 'Ada' });   // typed as Greeting

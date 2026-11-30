@@ -1,0 +1,136 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0602]: `@retry` needs `max: n`
+ --> app/app.veld:7:1
+  |
+7 | @retry
+  | ^^^^^^
+  = help: usage: @retry(max: 5, backoff: exponential)
+
+error[E0602]: `@retry` needs `max: n`
+ --> app/app.veld:10:1
+   |
+10 | @retry()
+   | ^^^^^^^^
+  = help: usage: @retry(max: 5, backoff: exponential)
+
+error[E0602]: `@retry` needs `max: n`
+ --> app/app.veld:13:1
+   |
+13 | @retry(backoff: fixed)
+   | ^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @retry(max: 5, backoff: exponential)
+
+error[E0602]: `max: 101` is out of range; use 0 to 100
+ --> app/app.veld:16:1
+   |
+16 | @retry(max: 101)
+   | ^^^^^^^^^^^^^^^^
+  = help: usage: @retry(max: 5, backoff: exponential)
+
+error[E0602]: `max: -1` is out of range; use 0 to 100
+ --> app/app.veld:19:1
+   |
+19 | @retry(max: -1)
+   | ^^^^^^^^^^^^^^^
+  = help: usage: @retry(max: 5, backoff: exponential)
+
+error[E0602]: `max` must be an integer from 0 to 100
+ --> app/app.veld:22:1
+   |
+22 | @retry(max: 2.5)
+   | ^^^^^^^^^^^^^^^^
+  = help: usage: @retry(max: 5, backoff: exponential)
+
+error[E0602]: `max` must be an integer from 0 to 100
+ --> app/app.veld:25:1
+   |
+25 | @retry(max: "3")
+   | ^^^^^^^^^^^^^^^^
+  = help: usage: @retry(max: 5, backoff: exponential)
+
+error[E0602]: expected `max: n` and, optionally, `backoff: fixed` or `backoff: exponential`
+ --> app/app.veld:28:1
+   |
+28 | @retry(3)
+   | ^^^^^^^^^
+  = help: usage: @retry(max: 5, backoff: exponential)
+
+error[E0602]: unknown backoff `linear`; use `fixed` or `exponential`
+ --> app/app.veld:31:1
+   |
+31 | @retry(max: 3, backoff: linear)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @retry(max: 5, backoff: exponential)
+
+error[E0602]: expected `max: n` and, optionally, `backoff: fixed` or `backoff: exponential`
+ --> app/app.veld:34:1
+   |
+34 | @retry(max: 3, backoff: "fixed")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @retry(max: 5, backoff: exponential)
+
+error[E0602]: `max:` is given more than once
+ --> app/app.veld:37:1
+   |
+37 | @retry(max: 3, max: 4)
+   | ^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @retry(max: 5, backoff: exponential)
+
+error[E0602]: `backoff:` is given more than once
+ --> app/app.veld:40:1
+   |
+40 | @retry(max: 3, backoff: fixed, backoff: exponential)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @retry(max: 5, backoff: exponential)
+
+error[E0602]: expected `max: n` and, optionally, `backoff: fixed` or `backoff: exponential`
+ --> app/app.veld:43:1
+   |
+43 | @retry(max: 3, delay: 5)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: usage: @retry(max: 5, backoff: exponential)
+
+warning[W1003]: channel `RetryTwice` has `@retry` and no `@deadLetter`: a message whose retries are used up is gone
+ --> app/app.veld:46:1
+   |
+46 | @retry(max: 3)
+   | ^^^^^^^^^^^^^^
+  = help: add `@deadLetter` to keep such messages on the topic `<topic>.dlq`
+
+error[E0602]: `@retry` is written more than once
+ --> app/app.veld:47:1
+   |
+47 | @retry(max: 4)
+   | ^^^^^^^^^^^^^^
+
+error[E0602]: `@deadLetter` is written more than once
+ --> app/app.veld:51:1
+   |
+51 | @deadLetter
+   | ^^^^^^^^^^^
+
+error[E0602]: `@ordered` is written more than once
+ --> app/app.veld:55:1
+   |
+55 | @ordered
+   | ^^^^^^^^
+
+error[E0602]: `@deadLetter` takes no arguments
+ --> app/app.veld:58:1
+   |
+58 | @deadLetter(true)
+   | ^^^^^^^^^^^^^^^^^
+  = help: usage: @deadLetter
+
+error[E0602]: `@ordered` takes no arguments
+ --> app/app.veld:61:1
+   |
+61 | @ordered(key)
+   | ^^^^^^^^^^^^^
+  = help: usage: @ordered
+
+== ir ==
+(no IR: compilation failed)

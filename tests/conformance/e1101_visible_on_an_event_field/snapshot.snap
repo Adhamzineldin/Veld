@@ -1,0 +1,13 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1101]: field `phone` of an event cannot be `@visible`
+ --> app/app.veld:11:18
+   |
+11 |   phone?: string @visible(when: user.id == id)
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: a published event has no caller to decide for: use another model for the event
+
+== ir ==
+(no IR: compilation failed)

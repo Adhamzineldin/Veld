@@ -1,0 +1,47 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0602]: `@pii` cannot be applied to a model
+ --> app/app.veld:3:1
+  |
+3 | @pii
+  | ^^^^
+  = help: `@pii` applies to: field
+
+error[E0602]: `@secret` cannot be applied to an error
+ --> app/app.veld:8:1
+  |
+8 | @secret
+  | ^^^^^^^
+  = help: `@secret` applies to: field
+
+error[E0602]: `@pii` takes no arguments
+ --> app/app.veld:14:13
+   |
+14 |   a: string @pii(true)
+   |             ^^^^^^^^^^
+  = help: usage: @pii
+
+error[E0602]: `@secret` takes no arguments
+ --> app/app.veld:15:13
+   |
+15 |   b: string @secret("token")
+   |             ^^^^^^^^^^^^^^^^
+  = help: usage: @secret
+
+error[E0602]: `@pii` is written more than once
+ --> app/app.veld:19:18
+   |
+19 |   a: string @pii @pii
+   |                  ^^^^
+
+error[E0602]: `@pii` cannot be applied to an endpoint
+ --> app/app.veld:23:3
+   |
+23 |   @pii
+   |   ^^^^
+  = help: `@pii` applies to: field
+
+== ir ==
+(no IR: compilation failed)

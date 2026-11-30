@@ -28,7 +28,7 @@ import java.util.List;
 /**
  * Order management.
  *
- * Blocking. The base URL is the `baseUrl` option, else the environment variable `VELD_ORDERS_URL`, else the contract's `base-url`.
+ * Blocking. The `baseUrl` option is required; the runtime config of the target gives it (`spec/runtime-config.md`), and `&lt;Target&gt;Clients.create` builds every client with it.
  */
 @SuppressWarnings("deprecation")
 public final class OrdersClient {
@@ -156,16 +156,11 @@ public final class OrdersClient {
 
   private final ClientCore core;
 
-  /** Creates a client with default options. */
-  public OrdersClient() {
-    this(ClientOptions.defaults());
-  }
-
-  /** Creates a client. */
+  /** Creates a client. `options` must set `baseUrl`. */
   public OrdersClient(ClientOptions options) {
     this.core = new ClientCore(
         options,
-        new ClientDefaults("VELD_ORDERS_URL", null, issues -> ValidationError.fromWire(Router.issuesToWire(issues), 422, null)));
+        new ClientDefaults(issues -> ValidationError.fromWire(Router.issuesToWire(issues), 422, null)));
   }
 
   /** Fetch one order. */

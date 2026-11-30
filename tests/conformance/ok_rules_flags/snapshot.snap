@@ -1,0 +1,1446 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+(none)
+
+== ir ==
+{
+  "ir_version": "1.1",
+  "packages": [
+    {
+      "id": 0,
+      "name": "app",
+      "kind": "service"
+    },
+    {
+      "id": 1,
+      "name": "veld",
+      "kind": "prelude"
+    }
+  ],
+  "decls": [
+    {
+      "id": 0,
+      "package": 0,
+      "module": "app",
+      "name": "Phase",
+      "qualified": "app:app.Phase",
+      "sig": "veld:app/Phase@2e01dc87c2dcc6c8",
+      "docs": null,
+      "deprecated": null,
+      "origin": {
+        "file": "app.veld",
+        "line": 10,
+        "col": 6
+      },
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "draft",
+          "wire": "draft",
+          "docs": null,
+          "deprecated": null
+        },
+        {
+          "name": "live",
+          "wire": "live",
+          "docs": null,
+          "deprecated": null
+        },
+        {
+          "name": "archived",
+          "wire": "archived",
+          "docs": null,
+          "deprecated": null
+        }
+      ],
+      "flows": [
+        {
+          "from": "draft",
+          "to": "live"
+        },
+        {
+          "from": "live",
+          "to": "archived",
+          "flag": "archiving"
+        }
+      ],
+      "finals": [
+        "archived"
+      ]
+    },
+    {
+      "id": 1,
+      "package": 0,
+      "module": "app",
+      "name": "Room",
+      "qualified": "app:app.Room",
+      "sig": "veld:app/Room@98066ab3a2036be7",
+      "docs": null,
+      "deprecated": null,
+      "origin": {
+        "file": "app.veld",
+        "line": 17,
+        "col": 7
+      },
+      "kind": "model",
+      "parent": null,
+      "fields": [
+        {
+          "name": "id",
+          "wire": "id",
+          "type": {
+            "scalar": "uuid"
+          },
+          "optional": false,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "app.veld",
+            "line": 18,
+            "col": 3
+          }
+        },
+        {
+          "name": "open",
+          "wire": "open",
+          "type": {
+            "scalar": "bool"
+          },
+          "optional": false,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "app.veld",
+            "line": 19,
+            "col": 3
+          }
+        },
+        {
+          "name": "capacity",
+          "wire": "capacity",
+          "type": {
+            "scalar": "int"
+          },
+          "optional": false,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "app.veld",
+            "line": 20,
+            "col": 3
+          }
+        },
+        {
+          "name": "phase",
+          "wire": "phase",
+          "type": {
+            "decl": 0
+          },
+          "optional": false,
+          "default": {
+            "lit": "enum_variant",
+            "value": {
+              "name": "draft",
+              "wire": "draft"
+            }
+          },
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "app.veld",
+            "line": 21,
+            "col": 3
+          }
+        }
+      ],
+      "rules": [
+        {
+          "name": "positive",
+          "id": "veld:app/Room.positive@a7550e4cdcfc5d15",
+          "expr": {
+            "t": {
+              "scalar": "bool"
+            },
+            "e": {
+              "bin": {
+                "op": "gt",
+                "l": {
+                  "t": {
+                    "scalar": "int"
+                  },
+                  "e": {
+                    "path": {
+                      "root": "self",
+                      "steps": [
+                        {
+                          "name": "capacity",
+                          "wire": "capacity",
+                          "optional": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                "r": {
+                  "t": {
+                    "scalar": "int"
+                  },
+                  "e": {
+                    "lit": {
+                      "int": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "message": null,
+          "reads": [
+            "capacity"
+          ],
+          "reads_readonly": false,
+          "inherited_from": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "app.veld",
+            "line": 22,
+            "col": 8
+          }
+        },
+        {
+          "name": "small",
+          "id": "veld:app/Room.small@d7f9de8b48c2e96c",
+          "expr": {
+            "t": {
+              "scalar": "bool"
+            },
+            "e": {
+              "bin": {
+                "op": "le",
+                "l": {
+                  "t": {
+                    "scalar": "int"
+                  },
+                  "e": {
+                    "path": {
+                      "root": "self",
+                      "steps": [
+                        {
+                          "name": "capacity",
+                          "wire": "capacity",
+                          "optional": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                "r": {
+                  "t": {
+                    "scalar": "int"
+                  },
+                  "e": {
+                    "lit": {
+                      "int": 40
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "message": "too big",
+          "reads": [
+            "capacity"
+          ],
+          "reads_readonly": false,
+          "inherited_from": null,
+          "docs": null,
+          "deprecated": null,
+          "flag": "smallRooms",
+          "origin": {
+            "file": "app.veld",
+            "line": 23,
+            "col": 8
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "package": 0,
+      "module": "app",
+      "name": "User",
+      "qualified": "app:app.User",
+      "sig": "veld:app/User@e2d79464a812968a",
+      "docs": null,
+      "deprecated": null,
+      "origin": {
+        "file": "app.veld",
+        "line": 3,
+        "col": 7
+      },
+      "kind": "model",
+      "parent": null,
+      "fields": [
+        {
+          "name": "id",
+          "wire": "id",
+          "type": {
+            "scalar": "uuid"
+          },
+          "optional": false,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "app.veld",
+            "line": 4,
+            "col": 3
+          }
+        },
+        {
+          "name": "roles",
+          "wire": "roles",
+          "type": {
+            "list": {
+              "scalar": "string"
+            }
+          },
+          "optional": false,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "app.veld",
+            "line": 5,
+            "col": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "package": 1,
+      "module": "prelude",
+      "name": "Forbidden",
+      "qualified": "veld:prelude.Forbidden",
+      "sig": "veld:veld/Forbidden@95d9a9217df05eac",
+      "docs": null,
+      "deprecated": null,
+      "origin": {
+        "file": "prelude.veld",
+        "line": 3,
+        "col": 7
+      },
+      "kind": "error",
+      "default_status": 403,
+      "parent": null,
+      "fields": [
+        {
+          "name": "message",
+          "wire": "message",
+          "type": {
+            "scalar": "string"
+          },
+          "optional": true,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "prelude.veld",
+            "line": 3,
+            "col": 29
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "package": 1,
+      "module": "prelude",
+      "name": "Internal",
+      "qualified": "veld:prelude.Internal",
+      "sig": "veld:veld/Internal@c2b1f6bb355266e7",
+      "docs": null,
+      "deprecated": null,
+      "origin": {
+        "file": "prelude.veld",
+        "line": 8,
+        "col": 7
+      },
+      "kind": "error",
+      "default_status": 500,
+      "parent": null,
+      "fields": [
+        {
+          "name": "message",
+          "wire": "message",
+          "type": {
+            "scalar": "string"
+          },
+          "optional": true,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "prelude.veld",
+            "line": 8,
+            "col": 29
+          }
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "package": 1,
+      "module": "prelude",
+      "name": "InvalidTransition",
+      "qualified": "veld:prelude.InvalidTransition",
+      "sig": "veld:veld/InvalidTransition@29c70142526d0750",
+      "docs": null,
+      "deprecated": null,
+      "origin": {
+        "file": "prelude.veld",
+        "line": 10,
+        "col": 7
+      },
+      "kind": "error",
+      "default_status": 409,
+      "parent": null,
+      "fields": [
+        {
+          "name": "field",
+          "wire": "field",
+          "type": {
+            "scalar": "string"
+          },
+          "optional": false,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "prelude.veld",
+            "line": 10,
+            "col": 31
+          }
+        },
+        {
+          "name": "from",
+          "wire": "from",
+          "type": {
+            "scalar": "string"
+          },
+          "optional": false,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "prelude.veld",
+            "line": 10,
+            "col": 46
+          }
+        },
+        {
+          "name": "to",
+          "wire": "to",
+          "type": {
+            "scalar": "string"
+          },
+          "optional": false,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "prelude.veld",
+            "line": 10,
+            "col": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "package": 1,
+      "module": "prelude",
+      "name": "NotFound",
+      "qualified": "veld:prelude.NotFound",
+      "sig": "veld:veld/NotFound@a0eaf7a3323dce7c",
+      "docs": null,
+      "deprecated": null,
+      "origin": {
+        "file": "prelude.veld",
+        "line": 4,
+        "col": 7
+      },
+      "kind": "error",
+      "default_status": 404,
+      "parent": null,
+      "fields": [
+        {
+          "name": "resource",
+          "wire": "resource",
+          "type": {
+            "scalar": "string"
+          },
+          "optional": true,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "prelude.veld",
+            "line": 4,
+            "col": 29
+          }
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "package": 1,
+      "module": "prelude",
+      "name": "Unauthorized",
+      "qualified": "veld:prelude.Unauthorized",
+      "sig": "veld:veld/Unauthorized@ee241dccf5c82e14",
+      "docs": null,
+      "deprecated": null,
+      "origin": {
+        "file": "prelude.veld",
+        "line": 2,
+        "col": 7
+      },
+      "kind": "error",
+      "default_status": 401,
+      "parent": null,
+      "fields": [
+        {
+          "name": "message",
+          "wire": "message",
+          "type": {
+            "scalar": "string"
+          },
+          "optional": true,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "prelude.veld",
+            "line": 2,
+            "col": 29
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "package": 1,
+      "module": "prelude",
+      "name": "ValidationError",
+      "qualified": "veld:prelude.ValidationError",
+      "sig": "veld:veld/ValidationError@7836aff24d914bea",
+      "docs": null,
+      "deprecated": null,
+      "origin": {
+        "file": "prelude.veld",
+        "line": 6,
+        "col": 7
+      },
+      "kind": "error",
+      "default_status": 422,
+      "parent": null,
+      "fields": [
+        {
+          "name": "issues",
+          "wire": "issues",
+          "type": {
+            "list": {
+              "decl": 9
+            }
+          },
+          "optional": false,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "prelude.veld",
+            "line": 6,
+            "col": 29
+          }
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "package": 1,
+      "module": "prelude",
+      "name": "ValidationIssue",
+      "qualified": "veld:prelude.ValidationIssue",
+      "sig": "veld:veld/ValidationIssue@253beeea259ebf75",
+      "docs": null,
+      "deprecated": null,
+      "origin": {
+        "file": "prelude.veld",
+        "line": 9,
+        "col": 7
+      },
+      "kind": "model",
+      "parent": null,
+      "fields": [
+        {
+          "name": "path",
+          "wire": "path",
+          "type": {
+            "scalar": "string"
+          },
+          "optional": false,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "prelude.veld",
+            "line": 9,
+            "col": 29
+          }
+        },
+        {
+          "name": "code",
+          "wire": "code",
+          "type": {
+            "scalar": "string"
+          },
+          "optional": false,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "prelude.veld",
+            "line": 9,
+            "col": 43
+          }
+        },
+        {
+          "name": "message",
+          "wire": "message",
+          "type": {
+            "scalar": "string"
+          },
+          "optional": false,
+          "default": null,
+          "readonly": false,
+          "inherited_from": null,
+          "constraints": {
+            "min": null,
+            "max": null,
+            "min_len": null,
+            "max_len": null,
+            "pattern": null,
+            "format": null
+          },
+          "example": null,
+          "docs": null,
+          "deprecated": null,
+          "origin": {
+            "file": "prelude.veld",
+            "line": 9,
+            "col": 57
+          }
+        }
+      ]
+    }
+  ],
+  "services": [
+    {
+      "id": 0,
+      "package": 0,
+      "name": "Rooms",
+      "prefix": "/rooms",
+      "base_url": null,
+      "docs": null,
+      "auth": {
+        "kind": "bearer",
+        "header": null
+      },
+      "middleware": [],
+      "endpoints": [
+        {
+          "name": "bookRoom",
+          "method": "POST",
+          "path": "/rooms/{id}/book",
+          "sig": "veld:app/Rooms.bookRoom@f3115a37d26de124",
+          "docs": null,
+          "deprecated": null,
+          "auth": {
+            "kind": "bearer",
+            "header": null
+          },
+          "middleware": [],
+          "params": [
+            {
+              "name": "id",
+              "binding": "path",
+              "header": null,
+              "type": {
+                "scalar": "uuid"
+              },
+              "optional": false,
+              "stream": false,
+              "constraints": {
+                "min": null,
+                "max": null,
+                "min_len": null,
+                "max_len": null,
+                "pattern": null,
+                "format": null
+              }
+            }
+          ],
+          "success": {
+            "status": 201,
+            "type": {
+              "decl": 1
+            },
+            "stream": false
+          },
+          "errors": [
+            {
+              "status": 401,
+              "decl": 7
+            },
+            {
+              "status": 403,
+              "decl": 3
+            },
+            {
+              "status": 404,
+              "decl": 6
+            },
+            {
+              "status": 422,
+              "decl": 8
+            },
+            {
+              "status": 500,
+              "decl": 4
+            }
+          ],
+          "rules": {
+            "facts": [
+              {
+                "name": "room",
+                "type": {
+                  "decl": 1
+                },
+                "optional": false,
+                "key": {
+                  "t": {
+                    "scalar": "uuid"
+                  },
+                  "e": {
+                    "path": {
+                      "root": {
+                        "param": "id"
+                      },
+                      "steps": []
+                    }
+                  }
+                },
+                "origin": {
+                  "file": "app.veld",
+                  "line": 35,
+                  "col": 10
+                }
+              }
+            ],
+            "requires": [
+              {
+                "name": null,
+                "id": "veld:app/Rooms.bookRoom.require@a4481a660caffdb8",
+                "expr": {
+                  "t": {
+                    "scalar": "bool"
+                  },
+                  "e": {
+                    "path": {
+                      "root": {
+                        "fact": "room"
+                      },
+                      "steps": [
+                        {
+                          "name": "open",
+                          "wire": "open",
+                          "optional": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                "message": null,
+                "reads": [],
+                "else": null,
+                "docs": null,
+                "flag": "openOnly",
+                "origin": {
+                  "file": "app.veld",
+                  "line": 37,
+                  "col": 5
+                }
+              }
+            ],
+            "ensures": [
+              {
+                "name": null,
+                "id": "veld:app/Rooms.bookRoom.ensure@5c7d2a90a0cc2553",
+                "expr": {
+                  "t": {
+                    "scalar": "bool"
+                  },
+                  "e": {
+                    "path": {
+                      "root": "result",
+                      "steps": [
+                        {
+                          "name": "open",
+                          "wire": "open",
+                          "optional": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                "message": "still open",
+                "reads": [],
+                "docs": null,
+                "flag": "keepOpen",
+                "origin": {
+                  "file": "app.veld",
+                  "line": 38,
+                  "col": 5
+                }
+              }
+            ],
+            "allows": [
+              {
+                "policy": 0,
+                "args": [
+                  {
+                    "t": {
+                      "decl": 2
+                    },
+                    "e": {
+                      "path": {
+                        "root": "principal",
+                        "steps": []
+                      }
+                    }
+                  },
+                  {
+                    "t": {
+                      "decl": 1
+                    },
+                    "e": {
+                      "path": {
+                        "root": {
+                          "fact": "room"
+                        },
+                        "steps": []
+                      }
+                    }
+                  }
+                ],
+                "reads": [],
+                "origin": {
+                  "file": "app.veld",
+                  "line": 36,
+                  "col": 5
+                }
+              }
+            ]
+          },
+          "origin": {
+            "file": "app.veld",
+            "line": 34,
+            "col": 21
+          }
+        },
+        {
+          "name": "archiveRoom",
+          "method": "POST",
+          "path": "/rooms/{id}/archive",
+          "sig": "veld:app/Rooms.archiveRoom@1bef105dc3bc6ae3",
+          "docs": null,
+          "deprecated": null,
+          "auth": {
+            "kind": "bearer",
+            "header": null
+          },
+          "middleware": [],
+          "params": [
+            {
+              "name": "id",
+              "binding": "path",
+              "header": null,
+              "type": {
+                "scalar": "uuid"
+              },
+              "optional": false,
+              "stream": false,
+              "constraints": {
+                "min": null,
+                "max": null,
+                "min_len": null,
+                "max_len": null,
+                "pattern": null,
+                "format": null
+              }
+            }
+          ],
+          "success": {
+            "status": 201,
+            "type": {
+              "decl": 1
+            },
+            "stream": false
+          },
+          "errors": [
+            {
+              "status": 401,
+              "decl": 7
+            },
+            {
+              "status": 404,
+              "decl": 6
+            },
+            {
+              "status": 409,
+              "decl": 5
+            },
+            {
+              "status": 422,
+              "decl": 8
+            },
+            {
+              "status": 500,
+              "decl": 4
+            }
+          ],
+          "rules": {
+            "facts": [
+              {
+                "name": "room",
+                "type": {
+                  "decl": 1
+                },
+                "optional": false,
+                "key": {
+                  "t": {
+                    "scalar": "uuid"
+                  },
+                  "e": {
+                    "path": {
+                      "root": {
+                        "param": "id"
+                      },
+                      "steps": []
+                    }
+                  }
+                },
+                "origin": {
+                  "file": "app.veld",
+                  "line": 42,
+                  "col": 10
+                }
+              }
+            ],
+            "requires": [],
+            "ensures": [],
+            "transition": {
+              "id": "veld:app/Rooms.archiveRoom.transition@a87df450063a954b",
+              "fact": "room",
+              "steps": [
+                {
+                  "name": "phase",
+                  "wire": "phase",
+                  "optional": false
+                }
+              ],
+              "decl": 0,
+              "from": [
+                "live"
+              ],
+              "to": "archived",
+              "origin": {
+                "file": "app.veld",
+                "line": 43,
+                "col": 5
+              }
+            }
+          },
+          "origin": {
+            "file": "app.veld",
+            "line": 41,
+            "col": 24
+          }
+        }
+      ],
+      "facts": [
+        {
+          "name": "room",
+          "type": {
+            "decl": 1
+          },
+          "key": {
+            "scalar": "uuid"
+          },
+          "optional": false
+        }
+      ],
+      "rules_digest": "91dabf6be1ed823b",
+      "principal": {
+        "decl": 2,
+        "name": "user"
+      },
+      "origin": {
+        "file": "app.veld",
+        "line": 33,
+        "col": 9
+      }
+    }
+  ],
+  "consumes": {},
+  "examples": [
+    {
+      "name": "a flagged require is on",
+      "package": 0,
+      "service": 0,
+      "endpoint": "bookRoom",
+      "givens": [
+        {
+          "fact": "room",
+          "value": {
+            "object": [
+              {
+                "name": "open",
+                "wire": "open",
+                "value": {
+                  "json": true
+                }
+              },
+              {
+                "name": "capacity",
+                "wire": "capacity",
+                "value": {
+                  "json": 3
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "principal": {
+        "object": [
+          {
+            "name": "roles",
+            "wire": "roles",
+            "value": {
+              "list": [
+                {
+                  "json": "staff"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "now": null,
+      "args": [
+        {
+          "param": "id",
+          "value": {
+            "ref": {
+              "given": "room",
+              "path": [
+                "id"
+              ]
+            }
+          }
+        }
+      ],
+      "returns": null,
+      "flags": [
+        "openOnly"
+      ],
+      "outcome": {
+        "ok": null
+      },
+      "docs": null,
+      "origin": {
+        "file": "app.veld",
+        "line": 47,
+        "col": 1
+      }
+    }
+  ],
+  "policies": [
+    {
+      "name": "Manage",
+      "package": 0,
+      "module": "app",
+      "qualified": "app:app.Manage",
+      "id": "veld:app/Manage@5576b1ff2134793c",
+      "params": [
+        {
+          "name": "user",
+          "type": {
+            "decl": 2
+          }
+        },
+        {
+          "name": "room",
+          "type": {
+            "decl": 1
+          }
+        }
+      ],
+      "clauses": [
+        {
+          "effect": "permit",
+          "expr": {
+            "t": {
+              "scalar": "bool"
+            },
+            "e": {
+              "bin": {
+                "op": "in",
+                "l": {
+                  "t": {
+                    "scalar": "string"
+                  },
+                  "e": {
+                    "lit": {
+                      "string": "staff"
+                    }
+                  }
+                },
+                "r": {
+                  "t": {
+                    "list": {
+                      "scalar": "string"
+                    }
+                  },
+                  "e": {
+                    "path": {
+                      "root": {
+                        "param": "user"
+                      },
+                      "steps": [
+                        {
+                          "name": "roles",
+                          "wire": "roles",
+                          "optional": false
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "message": null,
+          "origin": {
+            "file": "app.veld",
+            "line": 27,
+            "col": 3
+          }
+        },
+        {
+          "effect": "permit",
+          "expr": {
+            "t": {
+              "scalar": "bool"
+            },
+            "e": {
+              "bin": {
+                "op": "in",
+                "l": {
+                  "t": {
+                    "scalar": "string"
+                  },
+                  "e": {
+                    "lit": {
+                      "string": "beta"
+                    }
+                  }
+                },
+                "r": {
+                  "t": {
+                    "list": {
+                      "scalar": "string"
+                    }
+                  },
+                  "e": {
+                    "path": {
+                      "root": {
+                        "param": "user"
+                      },
+                      "steps": [
+                        {
+                          "name": "roles",
+                          "wire": "roles",
+                          "optional": false
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "message": null,
+          "flag": "betaDesk",
+          "origin": {
+            "file": "app.veld",
+            "line": 28,
+            "col": 3
+          }
+        },
+        {
+          "effect": "forbid",
+          "expr": {
+            "t": {
+              "scalar": "bool"
+            },
+            "e": {
+              "bin": {
+                "op": "in",
+                "l": {
+                  "t": {
+                    "scalar": "string"
+                  },
+                  "e": {
+                    "lit": {
+                      "string": "suspended"
+                    }
+                  }
+                },
+                "r": {
+                  "t": {
+                    "list": {
+                      "scalar": "string"
+                    }
+                  },
+                  "e": {
+                    "path": {
+                      "root": {
+                        "param": "user"
+                      },
+                      "steps": [
+                        {
+                          "name": "roles",
+                          "wire": "roles",
+                          "optional": false
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "message": "suspended",
+          "flag": "lockSuspended",
+          "origin": {
+            "file": "app.veld",
+            "line": 29,
+            "col": 3
+          }
+        }
+      ],
+      "docs": null,
+      "origin": {
+        "file": "app.veld",
+        "line": 26,
+        "col": 8
+      }
+    }
+  ]
+}

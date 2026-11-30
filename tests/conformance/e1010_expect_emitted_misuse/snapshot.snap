@@ -1,0 +1,61 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+warning[W0931]: state `cancelled` of `Status` is not final and has no way out
+ --> app/app.veld:14:18
+   |
+14 |   pending, paid, cancelled
+   |                  ^^^^^^^^^
+  = help: add a flow from `cancelled`, or write `final cancelled`
+
+error[E1010]: endpoint `cancel` has no `transition` that emits an event
+ --> app/app.veld:40:3
+   |
+40 |   expect emitted BookingPaid
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E1010]: the transition of `pay` does not emit `BookingCancelled`
+ --> app/app.veld:46:18
+   |
+46 |   expect emitted BookingCancelled
+   |                  ^^^^^^^^^^^^^^^^
+
+error[E1010]: `expect emitted` needs the outcome `ok` and a `returns` line: only a handler that succeeds writes the event
+ --> app/app.veld:52:3
+   |
+52 |   expect emitted BookingPaid
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E1010]: `expect emitted` needs the outcome `ok` and a `returns` line: only a handler that succeeds writes the event
+ --> app/app.veld:58:3
+   |
+58 |   expect emitted BookingPaid
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E1010]: `expect not emitted` cannot be combined with another `expect emitted` line
+ --> app/app.veld:65:3
+   |
+65 |   expect not emitted
+   |   ^^^^^^^^^^^^^^^^^^
+
+error[E1010]: `expect emitted BookingPaid` is written twice
+ --> app/app.veld:72:18
+   |
+72 |   expect emitted BookingPaid
+   |                  ^^^^^^^^^^^
+
+error[E1010]: endpoint `ping` has no `transition` that emits an event
+ --> app/app.veld:77:3
+   |
+77 |   expect not emitted
+   |   ^^^^^^^^^^^^^^^^^^
+
+error[E1010]: `Booking` is not an event
+ --> app/app.veld:83:18
+   |
+83 |   expect emitted Booking
+   |                  ^^^^^^^
+
+== ir ==
+(no IR: compilation failed)

@@ -1,0 +1,22 @@
+---
+source: crates/emitters/java/tests/events.rs
+expression: file_list(&files)
+---
+README.md
+gen/e/adapters/JdkHttpServerAdapter.java
+gen/e/bookings/server/BillingEventHandlers.java
+gen/e/bookings/server/BillingSubscriber.java
+gen/e/bookings/server/BillingTestHandler.java
+gen/e/bookings/server/FulfilmentEventHandlers.java
+gen/e/bookings/server/FulfilmentSubscriber.java
+gen/e/bookings/server/FulfilmentTestHandler.java
+gen/e/bookings/server/OrdersHandler.java
+gen/e/bookings/server/OrdersHooks.java
+gen/e/bookings/server/OrdersPublisher.java
+gen/e/bookings/server/OrdersService.java
+gen/e/bookings/server/PingRequest.java
+gen/e/bookings/t/OrderPlaced.java
+gen/e/bookings/t/OrderShipped.java
+gen/e/prelude/Internal.java
+gen/e/runtimeconfig/GenEClients.java
+gen/e/runtimeconfig/GenERuntime.java

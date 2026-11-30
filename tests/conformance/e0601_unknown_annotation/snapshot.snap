@@ -14,7 +14,7 @@ error[E0601]: unknown annotation `@nope`
   |
 3 |   a: int @nope(1)
   |           ^^^^
-  = help: known annotations: @auth, @middleware, @deprecated, @min, @max, @length, @pattern, @format, @readonly, @wire, @example, @discriminator, @query, @header
+  = help: known annotations: @auth, @middleware, @deprecated, @min, @max, @length, @pattern, @format, @readonly, @wire, @example, @discriminator, @query, @header, @version
 
 == ir ==
 (no IR: compilation failed)

@@ -1,0 +1,48 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0952]: endpoint `plain` has no version guard to send `If-Match` to
+ --> app/app.veld:22:3
+   |
+22 |   ifMatch 1
+   |   ^^^^^^^^^
+  = help: a guard needs a `fact` whose model has a `@version` field
+
+error[E0952]: endpoint `plain` is not `@idempotent`, so a key means nothing
+ --> app/app.veld:27:3
+   |
+27 |   key "k"
+   |   ^^^^^^^
+  = help: write `@idempotent` before the endpoint
+
+error[E0952]: `` is not an idempotency key
+ --> app/app.veld:32:7
+   |
+32 |   key ""
+   |       ^^
+  = help: a key is 1 to 255 visible ASCII characters
+
+error[E0952]: `two words` is not an idempotency key
+ --> app/app.veld:37:7
+   |
+37 |   key "two words"
+   |       ^^^^^^^^^^^
+  = help: a key is 1 to 255 visible ASCII characters
+
+error[E0952]: `Broken` answers with a 5xx status, which the store never holds
+ --> app/app.veld:42:18
+   |
+42 |   key "k" stored Broken
+   |                  ^^^^^^
+  = help: an answer of 500 or more is not stored: the next request runs again
+
+error[E0952]: endpoint `save` cannot answer with `TooManyRequests`
+ --> app/app.veld:47:18
+   |
+47 |   key "k" stored TooManyRequests
+   |                  ^^^^^^^^^^^^^^^
+  = help: an outcome is `ok` or an error the endpoint declares or has implicitly
+
+== ir ==
+(no IR: compilation failed)

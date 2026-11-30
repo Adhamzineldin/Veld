@@ -1,0 +1,19 @@
+---
+source: crates/emitters/rust/tests/events_outbox.rs
+expression: file_list(&files)
+---
+Cargo.toml
+README.md
+src/adapters/axum.rs
+src/adapters/mod.rs
+src/bookings/bookings_events.rs
+src/bookings/bookings_server.rs
+src/bookings/bookings_test_server.rs
+src/bookings/mod.rs
+src/bookings/notifications_events.rs
+src/bookings/notifications_test_server.rs
+src/bookings/t.rs
+src/lib.rs
+src/prelude.rs
+src/runtime_config.rs
+src/veld/events.rs

@@ -1,0 +1,37 @@
+---
+source: crates/emitters/rust/tests/events_delivery.rs
+expression: "files.paths().collect::<Vec<_>>().join(\"\\n\")"
+---
+Cargo.toml
+README.md
+src/adapters/axum.rs
+src/adapters/kafka.rs
+src/adapters/mod.rs
+src/adapters/rabbitmq.rs
+src/bookings/billing_events.rs
+src/bookings/billing_test_server.rs
+src/bookings/fulfilment_events.rs
+src/bookings/fulfilment_test_server.rs
+src/bookings/mod.rs
+src/bookings/orders_events.rs
+src/bookings/orders_server.rs
+src/bookings/t.rs
+src/lib.rs
+src/prelude.rs
+src/runtime_config.rs
+src/veld/canonical.rs
+src/veld/config.rs
+src/veld/error.rs
+src/veld/events.rs
+src/veld/mod.rs
+src/veld/page.rs
+src/veld/regex.rs
+src/veld/rules/decimal.rs
+src/veld/rules/instant.rs
+src/veld/rules/mod.rs
+src/veld/rules/num.rs
+src/veld/rules/text.rs
+src/veld/schema.rs
+src/veld/server.rs
+src/veld/spec.rs
+src/veld/util.rs

@@ -1,0 +1,48 @@
+// The caller's tenant in the flag context (spec/platform.md section 11): the text the tenant check
+// compares, absent without a tenant and for an endpoint without auth; and an idempotent endpoint whose
+// body has a flagged invariant, to see that a request refused for its key reads no flag and evaluates
+// no flagged invariant. Compiled as the package `rooms` by crates/emitters/rust/tests/platform_flags.rs
+// (tests/toolchain/rust/flags-tenant-harness).
+
+model User {
+  id: uuid
+  tenantId?: uuid @tenant
+}
+
+principal User
+
+model Room {
+  id: uuid
+  tenantId: uuid @tenant
+  open: bool
+}
+
+// Not tenant-scoped: an endpoint without auth may reach it.
+model Notice {
+  id: uuid
+  open: bool
+}
+
+model Stay {
+  guests: int
+  rule smallGroup: guests <= 6 message "too many guests" when flag("smallGroups")
+  rule positive: guests > 0 message "at least one guest"
+}
+
+service Rooms at "/rooms" {
+  @auth(bearer)
+  post "/{id}/book" bookRoom(id: uuid) -> Room {
+    fact room: Room = id
+    require room.open when flag("openOnly")
+  }
+
+  @auth(none)
+  post "/{id}/peek" peekNotice(id: uuid) -> Notice {
+    fact notice: Notice = id
+    require notice.open when flag("openOnly")
+  }
+
+  @auth(none)
+  @idempotent
+  post "/stay" bookStay(body: Stay) -> 204
+}

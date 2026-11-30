@@ -1,0 +1,17 @@
+---
+source: crates/emitters/node/tests/derived.rs
+expression: "server.paths().collect::<Vec<_>>().join(\"\\n\")"
+---
+README.md
+errors/bookings.ts
+index.ts
+models/bookings.ts
+package.json
+policies/bookings.ts
+prelude.ts
+runtime.ts
+runtime/rules.ts
+runtime/veld.ts
+server/adapters.ts
+server/shop-test-handler.ts
+server/shop.ts

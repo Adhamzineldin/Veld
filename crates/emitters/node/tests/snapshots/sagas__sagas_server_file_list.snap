@@ -1,0 +1,32 @@
+---
+source: crates/emitters/node/tests/sagas.rs
+expression: "server.paths().collect::<Vec<_>>().join(\"\\n\")"
+---
+README.md
+clients/bookings/bookings/client.ts
+clients/bookings/bookings/errors/bookings.ts
+clients/bookings/bookings/models/bookings.ts
+clients/bookings/index.ts
+clients/bookings/prelude.ts
+clients/payments/bookings/client.ts
+clients/payments/bookings/errors/bookings.ts
+clients/payments/bookings/models/bookings.ts
+clients/payments/index.ts
+clients/payments/prelude.ts
+clients/rooms/bookings/client.ts
+clients/rooms/bookings/errors/bookings.ts
+clients/rooms/bookings/models/bookings.ts
+clients/rooms/index.ts
+clients/rooms/prelude.ts
+errors/bookings.ts
+index.ts
+models/bookings.ts
+package.json
+prelude.ts
+runtime.ts
+runtime/rules.ts
+runtime/sagas.ts
+runtime/veld.ts
+server/adapters.ts
+server/checkout-sagas.ts
+server/checkout.ts

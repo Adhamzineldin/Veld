@@ -1,0 +1,12 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0904]: `now` is not available in an invariant: data that was valid yesterday stays valid today
+ --> app/app.veld:5:16
+  |
+5 |   late: bool = now > start
+  |                ^^^
+
+== ir ==
+(no IR: compilation failed)

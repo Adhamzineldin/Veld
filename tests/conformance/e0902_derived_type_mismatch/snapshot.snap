@@ -1,0 +1,30 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0902]: derived field `narrow` is `int`, its expression is `long`
+ --> app/app.veld:8:17
+  |
+8 |   narrow: int = big
+  |                 ^^^
+
+error[E0902]: derived field `text` is `string`, its expression is `int`
+ --> app/app.veld:9:18
+  |
+9 |   text: string = a
+  |                  ^
+
+error[E0902]: derived field `flag` is `bool`, its expression is `int`
+ --> app/app.veld:10:16
+   |
+10 |   flag: bool = a + 1
+   |                ^^^^^
+
+error[E0902]: derived field `yes` is `decimal`, its expression is `bool`
+ --> app/app.veld:11:18
+   |
+11 |   yes: decimal = a > 0
+   |                  ^^^^^
+
+== ir ==
+(no IR: compilation failed)

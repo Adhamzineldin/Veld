@@ -1,0 +1,27 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E0952]: `total` is a derived field: it is computed, an example cannot write it
+ --> app/app.veld:23:82
+   |
+23 |   add(id: "00000000-0000-4000-8000-000000000001", body: { price: "2.50", qty: 2, total: "5.00" }) -> ok
+   |                                                                                  ^^^^^
+  = help: leave it out; after `ok` or an error you may name it to say what it computes to
+
+error[E0952]: `free` is a derived field: it is computed, an example cannot write it
+ --> app/app.veld:27:72
+   |
+27 |   given room = { id: "00000000-0000-4000-8000-000000000001", seats: 3, free: 2 }
+   |                                                                        ^^^^
+  = help: leave it out; after `ok` or an error you may name it to say what it computes to
+
+error[E0952]: `total` is a derived field: it is computed, an example cannot write it
+ --> app/app.veld:32:117
+   |
+32 |   add(id: "00000000-0000-4000-8000-000000000001", body: { price: "2.50", qty: 2 }) returns { price: "2.50", qty: 2, total: "5.00" } -> ok
+   |                                                                                                                     ^^^^^
+  = help: leave it out; after `ok` or an error you may name it to say what it computes to
+
+== ir ==
+(no IR: compilation failed)

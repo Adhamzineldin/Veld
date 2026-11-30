@@ -15,6 +15,7 @@ expression: "text(files, path)"
 )]
 
 pub mod prelude;
+pub mod runtime_config;
 pub mod veld;
 pub mod iam;
 pub mod orders;

@@ -1,0 +1,60 @@
+---
+source: crates/veld-compiler/tests/conformance.rs
+---
+== diagnostics ==
+error[E1203]: a saga needs at least one `step`
+ --> app/app.veld:24:3
+   |
+24 |   saga post "/" none(body: Req) -> 204 {
+   |   ^^^^
+
+warning[W1201]: step `a` has no `compensate`
+ --> app/app.veld:29:10
+   |
+29 |     step a = Rooms.release(id: body.roomId)
+   |          ^
+  = help: once it has run, the saga cannot be undone past it: a failure of a later step leaves its effect
+
+error[E1203]: step `a` is already declared in this saga
+ --> app/app.veld:30:10
+   |
+30 |     step a = Rooms.release(id: body.roomId)
+   |          ^
+ --> app/app.veld:29:10
+   |
+29 |     step a = Rooms.release(id: body.roomId)
+   |          - first declared here
+
+warning[W1201]: step `a` has no `compensate`
+ --> app/app.veld:35:10
+   |
+35 |     step a = Rooms.release(id: b.id)
+   |          ^
+  = help: once it has run, the saga cannot be undone past it: a failure of a later step leaves its effect
+
+error[E1203]: step `b` runs later than this call
+ --> app/app.veld:35:32
+   |
+35 |     step a = Rooms.release(id: b.id)
+   |                                ^
+
+error[E1203]: the last step `a` answers `Hold`, the saga answers `Booking`
+ --> app/app.veld:41:10
+   |
+41 |     step a = Rooms.hold(body: body)
+   |          ^
+
+error[E1203]: the `timeout` must be longer than zero
+ --> app/app.veld:47:13
+   |
+47 |     timeout -seconds(5)
+   |             ^^^^^^^^^^^
+
+error[E1203]: a saga needs a `timeout`, such as `timeout minutes(5)`
+ --> app/app.veld:50:3
+   |
+50 |   saga post "/untimed" untimed(body: Req) -> Hold {
+   |   ^^^^
+
+== ir ==
+(no IR: compilation failed)
