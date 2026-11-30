@@ -880,9 +880,19 @@ impl ExprPrinter for RustPrinter<'_, '_, '_> {
                 Some(Type::List(t) | Type::Page(t)) => Some((w.place, *t)),
                 Some(Type::Scalar(_) | Type::Map(_) | Type::Decl(_)) | None => None,
             }),
-            _ => None,
+            ExprKind::Lit(_)
+            | ExprKind::Now(_)
+            | ExprKind::Not(_)
+            | ExprKind::Neg(_)
+            | ExprKind::Bin(_)
+            | ExprKind::Has(_)
+            | ExprKind::Call(_)
+            | ExprKind::Quant(_)
+            | ExprKind::List(_)
+            | ExprKind::Widen(_)
+            | ExprKind::Old(_) => None,
         };
-        self.pending.push(found.map(|(place, ty)| (place, ty)));
+        self.pending.push(found);
     }
 
     fn enter_var(&mut self, var: &str, elem: &ExprType) {
