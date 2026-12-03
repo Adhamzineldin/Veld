@@ -597,6 +597,10 @@ var dummyHash = sync.OnceValue(func() []byte {
 	return h
 })
 
+// WarmUp computes the dummy hash, so the first login for an unknown email
+// after start-up costs the same as any other. Call it once at start-up.
+func WarmUp() { dummyHash() }
+
 // passwordMatches reports whether password is u's password. u nil (unknown
 // email) always fails, after the same bcrypt work as a real comparison.
 func passwordMatches(u *models.User, password string) bool {

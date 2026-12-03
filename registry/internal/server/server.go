@@ -50,6 +50,7 @@ func New(cfg Config) (*Server, error) {
 
 	s := &Server{cfg: cfg, db: database, store: store, mux: http.NewServeMux()}
 	s.registerRoutes()
+	handlers.WarmUp()
 	return s, nil
 }
 
