@@ -88,6 +88,7 @@ func (h *OrgHandler) GetOrg(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	members, _ := h.DB.ListOrgMembers(org.ID)
+	members = membersForViewer(r, org.ID, members)
 	userID, tokenOrgID := packageViewer(r)
 	packages, _ := h.DB.ListPackagesForOrg(org.ID, userID, tokenOrgID)
 	if members == nil {
@@ -181,4 +182,25 @@ func (h *OrgHandler) changeMember(w http.ResponseWriter, r *http.Request, userna
 	default:
 		respond()
 	}
+}
+
+// membersForViewer hides members' email addresses from anyone who is not a
+// member of the org (through a credential allowed on it). Usernames and roles
+// stay public, like an org page on a code host.
+func membersForViewer(r *http.Request, orgID string, members []*models.OrgMember) []*models.OrgMember {
+	u := serverauth.GetUser(r)
+	if u != nil && serverauth.TokenAllowsOrg(r, orgID) {
+		for _, m := range members {
+			if m.UserID == u.ID {
+				return members
+			}
+		}
+	}
+	out := make([]*models.OrgMember, len(members))
+	for i, m := range members {
+		c := *m
+		c.Email = ""
+		out[i] = &c
+	}
+	return out
 }

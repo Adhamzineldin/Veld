@@ -99,3 +99,38 @@ func TestPackageViewer(t *testing.T) {
 		})
 	}
 }
+
+func TestMembersForViewer(t *testing.T) {
+	members := []*models.OrgMember{
+		{UserID: "member", Username: "m", Email: "m@example.com", Role: "owner"},
+		{UserID: "other", Username: "o", Email: "o@example.com", Role: "member"},
+	}
+	cases := []struct {
+		name       string
+		user       *models.User
+		tok        *models.Token
+		wantEmails bool
+	}{
+		{"anonymous", nil, nil, false},
+		{"stranger", &models.User{ID: "stranger"}, nil, false},
+		{"member session", &models.User{ID: "member"}, nil, true},
+		{"member token for this org", &models.User{ID: "member"}, &models.Token{OrgID: "org"}, true},
+		{"member token for another org", &models.User{ID: "member"}, &models.Token{OrgID: "elsewhere"}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := membersForViewer(viewerRequest(c.user, c.tok), "org", members)
+			for i, m := range got {
+				if (m.Email != "") != c.wantEmails {
+					t.Fatalf("member %d email = %q, want shown=%v", i, m.Email, c.wantEmails)
+				}
+				if m.Username == "" || m.Role == "" {
+					t.Fatalf("member %d lost its username or role", i)
+				}
+			}
+		})
+	}
+	if members[0].Email == "" {
+		t.Fatal("the input slice was modified")
+	}
+}
