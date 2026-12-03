@@ -84,10 +84,18 @@ func (h *OrgHandler) GetOrg(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "org not found", http.StatusNotFound)
 		return
 	}
-	members, _ := h.DB.ListOrgMembers(org.ID)
+	members, err := h.DB.ListOrgMembers(org.ID)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
 	members = membersForViewer(r, org.ID, members)
 	userID, tokenOrgID := packageViewer(r)
-	packages, _ := h.DB.ListPackagesForOrg(org.ID, userID, tokenOrgID)
+	packages, err := h.DB.ListPackagesForOrg(org.ID, userID, tokenOrgID)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
 	if members == nil {
 		members = []*models.OrgMember{}
 	}

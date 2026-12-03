@@ -43,7 +43,11 @@ func (h *PackageHandler) GetPackage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	versions, _ := h.DB.ListPackageVersions(pkg.ID)
+	versions, err := h.DB.ListPackageVersions(pkg.ID)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
 	if versions == nil {
 		versions = []*models.PackageVersion{}
 	}
@@ -60,7 +64,11 @@ func (h *PackageHandler) ListVersions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	versions, _ := h.DB.ListPackageVersions(pkg.ID)
+	versions, err := h.DB.ListPackageVersions(pkg.ID)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
 	if versions == nil {
 		versions = []*models.PackageVersion{}
 	}
@@ -272,64 +280,85 @@ func (h *PackageHandler) Download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-%s.tar.gz"`, pkg.Name, ver.Version))
 	w.Header().Set("X-Veld-SHA256", ver.TarballSHA)
 	w.Header().Set("X-Veld-Size", fmt.Sprintf("%d", ver.TarballSize))
-	io.Copy(w, rc)
+	if _, err := io.Copy(w, rc); err != nil {
+		// Headers are sent; the client sees a short body and its sha256 check fails.
+		log.Printf("download: %s@%s cut off: %v", pkg.Name, ver.Version, err)
+	}
 }
 
 // DeprecateVersion handles POST /api/v1/packages/{org}/{name}/{version}/deprecate
 func (h *PackageHandler) DeprecateVersion(w http.ResponseWriter, r *http.Request) {
-	u := serverauth.GetUser(r)
-	if u == nil {
-		jsonError(w, "unauthorized", http.StatusUnauthorized)
+	pkg, ok := h.managedPackage(w, r, serverauth.RoleAdmin, "forbidden")
+	if !ok {
 		return
 	}
-	org, _ := h.DB.GetOrgByName(r.PathValue("org"))
-	if org == nil || !serverauth.TokenAllowsOrg(r, org.ID) {
-		jsonError(w, "not found", http.StatusNotFound)
-		return
-	}
-	m, _ := h.DB.GetOrgMember(org.ID, u.ID)
-	if m == nil || !serverauth.Role(m.Role).AtLeast(serverauth.RoleAdmin) {
-		jsonError(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	pkg, _ := h.DB.GetPackage(org.ID, r.PathValue("name"))
-	if pkg == nil {
-		jsonError(w, "not found", http.StatusNotFound)
-		return
-	}
-
 	var body struct {
 		Message string `json:"message"`
 	}
-	json.NewDecoder(r.Body).Decode(&body)
-
-	if err := h.DB.DeprecatePackageVersion(pkg.ID, r.PathValue("version"), body.Message); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		jsonError(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	ver, err := h.DB.GetPackageVersion(pkg.ID, r.PathValue("version"))
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
+	if ver == nil || ver.DeletedAt != nil {
+		jsonError(w, "version not found", http.StatusNotFound)
+		return
+	}
+	if err := h.DB.DeprecatePackageVersion(pkg.ID, ver.Version, body.Message); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
 	jsonOK(w, map[string]string{"message": "deprecated"})
 }
 
-// DeleteVersion handles DELETE /api/v1/packages/{org}/{name}/{version}
-func (h *PackageHandler) DeleteVersion(w http.ResponseWriter, r *http.Request) {
+// managedPackage resolves {org} and {name} for a route that changes a
+// package: the caller must hold at least minRole in the org, through a
+// credential allowed on it. It answers the error itself and returns ok=false
+// when the request must stop; a database failure is a 500, never a 404.
+func (h *PackageHandler) managedPackage(w http.ResponseWriter, r *http.Request, minRole serverauth.Role, forbidden string) (*models.Package, bool) {
 	u := serverauth.GetUser(r)
 	if u == nil {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
-		return
+		return nil, false
 	}
-	org, _ := h.DB.GetOrgByName(r.PathValue("org"))
+	org, err := h.DB.GetOrgByName(r.PathValue("org"))
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return nil, false
+	}
 	if org == nil || !serverauth.TokenAllowsOrg(r, org.ID) {
 		jsonError(w, "not found", http.StatusNotFound)
-		return
+		return nil, false
 	}
-	m, _ := h.DB.GetOrgMember(org.ID, u.ID)
-	if m == nil || !serverauth.Role(m.Role).AtLeast(serverauth.RoleOwner) {
-		jsonError(w, "only owners can unpublish versions", http.StatusForbidden)
-		return
+	m, err := h.DB.GetOrgMember(org.ID, u.ID)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return nil, false
 	}
-	pkg, _ := h.DB.GetPackage(org.ID, r.PathValue("name"))
+	if m == nil || !serverauth.Role(m.Role).AtLeast(minRole) {
+		jsonError(w, forbidden, http.StatusForbidden)
+		return nil, false
+	}
+	pkg, err := h.DB.GetPackage(org.ID, r.PathValue("name"))
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return nil, false
+	}
 	if pkg == nil {
 		jsonError(w, "not found", http.StatusNotFound)
+		return nil, false
+	}
+	return pkg, true
+}
+
+// DeleteVersion handles DELETE /api/v1/packages/{org}/{name}/{version}
+func (h *PackageHandler) DeleteVersion(w http.ResponseWriter, r *http.Request) {
+	pkg, ok := h.managedPackage(w, r, serverauth.RoleOwner, "only owners can unpublish versions")
+	if !ok {
 		return
 	}
 	ver, err := h.DB.GetPackageVersion(pkg.ID, r.PathValue("version"))

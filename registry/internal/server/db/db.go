@@ -716,11 +716,13 @@ type Stats struct {
 
 func (d *DB) GetStats() (Stats, error) {
 	s := Stats{}
-	d.conn.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&s.Users)
-	d.conn.QueryRow(`SELECT COUNT(*) FROM orgs`).Scan(&s.Orgs)
-	d.conn.QueryRow(`SELECT COUNT(*) FROM packages`).Scan(&s.Packages)
-	d.conn.QueryRow(`SELECT COUNT(*) FROM package_versions WHERE deleted_at IS NULL`).Scan(&s.Versions)
-	return s, nil
+	err := d.conn.QueryRow(`SELECT
+		(SELECT COUNT(*) FROM users),
+		(SELECT COUNT(*) FROM orgs),
+		(SELECT COUNT(*) FROM packages),
+		(SELECT COUNT(*) FROM package_versions WHERE deleted_at IS NULL)`,
+	).Scan(&s.Users, &s.Orgs, &s.Packages, &s.Versions)
+	return s, err
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────
