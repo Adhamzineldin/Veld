@@ -401,14 +401,21 @@ func (d *DB) GetPackageByID(id string) (*models.Package, error) {
 	))
 }
 
+// visibleToViewer is the one SQL rule for which packages a viewer sees: every
+// public package, plus the private packages of the organizations the user $1
+// belongs to (empty for an anonymous viewer), limited to organization $2 for
+// an org-bound token (empty when unbound). It must stay in step with
+// handlers.canSee.
+const visibleToViewer = `(p.visibility = 'public' OR (
+	$1 <> '' AND EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = $1)
+	AND ($2 = '' OR p.org_id = $2)))`
+
 // ListPackages returns the packages a viewer may see: every public package,
 // plus the private packages of organizations userID belongs to ("" = an
 // anonymous viewer, public only), limited to orgID when the viewer uses an
 // org-bound token.
 func (d *DB) ListPackages(search, userID, orgID string) ([]*models.Package, error) {
-	q := packageSelectCols + ` WHERE (p.visibility = 'public' OR (
-		$1 <> '' AND EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = $1)
-		AND ($2 = '' OR p.org_id = $2)))`
+	q := packageSelectCols + ` WHERE ` + visibleToViewer
 	args := []interface{}{userID, orgID}
 	if search != "" {
 		q += ` AND (p.name ILIKE $3 OR o.name ILIKE $3 OR p.description ILIKE $3)`
@@ -424,9 +431,12 @@ func (d *DB) ListPackages(search, userID, orgID string) ([]*models.Package, erro
 	return scanPackages(rows)
 }
 
-func (d *DB) ListPackagesForOrg(orgID string) ([]*models.Package, error) {
+// ListPackagesForOrg returns the packages of orgID that the viewer may see
+// (userID and tokenOrgID as for ListPackages).
+func (d *DB) ListPackagesForOrg(orgID, userID, tokenOrgID string) ([]*models.Package, error) {
 	rows, err := d.conn.Query(
-		packageSelectCols+` WHERE p.org_id=$1 ORDER BY p.name`, orgID,
+		packageSelectCols+` WHERE `+visibleToViewer+` AND p.org_id=$3 ORDER BY p.name`,
+		userID, tokenOrgID, orgID,
 	)
 	if err != nil {
 		return nil, err

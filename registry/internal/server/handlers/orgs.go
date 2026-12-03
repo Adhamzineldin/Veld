@@ -86,7 +86,8 @@ func (h *OrgHandler) GetOrg(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	members, _ := h.DB.ListOrgMembers(org.ID)
-	packages, _ := h.DB.ListPackagesForOrg(org.ID)
+	userID, tokenOrgID := packageViewer(r)
+	packages, _ := h.DB.ListPackagesForOrg(org.ID, userID, tokenOrgID)
 	if members == nil {
 		members = []*models.OrgMember{}
 	}
