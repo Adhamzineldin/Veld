@@ -218,6 +218,9 @@ func (h *AuthHandler) ConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Code string `json:"code"`
+		// Needed only when two-factor authentication is already on.
+		Password    string `json:"password"`
+		CurrentCode string `json:"current_code"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Code == "" {
 		jsonError(w, "code is required", http.StatusBadRequest)
@@ -227,6 +230,10 @@ func (h *AuthHandler) ConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 	fresh, err := h.DB.GetUserByID(u.ID)
 	if err != nil || fresh == nil || fresh.PendingTOTPSecret == "" {
 		jsonError(w, "no pending TOTP setup — call /api/v1/auth/setup-totp first", http.StatusBadRequest)
+		return
+	}
+	if err := checkReplaceTOTP(fresh, body.Password, body.CurrentCode); err != nil {
+		jsonError(w, err.Error(), http.StatusUnauthorized)
 		return
 	}
 	if !serverauth.VerifyTOTP(fresh.PendingTOTPSecret, body.Code) {
@@ -539,4 +546,24 @@ func (h *AuthHandler) Stats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonOK(w, s)
+}
+
+// checkReplaceTOTP guards replacing an active second factor. With TOTP on, a
+// session alone (which a stolen cookie gives) is not enough: the caller must
+// also give the account password and a current code from the existing
+// authenticator, the same proof that turning TOTP off already needs.
+func checkReplaceTOTP(u *models.User, password, currentCode string) error {
+	if !u.TOTPEnabled {
+		return nil
+	}
+	if password == "" || currentCode == "" {
+		return errors.New("two-factor authentication is on: password and current_code are required to replace it")
+	}
+	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
+		return errors.New("incorrect password")
+	}
+	if !serverauth.VerifyTOTP(u.TOTPSecret, currentCode) {
+		return errors.New("invalid current code")
+	}
+	return nil
 }
