@@ -3,12 +3,14 @@ package email
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/smtp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Config holds SMTP connection settings.
@@ -31,8 +33,29 @@ type loginAuth struct {
 }
 
 func (a *loginAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	// The same rule as smtp.PlainAuth: never send credentials in clear text,
+	// except to a mail server on this machine.
+	if err := credentialsAllowed(server.TLS, server.Name); err != nil {
+		return "", nil, err
+	}
 	return "LOGIN", []byte(a.username), nil
 }
+
+// errNoTLS means the connection is not encrypted, so credentials are not sent.
+var errNoTLS = errors.New("smtp: the server offers no TLS; refusing to send credentials in clear text")
+
+// credentialsAllowed reports whether SMTP credentials may be sent: only over
+// TLS, or to localhost.
+func credentialsAllowed(tlsOn bool, host string) error {
+	if tlsOn || host == "localhost" || host == "127.0.0.1" || host == "::1" {
+		return nil
+	}
+	return errNoTLS
+}
+
+// sendDeadline bounds a whole SMTP conversation, so a stalled server cannot
+// hang the goroutine that sends the email.
+const sendDeadline = 2 * time.Minute
 
 func (a *loginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
 	if more {
@@ -79,10 +102,14 @@ func Send(cfg Config, to, subject, htmlBody string) error {
 	}
 
 	// Connect to the SMTP server
-	conn, err := net.DialTimeout("tcp", addr, 30_000_000_000) // 30s
+	conn, err := net.DialTimeout("tcp", addr, 30*time.Second)
 	if err != nil {
 		log.Printf("[smtp] ERROR dial %s: %v", addr, err)
 		return fmt.Errorf("smtp dial: %w", err)
+	}
+	if err := conn.SetDeadline(time.Now().Add(sendDeadline)); err != nil {
+		conn.Close()
+		return fmt.Errorf("smtp deadline: %w", err)
 	}
 
 	client, err := smtp.NewClient(conn, cfg.Host)
@@ -94,6 +121,7 @@ func Send(cfg Config, to, subject, htmlBody string) error {
 	defer client.Close()
 
 	// STARTTLS — required by Office 365 on port 587
+	tlsOn := false
 	if ok, _ := client.Extension("STARTTLS"); ok {
 		log.Printf("[smtp] STARTTLS supported — upgrading connection")
 		tlsCfg := &tls.Config{ServerName: cfg.Host}
@@ -101,8 +129,15 @@ func Send(cfg Config, to, subject, htmlBody string) error {
 			log.Printf("[smtp] ERROR STARTTLS: %v", err)
 			return fmt.Errorf("smtp starttls: %w", err)
 		}
+		tlsOn = true
 	} else {
-		log.Printf("[smtp] STARTTLS not advertised — continuing without TLS")
+		log.Printf("[smtp] STARTTLS not advertised")
+	}
+	if cfg.Username != "" {
+		if err := credentialsAllowed(tlsOn, cfg.Host); err != nil {
+			log.Printf("[smtp] ERROR %v (host %s)", err, cfg.Host)
+			return err
+		}
 	}
 
 	// Authenticate — try LOGIN first (Office 365), fall back to PLAIN
