@@ -365,9 +365,7 @@ func (h *AuthHandler) sendVerificationEmail(u *models.User) {
 	log.Printf("[email] SMTP config: host=%s port=%d from=%s username=%s",
 		h.Email.Host, h.Email.Port, h.Email.From, h.Email.Username)
 
-	tok, _ := serverauth.GenerateID(), ""
-	tok = serverauth.GenerateID() + serverauth.GenerateID() // longer token
-	tok = strings.ReplaceAll(tok, "-", "")
+	tok := serverauth.GenerateID() + serverauth.GenerateID() // 256 random bits, hex
 	expiresAt := time.Now().Add(24 * time.Hour)
 	if err := h.DB.CreateEmailVerificationToken(tok, u.ID, expiresAt); err != nil {
 		log.Printf("[email] ERROR creating verification token for %s: %v", u.Email, err)

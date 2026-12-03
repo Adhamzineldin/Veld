@@ -36,7 +36,9 @@ func HashToken(plain string) string {
 // GenerateID creates a random 16-byte hex ID.
 func GenerateID() string {
 	b := make([]byte, 16)
-	rand.Read(b)
+	// Since Go 1.24 crypto/rand.Read never returns an error: it fills b or
+	// stops the program, so an ID is never built from missing randomness.
+	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
 }
 
