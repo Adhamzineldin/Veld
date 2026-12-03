@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"html"
 	"log"
 	"net"
 	"net/smtp"
@@ -207,6 +208,10 @@ func Send(cfg Config, to, subject, htmlBody string) error {
 }
 
 // ── Email templates ────────────────────────────────────────────────────────────
+//
+// Every value is HTML-escaped before it goes into a body: a username is chosen
+// by whoever registers, so unescaped it could put attacker HTML (links,
+// buttons) into a registry-branded email.
 
 func VerificationEmail(username, verifyURL string) string {
 	return fmt.Sprintf(`<!DOCTYPE html>
@@ -220,7 +225,7 @@ func VerificationEmail(username, verifyURL string) string {
     <p style="color:#8b949e;font-size:12px;margin:24px 0 0">This link expires in 24 hours. If you didn't create an account, ignore this email.</p>
   </div>
 </body>
-</html>`, username, verifyURL)
+</html>`, html.EscapeString(username), html.EscapeString(verifyURL))
 }
 
 func WelcomeEmail(username string) string {
@@ -234,5 +239,5 @@ func WelcomeEmail(username string) string {
     <p style="color:#8b949e;margin:0">Start by creating an organisation and publishing your first contract.</p>
   </div>
 </body>
-</html>`, username)
+</html>`, html.EscapeString(username))
 }

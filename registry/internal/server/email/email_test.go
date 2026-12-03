@@ -3,6 +3,7 @@ package email
 import (
 	"errors"
 	"net/smtp"
+	"strings"
 	"testing"
 )
 
@@ -33,5 +34,24 @@ func TestCredentialsAreNeverSentInClearText(t *testing.T) {
 				t.Fatalf("loginAuth.Start error = %v, want errNoTLS", startErr)
 			}
 		})
+	}
+}
+
+func TestEmailBodiesEscapeUserValues(t *testing.T) {
+	evil := `<a href="https://evil.example">Reset your password</a>`
+	bodies := map[string]string{
+		"verification": VerificationEmail(evil, "https://registry.example/verify?token=a&b=<x>"),
+		"welcome":      WelcomeEmail(evil),
+	}
+	for name, body := range bodies {
+		if strings.Contains(body, `<a href="https://evil.example">`) {
+			t.Fatalf("%s email contains the attacker's raw link", name)
+		}
+		if !strings.Contains(body, "&lt;a href=&#34;https://evil.example&#34;&gt;") {
+			t.Fatalf("%s email does not show the username as escaped text", name)
+		}
+	}
+	if !strings.Contains(bodies["verification"], "token=a&amp;b=&lt;x&gt;") {
+		t.Fatal("verification link is not escaped")
 	}
 }
