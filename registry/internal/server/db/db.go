@@ -604,12 +604,18 @@ func (d *DB) DeprecatePackageVersion(packageID, version, message string) error {
 // DeletePackageVersion marks a version deleted. The row stays as a tombstone:
 // UNIQUE (package_id, version) then refuses any later publish of the same
 // number, so a lockfile's sha256 for it can never match different bytes.
-func (d *DB) DeletePackageVersion(packageID, version string) error {
-	_, err := d.conn.Exec(
+// It reports false when no live version matched (already deleted, for
+// example by a concurrent delete).
+func (d *DB) DeletePackageVersion(packageID, version string) (bool, error) {
+	res, err := d.conn.Exec(
 		`UPDATE package_versions SET deleted_at = NOW()
 		 WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL`, packageID, version,
 	)
-	return err
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // ── Tokens ────────────────────────────────────────────────────────────────────

@@ -372,8 +372,13 @@ func (h *PackageHandler) DeleteVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	// Tombstone first: once the row is marked, nothing serves the file, so a
 	// failed file removal only leaves an orphan on disk, never a broken version.
-	if err := h.DB.DeletePackageVersion(pkg.ID, ver.Version); err != nil {
+	deleted, err := h.DB.DeletePackageVersion(pkg.ID, ver.Version)
+	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
+	if !deleted { // a concurrent delete got there first
+		jsonError(w, "version not found", http.StatusNotFound)
 		return
 	}
 	if err := h.Storage.Delete(ver.TarballKey); err != nil {
