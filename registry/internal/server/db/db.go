@@ -238,14 +238,6 @@ func (d *DB) CountUsers() (int, error) {
 
 // ── Orgs ──────────────────────────────────────────────────────────────────────
 
-func (d *DB) CreateOrg(o *models.Org) error {
-	_, err := d.conn.Exec(
-		`INSERT INTO orgs(id,name,display_name,description,created_at) VALUES($1,$2,$3,$4,$5)`,
-		o.ID, o.Name, o.DisplayName, o.Description, o.CreatedAt,
-	)
-	return err
-}
-
 func (d *DB) GetOrgByName(name string) (*models.Org, error) {
 	o := &models.Org{}
 	err := d.conn.QueryRow(
@@ -303,22 +295,6 @@ func scanOrgs(rows *sql.Rows) ([]*models.Org, error) {
 	return out, rows.Err()
 }
 
-func (d *DB) AddOrgMember(orgID, userID, role string) error {
-	_, err := d.conn.Exec(`
-		INSERT INTO org_members(org_id,user_id,role) VALUES($1,$2,$3)
-		ON CONFLICT(org_id,user_id) DO UPDATE SET role=EXCLUDED.role`,
-		orgID, userID, role,
-	)
-	return err
-}
-
-func (d *DB) RemoveOrgMember(orgID, userID string) error {
-	_, err := d.conn.Exec(
-		`DELETE FROM org_members WHERE org_id=$1 AND user_id=$2`, orgID, userID,
-	)
-	return err
-}
-
 func (d *DB) GetOrgMember(orgID, userID string) (*models.OrgMember, error) {
 	m := &models.OrgMember{}
 	err := d.conn.QueryRow(
@@ -350,12 +326,90 @@ func (d *DB) ListOrgMembers(orgID string) ([]*models.OrgMember, error) {
 	return out, rows.Err()
 }
 
-func (d *DB) CountOrgOwners(orgID string) (int, error) {
-	var n int
-	err := d.conn.QueryRow(
-		`SELECT COUNT(*) FROM org_members WHERE org_id=$1 AND role='owner'`, orgID,
-	).Scan(&n)
-	return n, err
+// MemberCheck decides whether a membership change may happen, given the
+// actor's and the target's current roles ("" = not a member) and the number
+// of owners. A non-nil error refuses the change and is returned unchanged.
+type MemberCheck func(actorRole, targetRole string, owners int) error
+
+// ChangeMember reads the roles and the owner count, runs check, and applies
+// the change (nextRole "" removes the member) in one transaction that first
+// locks the org row. Concurrent changes to one org therefore run one after
+// the other, and each sees the owner count the previous one left, so two
+// owners removing each other at once can never leave the org without one.
+func (d *DB) ChangeMember(orgID, actorID, targetID, nextRole string, check MemberCheck) (err error) {
+	tx, err := d.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback() // the error being returned is the one that matters
+		}
+	}()
+	var locked string
+	if err = tx.QueryRow(`SELECT id FROM orgs WHERE id=$1 FOR UPDATE`, orgID).Scan(&locked); err != nil {
+		return err
+	}
+	role := func(userID string) (string, error) {
+		var r string
+		e := tx.QueryRow(`SELECT role FROM org_members WHERE org_id=$1 AND user_id=$2`, orgID, userID).Scan(&r)
+		if errors.Is(e, sql.ErrNoRows) {
+			return "", nil
+		}
+		return r, e
+	}
+	actorRole, err := role(actorID)
+	if err != nil {
+		return err
+	}
+	targetRole, err := role(targetID)
+	if err != nil {
+		return err
+	}
+	var owners int
+	if err = tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=$1 AND role='owner'`, orgID).Scan(&owners); err != nil {
+		return err
+	}
+	if err = check(actorRole, targetRole, owners); err != nil {
+		return err
+	}
+	if nextRole == "" {
+		_, err = tx.Exec(`DELETE FROM org_members WHERE org_id=$1 AND user_id=$2`, orgID, targetID)
+	} else {
+		_, err = tx.Exec(`
+			INSERT INTO org_members(org_id,user_id,role) VALUES($1,$2,$3)
+			ON CONFLICT(org_id,user_id) DO UPDATE SET role=EXCLUDED.role`, orgID, targetID, nextRole)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// CreateOrgWithOwner creates the org and makes ownerID its owner in one
+// transaction: either both rows exist or neither does.
+func (d *DB) CreateOrgWithOwner(o *models.Org, ownerID string) (err error) {
+	tx, err := d.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback() // the error being returned is the one that matters
+		}
+	}()
+	if _, err = tx.Exec(
+		`INSERT INTO orgs(id,name,display_name,description,created_at) VALUES($1,$2,$3,$4,$5)`,
+		o.ID, o.Name, o.DisplayName, o.Description, o.CreatedAt,
+	); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(
+		`INSERT INTO org_members(org_id,user_id,role) VALUES($1,$2,'owner')`, o.ID, ownerID,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ── Packages ──────────────────────────────────────────────────────────────────

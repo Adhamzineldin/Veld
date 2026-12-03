@@ -48,12 +48,14 @@ func (h *OrgHandler) CreateOrg(w http.ResponseWriter, r *http.Request) {
 		Description: body.Description,
 		CreatedAt:   time.Now().UTC(),
 	}
-	if err := h.DB.CreateOrg(org); err != nil {
-		jsonError(w, "org name already taken", http.StatusConflict)
+	if err := h.DB.CreateOrgWithOwner(org, u.ID); err != nil {
+		if db.IsUniqueViolation(err) {
+			jsonError(w, "org name already taken", http.StatusConflict)
+			return
+		}
+		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
-	// Creator becomes owner
-	h.DB.AddOrgMember(org.ID, u.ID, "owner")
 	jsonCreated(w, org)
 }
 
@@ -123,21 +125,21 @@ func (h *OrgHandler) AddMember(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	h.changeMember(w, r, body.Username, role, func(orgID, userID string) error {
-		return h.DB.AddOrgMember(orgID, userID, string(role))
-	}, func() { jsonOK(w, map[string]string{"message": "member saved"}) })
+	h.changeMember(w, r, body.Username, role,
+		func() { jsonOK(w, map[string]string{"message": "member saved"}) })
 }
 
 // RemoveMember handles DELETE /api/v1/orgs/{org}/members/{username}.
 func (h *OrgHandler) RemoveMember(w http.ResponseWriter, r *http.Request) {
-	h.changeMember(w, r, r.PathValue("username"), serverauth.RoleNone, h.DB.RemoveOrgMember,
+	h.changeMember(w, r, r.PathValue("username"), serverauth.RoleNone,
 		func() { jsonNoContent(w) })
 }
 
-// changeMember loads everything the membership policy needs, checks it, and
-// applies the change. Every member mutation goes through here.
+// changeMember checks a membership change against auth.MembershipChange and
+// applies it, both inside one locked transaction (db.ChangeMember). Every
+// member mutation goes through here.
 func (h *OrgHandler) changeMember(w http.ResponseWriter, r *http.Request, username string, next serverauth.Role,
-	apply func(orgID, userID string) error, respond func()) {
+	respond func()) {
 	u := serverauth.GetUser(r)
 	if u == nil {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
@@ -161,45 +163,22 @@ func (h *OrgHandler) changeMember(w http.ResponseWriter, r *http.Request, userna
 		jsonError(w, "user not found", http.StatusNotFound)
 		return
 	}
-	actorRole, err := h.memberRole(org.ID, u.ID)
-	if err != nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
-		return
-	}
-	currentRole, err := h.memberRole(org.ID, target.ID)
-	if err != nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
-		return
-	}
-	owners, err := h.DB.CountOrgOwners(org.ID)
-	if err != nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
-		return
-	}
-	change := serverauth.MembershipChange{Actor: actorRole, Current: currentRole, Next: next, Owners: owners}
-	if err := change.Check(); err != nil {
-		status := http.StatusForbidden
-		if errors.Is(err, serverauth.ErrLastOwner) {
-			status = http.StatusConflict
+	var refused error
+	err = h.DB.ChangeMember(org.ID, u.ID, target.ID, string(next), func(actor, current string, owners int) error {
+		change := serverauth.MembershipChange{
+			Actor: serverauth.Role(actor), Current: serverauth.Role(current), Next: next, Owners: owners,
 		}
-		jsonError(w, err.Error(), status)
-		return
-	}
-	if err := apply(org.ID, target.ID); err != nil {
+		refused = change.Check()
+		return refused
+	})
+	switch {
+	case refused != nil && errors.Is(refused, serverauth.ErrLastOwner):
+		jsonError(w, refused.Error(), http.StatusConflict)
+	case refused != nil:
+		jsonError(w, refused.Error(), http.StatusForbidden)
+	case err != nil:
 		jsonError(w, "server error", http.StatusInternalServerError)
-		return
+	default:
+		respond()
 	}
-	respond()
-}
-
-// memberRole returns userID's role in orgID, or RoleNone if not a member.
-func (h *OrgHandler) memberRole(orgID, userID string) (serverauth.Role, error) {
-	m, err := h.DB.GetOrgMember(orgID, userID)
-	if err != nil {
-		return serverauth.RoleNone, err
-	}
-	if m == nil {
-		return serverauth.RoleNone, nil
-	}
-	return serverauth.Role(m.Role), nil
 }
