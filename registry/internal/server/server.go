@@ -70,10 +70,12 @@ func (s *Server) Start(ctx context.Context) error {
 
 func serve(ctx context.Context, ln net.Listener, h http.Handler, grace time.Duration) error {
 	srv := &http.Server{
-		Handler:      h,
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 120 * time.Second,
-		IdleTimeout:  120 * time.Second,
+		Handler: h,
+		// Slow headers are cut off quickly; the body and the response get the
+		// per-route deadlines of withLimits, so a large upload on a slow link
+		// is not killed at a fixed 30 s.
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
@@ -163,7 +165,7 @@ func (s *Server) registerRoutes() {
 		if rt.need != nil {
 			h = authn.Require(*rt.need)(h)
 		}
-		s.mux.Handle(rt.pattern, h)
+		s.mux.Handle(rt.pattern, withLimits(limitsFor(rt.pattern), h))
 	}
 
 	// ── Web UI ──────────────────────────────────────────────────────────────
@@ -191,6 +193,52 @@ func cors(next http.Handler) http.Handler {
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// requestLimits bound one route: the largest request body and how long
+// reading the request and writing the response may take.
+type requestLimits struct {
+	maxBody      int64
+	readTimeout  time.Duration
+	writeTimeout time.Duration
+}
+
+var (
+	// jsonLimits covers every JSON API route.
+	jsonLimits = requestLimits{maxBody: 64 << 10, readTimeout: 30 * time.Second, writeTimeout: 60 * time.Second}
+	// publishLimits: the handler caps the upload itself (maxUploadBytes).
+	publishLimits = requestLimits{maxBody: 0, readTimeout: 10 * time.Minute, writeTimeout: 11 * time.Minute}
+	// downloadLimits: a package of up to 32 MB to a slow client.
+	downloadLimits = requestLimits{maxBody: 64 << 10, readTimeout: 30 * time.Second, writeTimeout: 10 * time.Minute}
+)
+
+func limitsFor(pattern string) requestLimits {
+	switch pattern {
+	case "POST /api/v1/packages":
+		return publishLimits
+	case "GET /api/v1/packages/{org}/{name}/{version}/download":
+		return downloadLimits
+	default:
+		return jsonLimits
+	}
+}
+
+// withLimits applies l to every request of a route: a body larger than
+// maxBody fails to read (maxBody 0 leaves it to the handler), and reading and
+// writing get their own deadlines.
+func withLimits(l requestLimits, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rc := http.NewResponseController(w)
+		now := time.Now()
+		// Errors mean the connection cannot take deadlines (e.g. in tests); the
+		// body limit below still applies.
+		_ = rc.SetReadDeadline(now.Add(l.readTimeout))
+		_ = rc.SetWriteDeadline(now.Add(l.writeTimeout))
+		if l.maxBody > 0 && r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, l.maxBody)
 		}
 		next.ServeHTTP(w, r)
 	})
