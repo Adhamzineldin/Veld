@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"time"
 
@@ -148,20 +149,35 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 			CreatedAt:  time.Now().UTC(),
 		}
 		if err := h.DB.CreatePackage(pkg); err != nil {
-			jsonError(w, "server error", http.StatusInternalServerError)
-			return
+			// A concurrent first publish created it: use that row.
+			if !db.IsUniqueViolation(err) {
+				jsonError(w, "server error", http.StatusInternalServerError)
+				return
+			}
+			if pkg, err = h.DB.GetPackage(org.ID, manifest.PkgName); err != nil || pkg == nil {
+				jsonError(w, "server error", http.StatusInternalServerError)
+				return
+			}
 		}
 	}
 
-	// Check version uniqueness
-	existing, _ := h.DB.GetPackageVersion(pkg.ID, manifest.Version)
+	// A fast answer for the common case; the UNIQUE (package_id, version)
+	// constraint at the insert below is what decides a race.
+	existing, err := h.DB.GetPackageVersion(pkg.ID, manifest.Version)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
 	if existing != nil {
 		jsonError(w, fmt.Sprintf("version %s already published", manifest.Version), http.StatusConflict)
 		return
 	}
 
-	// Compute SHA-256 while streaming to storage
-	tarballKey := fmt.Sprintf("%s/%s/%s.tar.gz", org.Name, manifest.PkgName, manifest.Version)
+	// Every upload writes its own file (the version id is in the key), so a
+	// concurrent publish of the same version can never overwrite or delete
+	// the file of the one that wins the insert.
+	versionID := serverauth.GenerateID()
+	tarballKey := fmt.Sprintf("%s/%s/%s-%s.tar.gz", org.Name, manifest.PkgName, manifest.Version, versionID)
 	hasher := sha256.New()
 	pr, pw := io.Pipe()
 	errCh := make(chan error, 1)
@@ -190,7 +206,7 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 	manifestJSON, _ := json.Marshal(manifest)
 
 	pv := &models.PackageVersion{
-		ID:          serverauth.GenerateID(),
+		ID:          versionID,
 		PackageID:   pkg.ID,
 		Version:     manifest.Version,
 		TarballKey:  tarballKey,
@@ -201,7 +217,13 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		PublishedAt: time.Now().UTC(),
 	}
 	if err := h.DB.CreatePackageVersion(pv); err != nil {
-		h.Storage.Delete(tarballKey)
+		if delErr := h.Storage.Delete(tarballKey); delErr != nil {
+			log.Printf("publish: could not remove unused upload %s: %v", tarballKey, delErr)
+		}
+		if db.IsUniqueViolation(err) {
+			jsonError(w, fmt.Sprintf("version %s already published", manifest.Version), http.StatusConflict)
+			return
+		}
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}

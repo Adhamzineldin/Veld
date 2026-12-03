@@ -4,12 +4,20 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 )
+
+// IsUniqueViolation reports whether err is PostgreSQL's unique_violation
+// (23505): the row already exists. Handlers answer 409 instead of 500.
+func IsUniqueViolation(err error) bool {
+	var pqErr *pq.Error
+	return errors.As(err, &pqErr) && pqErr.Code == "23505"
+}
 
 // DB wraps *sql.DB with all registry query methods.
 type DB struct{ conn *sql.DB }
