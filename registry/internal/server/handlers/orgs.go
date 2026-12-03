@@ -33,12 +33,9 @@ func (h *OrgHandler) CreateOrg(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate name: lowercase letters, digits, hyphens only
-	for _, c := range body.Name {
-		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
-			jsonError(w, "org name must be lowercase letters, digits and hyphens only", http.StatusBadRequest)
-			return
-		}
+	if err := validateNewOrg(body); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 
 	org := &models.Org{
