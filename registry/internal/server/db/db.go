@@ -135,6 +135,18 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS pending_totp_secret TEXT NOT NULL DEF
 ALTER TABLE tokens ADD COLUMN IF NOT EXISTS parent_token_id TEXT REFERENCES tokens(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS tokens_parent_token_id ON tokens(parent_token_id);
 ALTER TABLE package_versions ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+
+-- Emails and usernames are unique regardless of case. The indexes are only
+-- created when existing data has no case-duplicates, so an older database
+-- with such accounts still starts (those accounts keep working).
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM users GROUP BY lower(email) HAVING count(*) > 1) THEN
+    CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower ON users (lower(email));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM users GROUP BY lower(username) HAVING count(*) > 1) THEN
+    CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower ON users (lower(username));
+  END IF;
+END $$;
 `
 
 // ── Users ─────────────────────────────────────────────────────────────────────
@@ -149,12 +161,16 @@ func (d *DB) CreateUser(u *models.User) error {
 	return err
 }
 
+// GetUserByEmail finds a user regardless of the case of the address. If an
+// older database holds two addresses that differ only in case, the oldest
+// account wins, so the answer is always the same.
 func (d *DB) GetUserByEmail(email string) (*models.User, error) {
-	return d.scanUser(d.conn.QueryRow(userSelectCols+` WHERE email=$1`, email))
+	return d.scanUser(d.conn.QueryRow(userSelectCols+` WHERE lower(email)=lower($1) ORDER BY created_at LIMIT 1`, email))
 }
 
+// GetUserByUsername finds a user regardless of case, like GetUserByEmail.
 func (d *DB) GetUserByUsername(username string) (*models.User, error) {
-	return d.scanUser(d.conn.QueryRow(userSelectCols+` WHERE username=$1`, username))
+	return d.scanUser(d.conn.QueryRow(userSelectCols+` WHERE lower(username)=lower($1) ORDER BY created_at LIMIT 1`, username))
 }
 
 func (d *DB) GetUserByID(id string) (*models.User, error) {

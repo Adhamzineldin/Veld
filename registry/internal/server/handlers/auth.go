@@ -41,12 +41,25 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	if body.Email == "" || body.Username == "" || body.Password == "" {
-		jsonError(w, "email, username and password are required", http.StatusBadRequest)
+	emailAddr, username, err := normalizeRegistration(body.Email, body.Username, body.Password)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if len(body.Password) < 8 {
-		jsonError(w, "password must be at least 8 characters", http.StatusBadRequest)
+	// A friendly answer for a taken name; the case-insensitive unique indexes
+	// decide a race between two registrations.
+	if taken, err := h.DB.GetUserByEmail(emailAddr); err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	} else if taken != nil {
+		jsonError(w, "email or username already taken", http.StatusConflict)
+		return
+	}
+	if taken, err := h.DB.GetUserByUsername(username); err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	} else if taken != nil {
+		jsonError(w, "email or username already taken", http.StatusConflict)
 		return
 	}
 
@@ -58,13 +71,17 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 
 	u := &models.User{
 		ID:           serverauth.GenerateID(),
-		Email:        body.Email,
-		Username:     body.Username,
+		Email:        emailAddr,
+		Username:     username,
 		PasswordHash: string(hash),
 		CreatedAt:    time.Now().UTC(),
 	}
 	if err := h.DB.CreateUser(u); err != nil {
-		jsonError(w, "email or username already taken", http.StatusConflict)
+		if db.IsUniqueViolation(err) {
+			jsonError(w, "email or username already taken", http.StatusConflict)
+			return
+		}
+		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
 
