@@ -98,7 +98,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
-	setSessionCookie(w, jwt)
+	h.setSessionCookie(w, r, jwt)
 	jsonCreated(w, map[string]interface{}{"user": u, "token": jwt})
 }
 
@@ -139,7 +139,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
-	setSessionCookie(w, jwt)
+	h.setSessionCookie(w, r, jwt)
 	jsonOK(w, map[string]interface{}{"user": u, "token": jwt})
 }
 
@@ -172,19 +172,13 @@ func (h *AuthHandler) TOTPLogin(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
-	setSessionCookie(w, jwt)
+	h.setSessionCookie(w, r, jwt)
 	jsonOK(w, map[string]interface{}{"user": u, "token": jwt})
 }
 
 // Logout handles POST /api/v1/auth/logout
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     serverauth.SessionCookie,
-		Value:    "",
-		MaxAge:   -1,
-		Path:     "/",
-		HttpOnly: true,
-	})
+	h.setCookie(w, r, "", -1)
 	jsonOK(w, map[string]string{"message": "logged out"})
 }
 
@@ -394,13 +388,21 @@ func (h *AuthHandler) sendVerificationEmail(u *models.User) {
 	}
 }
 
-func setSessionCookie(w http.ResponseWriter, jwt string) {
+func (h *AuthHandler) setSessionCookie(w http.ResponseWriter, r *http.Request, jwt string) {
+	h.setCookie(w, r, jwt, int(serverauth.SessionTTL.Seconds()))
+}
+
+// setCookie writes the session cookie (maxAge -1 clears it). It is Secure
+// whenever the registry is served over https (its public base URL, or this
+// request), so the browser never sends the session over plain http.
+func (h *AuthHandler) setCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     serverauth.SessionCookie,
-		Value:    jwt,
-		MaxAge:   int(serverauth.SessionTTL.Seconds()),
+		Value:    value,
+		MaxAge:   maxAge,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   r.TLS != nil || strings.HasPrefix(strings.ToLower(h.BaseURL), "https://"),
 		SameSite: http.SameSiteLaxMode,
 	})
 }
