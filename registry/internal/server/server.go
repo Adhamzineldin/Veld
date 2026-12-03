@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"time"
 
@@ -52,26 +53,40 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// Start runs the HTTP server until ctx is cancelled.
+// shutdownGrace is how long a shutdown waits for open requests to finish.
+const shutdownGrace = 30 * time.Second
+
+// Start runs the HTTP server until ctx is cancelled, then stops accepting
+// connections and waits (up to shutdownGrace) for open requests to finish
+// before it returns, so the caller can close the database safely.
 func (s *Server) Start(ctx context.Context) error {
+	ln, err := net.Listen("tcp", s.cfg.Addr)
+	if err != nil {
+		return err
+	}
+	log.Printf("Veld Registry listening on %s", ln.Addr())
+	return serve(ctx, ln, cors(logger(s.mux)), shutdownGrace)
+}
+
+func serve(ctx context.Context, ln net.Listener, h http.Handler, grace time.Duration) error {
 	srv := &http.Server{
-		Addr:         s.cfg.Addr,
-		Handler:      cors(logger(s.mux)),
+		Handler:      h,
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 120 * time.Second,
 		IdleTimeout:  120 * time.Second,
 	}
-	log.Printf("Veld Registry listening on http://localhost%s", s.cfg.Addr)
-
-	go func() {
-		<-ctx.Done()
-		shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		srv.Shutdown(shutCtx)
-	}()
-
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		return err
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	select {
+	case err := <-served:
+		return err // the listener failed; Serve never returns nil
+	case <-ctx.Done():
+	}
+	log.Printf("shutting down: waiting up to %s for open requests", grace)
+	shutCtx, cancel := context.WithTimeout(context.Background(), grace)
+	defer cancel()
+	if err := srv.Shutdown(shutCtx); err != nil {
+		return fmt.Errorf("shutdown: %w", err)
 	}
 	return nil
 }

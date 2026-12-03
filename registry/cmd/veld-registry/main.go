@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"syscall"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/email"
@@ -106,7 +107,8 @@ func run() error {
 	}
 	defer srv.Close()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// SIGTERM is what docker stop, systemd and Kubernetes send.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	fmt.Printf("Veld Registry listening on %s (storage: %s)\n", cfg.Addr, cfg.StoragePath)
 	return srv.Start(ctx)
