@@ -50,3 +50,23 @@ func TestCheckReplaceTOTP(t *testing.T) {
 		})
 	}
 }
+
+func TestPasswordMatches(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("correct horse"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := &models.User{PasswordHash: string(hash)}
+	if !passwordMatches(u, "correct horse") {
+		t.Fatal("the right password is refused")
+	}
+	if passwordMatches(u, "wrong") {
+		t.Fatal("a wrong password is accepted")
+	}
+	if passwordMatches(nil, "correct horse") {
+		t.Fatal("an unknown user is accepted")
+	}
+	if cost, err := bcrypt.Cost(dummyHash()); err != nil || cost != bcrypt.DefaultCost {
+		t.Fatalf("dummy hash cost = %d (%v), want %d like real accounts", cost, err, bcrypt.DefaultCost)
+	}
+}

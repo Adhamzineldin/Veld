@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
@@ -111,11 +112,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	u, err := h.DB.GetUserByEmail(body.Email)
-	if err != nil || u == nil {
-		jsonError(w, "invalid credentials", http.StatusUnauthorized)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
-	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(body.Password)) != nil {
+	if !passwordMatches(u, body.Password) {
 		jsonError(w, "invalid credentials", http.StatusUnauthorized)
 		return
 	}
@@ -585,4 +586,25 @@ func checkReplaceTOTP(u *models.User, password, currentCode string) error {
 		return errors.New("invalid current code")
 	}
 	return nil
+}
+
+// dummyHash is compared against when the email is unknown, so a login for an
+// unknown address costs the same bcrypt work as one for a real account and
+// its timing does not reveal which addresses have accounts.
+var dummyHash = sync.OnceValue(func() []byte {
+	h, err := bcrypt.GenerateFromPassword([]byte("veld-registry-timing-equaliser"), bcrypt.DefaultCost)
+	if err != nil {
+		return nil // CompareHashAndPassword then fails fast; logins still fail correctly
+	}
+	return h
+})
+
+// passwordMatches reports whether password is u's password. u nil (unknown
+// email) always fails, after the same bcrypt work as a real comparison.
+func passwordMatches(u *models.User, password string) bool {
+	if u == nil {
+		_ = bcrypt.CompareHashAndPassword(dummyHash(), []byte(password))
+		return false
+	}
+	return bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) == nil
 }
