@@ -104,7 +104,7 @@ func TestAuthorizationMatrix(t *testing.T) {
 		{"second-factor token as bearer (F-REG-01)", anyCaller, f.secondFactor, false, 401},
 		{"second-factor token as cookie (F-REG-01)", anyCaller, f.secondFactor, true, 401},
 		{"session on session-only", sessionOnly, f.session, false, 200},
-		{"admin token on session-only: cannot mint tokens (F-REG-03)", sessionOnly, f.adminTok, false, 403},
+		{"admin token on session-only (TOTP setup)", sessionOnly, f.adminTok, false, 403},
 		{"read token on write (F-REG-03)", write, f.readTok, false, 403},
 		{"write token on write", write, f.writeTok, false, 200},
 		{"write token on delete", del, f.writeTok, false, 403},

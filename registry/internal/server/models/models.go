@@ -72,9 +72,12 @@ type PackageVersion struct {
 
 // Token is an API authentication token.
 type Token struct {
-	ID        string     `json:"id"`
-	UserID    string     `json:"user_id"`
-	OrgID     string     `json:"org_id,omitempty"`
+	ID     string `json:"id"`
+	UserID string `json:"user_id"`
+	OrgID  string `json:"org_id,omitempty"`
+	// ParentID is the API token that created this one ("" = created by a
+	// session). The database deletes a token together with its parent.
+	ParentID  string     `json:"parent_token_id,omitempty"`
 	Name      string     `json:"name"`
 	TokenHash string     `json:"-"`
 	Scopes    []string   `json:"scopes"`

@@ -125,6 +125,8 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified      BOOLEAN NOT NULL 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled        BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret         TEXT NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS pending_totp_secret TEXT NOT NULL DEFAULT '';
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS parent_token_id TEXT REFERENCES tokens(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS tokens_parent_token_id ON tokens(parent_token_id);
 `
 
 // ── Users ─────────────────────────────────────────────────────────────────────
@@ -525,9 +527,9 @@ func (d *DB) DeletePackageVersion(packageID, version string) error {
 func (d *DB) CreateToken(t *models.Token) error {
 	scopes, _ := json.Marshal(t.Scopes)
 	_, err := d.conn.Exec(`
-		INSERT INTO tokens(id,user_id,org_id,name,token_hash,scopes,expires_at,created_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-		t.ID, t.UserID, nullStr(t.OrgID), t.Name, t.TokenHash, string(scopes), t.ExpiresAt, t.CreatedAt,
+		INSERT INTO tokens(id,user_id,org_id,parent_token_id,name,token_hash,scopes,expires_at,created_at)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		t.ID, t.UserID, nullStr(t.OrgID), nullStr(t.ParentID), t.Name, t.TokenHash, string(scopes), t.ExpiresAt, t.CreatedAt,
 	)
 	return err
 }
@@ -555,9 +557,18 @@ func (d *DB) GetTokenByHash(hash string) (*models.Token, error) {
 }
 
 func (d *DB) ListTokensForUser(userID string) ([]*models.Token, error) {
+	return d.listTokens(`WHERE user_id=$1`, userID)
+}
+
+// ListChildTokens returns the tokens that the API token parentID created.
+func (d *DB) ListChildTokens(userID, parentID string) ([]*models.Token, error) {
+	return d.listTokens(`WHERE user_id=$1 AND parent_token_id=$2`, userID, parentID)
+}
+
+func (d *DB) listTokens(where string, args ...any) ([]*models.Token, error) {
 	rows, err := d.conn.Query(`
-		SELECT id,user_id,org_id,name,token_hash,scopes,expires_at,last_used,created_at
-		FROM tokens WHERE user_id=$1 ORDER BY created_at DESC`, userID)
+		SELECT id,user_id,org_id,parent_token_id,name,token_hash,scopes,expires_at,last_used,created_at
+		FROM tokens `+where+` ORDER BY created_at DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -566,14 +577,13 @@ func (d *DB) ListTokensForUser(userID string) ([]*models.Token, error) {
 	for rows.Next() {
 		t := &models.Token{}
 		var scopesJSON string
-		var orgID sql.NullString
-		if err := rows.Scan(&t.ID, &t.UserID, &orgID, &t.Name, &t.TokenHash, &scopesJSON,
+		var orgID, parentID sql.NullString
+		if err := rows.Scan(&t.ID, &t.UserID, &orgID, &parentID, &t.Name, &t.TokenHash, &scopesJSON,
 			&t.ExpiresAt, &t.LastUsed, &t.CreatedAt); err != nil {
 			return nil, err
 		}
-		if orgID.Valid {
-			t.OrgID = orgID.String
-		}
+		t.OrgID = orgID.String
+		t.ParentID = parentID.String
 		json.Unmarshal([]byte(scopesJSON), &t.Scopes)
 		out = append(out, t)
 	}
@@ -583,6 +593,14 @@ func (d *DB) ListTokensForUser(userID string) ([]*models.Token, error) {
 func (d *DB) DeleteToken(id, userID string) error {
 	_, err := d.conn.Exec(
 		`DELETE FROM tokens WHERE id=$1 AND user_id=$2`, id, userID,
+	)
+	return err
+}
+
+// DeleteChildToken deletes token id only if the API token parentID created it.
+func (d *DB) DeleteChildToken(id, userID, parentID string) error {
+	_, err := d.conn.Exec(
+		`DELETE FROM tokens WHERE id=$1 AND user_id=$2 AND parent_token_id=$3`, id, userID, parentID,
 	)
 	return err
 }

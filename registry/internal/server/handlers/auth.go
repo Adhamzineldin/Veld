@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
@@ -389,6 +390,25 @@ type createTokenBody struct {
 	ExpDays int      `json:"expires_days"` // 0 = never
 }
 
+// requestedGrant turns the request body into the grant it asks for; the
+// status is the HTTP status to answer with when err is not nil.
+func requestedGrant(body createTokenBody, now time.Time) (serverauth.TokenGrant, int, error) {
+	scopes, err := serverauth.ParseScopes(body.Scopes)
+	if err != nil {
+		return serverauth.TokenGrant{}, http.StatusBadRequest, err
+	}
+	if body.ExpDays < 0 {
+		return serverauth.TokenGrant{}, http.StatusBadRequest, errors.New("expires_days cannot be negative")
+	}
+	grant := serverauth.TokenGrant{Scopes: scopes, OrgID: body.OrgID}
+	if body.ExpDays > 0 {
+		// PostgreSQL keeps microseconds; round so the response shows what is stored.
+		exp := now.AddDate(0, 0, body.ExpDays).Truncate(time.Microsecond)
+		grant.ExpiresAt = &exp
+	}
+	return grant, 0, nil
+}
+
 func scopeNames(scopes []serverauth.Scope) []string {
 	names := make([]string, len(scopes))
 	for i, s := range scopes {
@@ -397,8 +417,9 @@ func scopeNames(scopes []serverauth.Scope) []string {
 	return names
 }
 
-// CreateToken handles POST /api/v1/tokens. The route is session-only, so an
-// API token can never mint another token (F-REG-03).
+// CreateToken handles POST /api/v1/tokens. A session may create any token its
+// user may hold; an admin-scoped API token only one no stronger than itself,
+// which is deleted together with it (F-REG-03, auth.LimitToParent).
 func (h *AuthHandler) CreateToken(w http.ResponseWriter, r *http.Request) {
 	u := serverauth.GetUser(r)
 	if u == nil {
@@ -414,17 +435,19 @@ func (h *AuthHandler) CreateToken(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "name is required", http.StatusBadRequest)
 		return
 	}
-	scopes, err := serverauth.ParseScopes(body.Scopes)
+	now := time.Now().UTC()
+	grant, status, err := requestedGrant(body, now)
 	if err != nil {
-		jsonError(w, err.Error(), http.StatusBadRequest)
+		jsonError(w, err.Error(), status)
 		return
 	}
-	if body.ExpDays < 0 {
-		jsonError(w, "expires_days cannot be negative", http.StatusBadRequest)
+	parent := serverauth.GetToken(r)
+	if grant, err = serverauth.LimitToParent(parent, grant); err != nil {
+		jsonError(w, err.Error(), http.StatusForbidden)
 		return
 	}
-	if body.OrgID != "" {
-		member, err := h.DB.GetOrgMember(body.OrgID, u.ID)
+	if grant.OrgID != "" {
+		member, err := h.DB.GetOrgMember(grant.OrgID, u.ID)
 		if err != nil {
 			jsonError(w, "server error", http.StatusInternalServerError)
 			return
@@ -441,19 +464,18 @@ func (h *AuthHandler) CreateToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	now := time.Now().UTC()
 	tok := &models.Token{
 		ID:        serverauth.GenerateID(),
 		UserID:    u.ID,
-		OrgID:     body.OrgID,
+		OrgID:     grant.OrgID,
 		Name:      body.Name,
 		TokenHash: hash,
-		Scopes:    scopeNames(scopes),
+		Scopes:    scopeNames(grant.Scopes),
+		ExpiresAt: grant.ExpiresAt,
 		CreatedAt: now,
 	}
-	if body.ExpDays > 0 {
-		exp := now.AddDate(0, 0, body.ExpDays)
-		tok.ExpiresAt = &exp
+	if parent != nil {
+		tok.ParentID = parent.ID
 	}
 
 	if err := h.DB.CreateToken(tok); err != nil {
@@ -471,7 +493,13 @@ func (h *AuthHandler) ListTokens(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	tokens, err := h.DB.ListTokensForUser(u.ID)
+	var tokens []*models.Token
+	var err error
+	if parent := serverauth.GetToken(r); parent != nil {
+		tokens, err = h.DB.ListChildTokens(u.ID, parent.ID)
+	} else {
+		tokens, err = h.DB.ListTokensForUser(u.ID)
+	}
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
@@ -490,7 +518,13 @@ func (h *AuthHandler) DeleteToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if err := h.DB.DeleteToken(id, u.ID); err != nil {
+	var err error
+	if parent := serverauth.GetToken(r); parent != nil {
+		err = h.DB.DeleteChildToken(id, u.ID, parent.ID)
+	} else {
+		err = h.DB.DeleteToken(id, u.ID)
+	}
+	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}

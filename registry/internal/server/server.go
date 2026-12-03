@@ -117,10 +117,12 @@ func (s *Server) registerRoutes() {
 		{"DELETE /api/v1/auth/totp", &sessionOnly, authH.DisableTOTP},
 		{"POST /api/v1/auth/resend-verification", &sessionOnly, authH.ResendVerification},
 
-		// Tokens: only an interactive login manages tokens (F-REG-03)
-		{"GET /api/v1/tokens", &sessionOnly, authH.ListTokens},
-		{"POST /api/v1/tokens", &sessionOnly, authH.CreateToken},
-		{"DELETE /api/v1/tokens/{id}", &sessionOnly, authH.DeleteToken},
+		// Tokens (F-REG-03): a session manages all of its user's tokens; an
+		// admin-scoped API token only creates tokens no stronger than itself,
+		// and lists and deletes only the ones it created (auth.LimitToParent).
+		{"GET /api/v1/tokens", &adminScope, authH.ListTokens},
+		{"POST /api/v1/tokens", &adminScope, authH.CreateToken},
+		{"DELETE /api/v1/tokens/{id}", &adminScope, authH.DeleteToken},
 
 		// Stats
 		{"GET /api/v1/stats", nil, authH.Stats},
