@@ -134,6 +134,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret         TEXT NOT NULL DEF
 ALTER TABLE users ADD COLUMN IF NOT EXISTS pending_totp_secret TEXT NOT NULL DEFAULT '';
 ALTER TABLE tokens ADD COLUMN IF NOT EXISTS parent_token_id TEXT REFERENCES tokens(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS tokens_parent_token_id ON tokens(parent_token_id);
+ALTER TABLE package_versions ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
 `
 
 // ── Users ─────────────────────────────────────────────────────────────────────
@@ -370,8 +371,8 @@ func (d *DB) CreatePackage(p *models.Package) error {
 
 const packageSelectCols = `
 	SELECT p.id, p.org_id, o.name, p.name, p.description, p.visibility, p.created_by, p.created_at,
-	       COALESCE((SELECT v.version FROM package_versions v WHERE v.package_id=p.id ORDER BY v.published_at DESC LIMIT 1),''),
-	       COALESCE((SELECT COUNT(*) FROM package_versions v WHERE v.package_id=p.id),0)
+	       COALESCE((SELECT v.version FROM package_versions v WHERE v.package_id=p.id AND v.deleted_at IS NULL ORDER BY v.published_at DESC LIMIT 1),''),
+	       COALESCE((SELECT COUNT(*) FROM package_versions v WHERE v.package_id=p.id AND v.deleted_at IS NULL),0)
 	FROM packages p JOIN orgs o ON p.org_id=o.id`
 
 func scanPackage(row *sql.Row) (*models.Package, error) {
@@ -472,14 +473,14 @@ func (d *DB) CreatePackageVersion(v *models.PackageVersion) error {
 }
 
 const versionSelectCols = `
-	SELECT id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,deprecated,published_by,published_at
+	SELECT id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,deprecated,published_by,published_at,deleted_at
 	FROM package_versions`
 
 func scanVersion(row *sql.Row) (*models.PackageVersion, error) {
 	pv := &models.PackageVersion{}
 	var dep sql.NullString
 	err := row.Scan(&pv.ID, &pv.PackageID, &pv.Version, &pv.TarballKey, &pv.TarballSHA,
-		&pv.TarballSize, &pv.Manifest, &dep, &pv.PublishedBy, &pv.PublishedAt)
+		&pv.TarballSize, &pv.Manifest, &dep, &pv.PublishedBy, &pv.PublishedAt, &pv.DeletedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -500,7 +501,7 @@ func (d *DB) GetPackageVersion(packageID, version string) (*models.PackageVersio
 
 func (d *DB) ListPackageVersions(packageID string) ([]*models.PackageVersion, error) {
 	rows, err := d.conn.Query(
-		versionSelectCols+` WHERE package_id=$1 ORDER BY published_at DESC`, packageID,
+		versionSelectCols+` WHERE package_id=$1 AND deleted_at IS NULL ORDER BY published_at DESC`, packageID,
 	)
 	if err != nil {
 		return nil, err
@@ -511,7 +512,7 @@ func (d *DB) ListPackageVersions(packageID string) ([]*models.PackageVersion, er
 		pv := &models.PackageVersion{}
 		var dep sql.NullString
 		if err := rows.Scan(&pv.ID, &pv.PackageID, &pv.Version, &pv.TarballKey, &pv.TarballSHA,
-			&pv.TarballSize, &pv.Manifest, &dep, &pv.PublishedBy, &pv.PublishedAt); err != nil {
+			&pv.TarballSize, &pv.Manifest, &dep, &pv.PublishedBy, &pv.PublishedAt, &pv.DeletedAt); err != nil {
 			return nil, err
 		}
 		if dep.Valid {
@@ -530,9 +531,13 @@ func (d *DB) DeprecatePackageVersion(packageID, version, message string) error {
 	return err
 }
 
+// DeletePackageVersion marks a version deleted. The row stays as a tombstone:
+// UNIQUE (package_id, version) then refuses any later publish of the same
+// number, so a lockfile's sha256 for it can never match different bytes.
 func (d *DB) DeletePackageVersion(packageID, version string) error {
 	_, err := d.conn.Exec(
-		`DELETE FROM package_versions WHERE package_id=$1 AND version=$2`, packageID, version,
+		`UPDATE package_versions SET deleted_at = NOW()
+		 WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL`, packageID, version,
 	)
 	return err
 }
@@ -644,7 +649,7 @@ func (d *DB) GetStats() (Stats, error) {
 	d.conn.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&s.Users)
 	d.conn.QueryRow(`SELECT COUNT(*) FROM orgs`).Scan(&s.Orgs)
 	d.conn.QueryRow(`SELECT COUNT(*) FROM packages`).Scan(&s.Packages)
-	d.conn.QueryRow(`SELECT COUNT(*) FROM package_versions`).Scan(&s.Versions)
+	d.conn.QueryRow(`SELECT COUNT(*) FROM package_versions WHERE deleted_at IS NULL`).Scan(&s.Versions)
 	return s, nil
 }
 

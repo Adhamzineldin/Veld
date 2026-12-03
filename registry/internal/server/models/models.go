@@ -63,6 +63,9 @@ type PackageVersion struct {
 	TarballSize int64  `json:"tarball_size"`
 	Manifest    string `json:"manifest"` // raw JSON of veld.config.json
 	Deprecated  string `json:"deprecated,omitempty"`
+	// DeletedAt is set when the version was deleted. The row stays as a
+	// tombstone so the version number can never be published again.
+	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 	// Dependencies is the package's own `[dependencies]` (name -> semver range), derived
 	// from Manifest so clients can resolve a graph without downloading.
 	Dependencies map[string]string `json:"dependencies"`

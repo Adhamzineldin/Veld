@@ -169,7 +169,11 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if existing != nil {
-		jsonError(w, fmt.Sprintf("version %s already published", manifest.Version), http.StatusConflict)
+		msg := fmt.Sprintf("version %s already published", manifest.Version)
+		if existing.DeletedAt != nil {
+			msg = fmt.Sprintf("version %s was published and deleted; version numbers are never reused", manifest.Version)
+		}
+		jsonError(w, msg, http.StatusConflict)
 		return
 	}
 
@@ -243,9 +247,17 @@ func (h *PackageHandler) Download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ver, _ := h.DB.GetPackageVersion(pkg.ID, r.PathValue("version"))
+	ver, err := h.DB.GetPackageVersion(pkg.ID, r.PathValue("version"))
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
 	if ver == nil {
 		jsonError(w, "version not found", http.StatusNotFound)
+		return
+	}
+	if ver.DeletedAt != nil {
+		jsonError(w, "version was deleted", http.StatusGone)
 		return
 	}
 
@@ -320,10 +332,23 @@ func (h *PackageHandler) DeleteVersion(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "not found", http.StatusNotFound)
 		return
 	}
-	ver, _ := h.DB.GetPackageVersion(pkg.ID, r.PathValue("version"))
-	if ver != nil {
-		h.Storage.Delete(ver.TarballKey)
-		h.DB.DeletePackageVersion(pkg.ID, r.PathValue("version"))
+	ver, err := h.DB.GetPackageVersion(pkg.ID, r.PathValue("version"))
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
+	if ver == nil || ver.DeletedAt != nil {
+		jsonError(w, "version not found", http.StatusNotFound)
+		return
+	}
+	// Tombstone first: once the row is marked, nothing serves the file, so a
+	// failed file removal only leaves an orphan on disk, never a broken version.
+	if err := h.DB.DeletePackageVersion(pkg.ID, ver.Version); err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
+	if err := h.Storage.Delete(ver.TarballKey); err != nil {
+		log.Printf("delete: version %s is deleted but its file %s was not removed: %v", ver.Version, ver.TarballKey, err)
 	}
 	jsonNoContent(w)
 }
