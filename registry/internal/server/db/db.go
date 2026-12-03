@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
@@ -402,19 +401,17 @@ func (d *DB) GetPackageByID(id string) (*models.Package, error) {
 	))
 }
 
-func (d *DB) ListPackages(search string, visibilities []string) ([]*models.Package, error) {
-	// Build $N placeholders for IN clause
-	placeholders := make([]string, len(visibilities))
-	args := make([]interface{}, len(visibilities))
-	for i, v := range visibilities {
-		placeholders[i] = fmt.Sprintf("$%d", i+1)
-		args[i] = v
-	}
-	q := packageSelectCols + ` WHERE p.visibility IN (` + strings.Join(placeholders, ",") + `)`
-
+// ListPackages returns the packages a viewer may see: every public package,
+// plus the private packages of organizations userID belongs to ("" = an
+// anonymous viewer, public only), limited to orgID when the viewer uses an
+// org-bound token.
+func (d *DB) ListPackages(search, userID, orgID string) ([]*models.Package, error) {
+	q := packageSelectCols + ` WHERE (p.visibility = 'public' OR (
+		$1 <> '' AND EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = $1)
+		AND ($2 = '' OR p.org_id = $2)))`
+	args := []interface{}{userID, orgID}
 	if search != "" {
-		n := len(args) + 1
-		q += fmt.Sprintf(` AND (p.name ILIKE $%d OR o.name ILIKE $%d OR p.description ILIKE $%d)`, n, n, n)
+		q += ` AND (p.name ILIKE $3 OR o.name ILIKE $3 OR p.description ILIKE $3)`
 		args = append(args, "%"+search+"%")
 	}
 	q += ` ORDER BY p.created_at DESC LIMIT 100`

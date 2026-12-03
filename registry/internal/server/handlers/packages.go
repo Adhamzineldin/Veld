@@ -23,15 +23,9 @@ type PackageHandler struct {
 
 // ListPackages handles GET /api/v1/packages
 func (h *PackageHandler) ListPackages(w http.ResponseWriter, r *http.Request) {
-	u := serverauth.GetUser(r)
 	search := r.URL.Query().Get("q")
-
-	vis := []string{"public"}
-	if u != nil {
-		vis = []string{"public", "private"}
-	}
-
-	pkgs, err := h.DB.ListPackages(search, vis)
+	userID, orgID := packageViewer(r)
+	pkgs, err := h.DB.ListPackages(search, userID, orgID)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
@@ -44,27 +38,9 @@ func (h *PackageHandler) ListPackages(w http.ResponseWriter, r *http.Request) {
 
 // GetPackage handles GET /api/v1/packages/{org}/{name}
 func (h *PackageHandler) GetPackage(w http.ResponseWriter, r *http.Request) {
-	org, err := h.DB.GetOrgByName(r.PathValue("org"))
-	if err != nil || org == nil {
-		jsonError(w, "not found", http.StatusNotFound)
+	_, pkg, ok := h.visiblePackage(w, r)
+	if !ok {
 		return
-	}
-	pkg, err := h.DB.GetPackage(org.ID, r.PathValue("name"))
-	if err != nil || pkg == nil {
-		jsonError(w, "not found", http.StatusNotFound)
-		return
-	}
-	if pkg.Visibility == "private" {
-		u := serverauth.GetUser(r)
-		if u == nil {
-			jsonError(w, "not found", http.StatusNotFound)
-			return
-		}
-		m, _ := h.DB.GetOrgMember(org.ID, u.ID)
-		if m == nil {
-			jsonError(w, "not found", http.StatusNotFound)
-			return
-		}
 	}
 	versions, _ := h.DB.ListPackageVersions(pkg.ID)
 	if versions == nil {
@@ -79,14 +55,8 @@ func (h *PackageHandler) GetPackage(w http.ResponseWriter, r *http.Request) {
 
 // ListVersions handles GET /api/v1/packages/{org}/{name}/versions
 func (h *PackageHandler) ListVersions(w http.ResponseWriter, r *http.Request) {
-	org, _ := h.DB.GetOrgByName(r.PathValue("org"))
-	if org == nil {
-		jsonError(w, "not found", http.StatusNotFound)
-		return
-	}
-	pkg, _ := h.DB.GetPackage(org.ID, r.PathValue("name"))
-	if pkg == nil {
-		jsonError(w, "not found", http.StatusNotFound)
+	_, pkg, ok := h.visiblePackage(w, r)
+	if !ok {
 		return
 	}
 	versions, _ := h.DB.ListPackageVersions(pkg.ID)
@@ -246,27 +216,9 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 
 // Download handles GET /api/v1/packages/{org}/{name}/{version}/download
 func (h *PackageHandler) Download(w http.ResponseWriter, r *http.Request) {
-	org, _ := h.DB.GetOrgByName(r.PathValue("org"))
-	if org == nil {
-		jsonError(w, "not found", http.StatusNotFound)
+	_, pkg, ok := h.visiblePackage(w, r)
+	if !ok {
 		return
-	}
-	pkg, _ := h.DB.GetPackage(org.ID, r.PathValue("name"))
-	if pkg == nil {
-		jsonError(w, "not found", http.StatusNotFound)
-		return
-	}
-	if pkg.Visibility == "private" {
-		u := serverauth.GetUser(r)
-		if u == nil {
-			jsonError(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		m, _ := h.DB.GetOrgMember(org.ID, u.ID)
-		if m == nil {
-			jsonError(w, "forbidden", http.StatusForbidden)
-			return
-		}
 	}
 
 	ver, _ := h.DB.GetPackageVersion(pkg.ID, r.PathValue("version"))
