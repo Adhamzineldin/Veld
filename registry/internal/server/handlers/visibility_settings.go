@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/db"
 )
 
 // visibilityPublic and visibilityPrivate are the two visibilities a package
@@ -58,7 +59,8 @@ func (h *OrgHandler) UpdateOrg(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, `default_visibility must be "public" or "private"`, http.StatusBadRequest)
 		return
 	}
-	if err := h.DB.SetOrgDefaultVisibility(org.ID, *body.DefaultVisibility); err != nil {
+	ev := db.AuditEntry{ActorID: u.ID, IP: clientIP(r), Target: org.Name}
+	if err := h.DB.SetOrgDefaultVisibility(org.ID, *body.DefaultVisibility, ev); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}

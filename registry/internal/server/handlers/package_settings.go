@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/db"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
 )
 
@@ -57,7 +59,9 @@ func (h *PackageHandler) SetVisibility(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, `visibility must be "public" or "private"`, http.StatusBadRequest)
 		return
 	}
-	if err := h.DB.SetPackageVisibility(pkg.ID, *body.Visibility); err != nil {
+	ev := db.AuditEntry{ActorID: u.ID, OrgID: org.ID, IP: clientIP(r),
+		Target: fmt.Sprintf("@%s/%s", org.Name, pkg.Name)}
+	if err := h.DB.SetPackageVisibility(pkg.ID, *body.Visibility, ev); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}

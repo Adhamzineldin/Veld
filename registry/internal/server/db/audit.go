@@ -22,6 +22,8 @@ const (
 	ActionVersionDeprecate = "version.deprecate"
 	ActionTOTPEnable       = "totp.enable"
 	ActionTOTPDisable      = "totp.disable"
+	ActionPackageVisible   = "package.visibility"
+	ActionOrgDefaultVis    = "org.default_visibility"
 )
 
 // AuditEntry is what a caller asks the database to record. The database layer
