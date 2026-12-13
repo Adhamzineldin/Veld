@@ -79,9 +79,19 @@ func DefaultLimits() Limits {
 	return Limits{UploadBytes: 5 << 20, UnpackedBytes: 20 << 20, Files: 1000}
 }
 
-// Valid reports whether every limit is positive.
+// The most a configured limit may be. The publish path adds a few bytes to a
+// byte limit, so a limit near MaxInt64 would overflow; 1 TiB and 1,048,576
+// files are far above any real package.
+const (
+	MaxLimitBytes int64 = 1 << 40
+	MaxLimitFiles       = 1 << 20
+)
+
+// Valid reports whether every limit is positive and at most the cap.
 func (l Limits) Valid() bool {
-	return l.UploadBytes > 0 && l.UnpackedBytes > 0 && l.Files > 0
+	return l.UploadBytes > 0 && l.UploadBytes <= MaxLimitBytes &&
+		l.UnpackedBytes > 0 && l.UnpackedBytes <= MaxLimitBytes &&
+		l.Files > 0 && l.Files <= MaxLimitFiles
 }
 
 // ValidatePackage treats the tarball as opaque except for the v2 manifest: it

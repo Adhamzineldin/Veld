@@ -48,6 +48,9 @@ func withDefaultLimits(l handlers.Limits) (handlers.Limits, error) {
 	if l.Files == 0 {
 		l.Files = def.Files
 	}
+	if !l.Valid() {
+		return l, fmt.Errorf("package limits must be at most %d bytes and %d files", handlers.MaxLimitBytes, handlers.MaxLimitFiles)
+	}
 	return l, nil
 }
 
