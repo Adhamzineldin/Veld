@@ -36,6 +36,8 @@ See `registry.config.example.json`.
 | Largest upload | `--max-upload-bytes` | `MAX_UPLOAD_BYTES` | `max_upload_bytes` | `5242880` (5 MB) |
 | Largest unpacked package | `--max-unpacked-bytes` | `MAX_UNPACKED_BYTES` | `max_unpacked_bytes` | `20971520` (20 MB) |
 | Most files per package | `--max-package-files` | `MAX_PACKAGE_FILES` | `max_package_files` | `1000` |
+
+Each limit must be positive and at most 1 TiB (bytes) or 1,048,576 (files); the server refuses to start otherwise.
 | Storage quota per organization (0 = none) | `--org-quota-bytes` | `ORG_QUOTA_BYTES` | `org_quota_bytes` | `1073741824` (1 GB) |
 | Who may register | `--registration` | `REGISTRATION_MODE` | `registration` | `closed` (`open`, `domain` or `closed`) |
 | Email domains for `domain` registration | `--registration-domains` | `REGISTRATION_DOMAINS` | `registration_domains` | none (comma-separated; required in `domain` mode) |
