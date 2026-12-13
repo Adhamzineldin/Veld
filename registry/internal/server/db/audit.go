@@ -78,14 +78,12 @@ func (d *DB) inTx(fn func(tx *sql.Tx) error) (err error) {
 	return tx.Commit()
 }
 
-// auditPageMax bounds one page of ListAuditEvents; callers clamp limit to it.
-const auditPageMax = 200
-
-// ListAuditEvents returns up to limit events of one org, newest first. before
-// is the id of the last event of the previous page (0 for the first page).
+// ListAuditEvents returns up to limit events of one org, newest first. The caller
+// bounds limit. before is the id of the last event of the previous page (0 for
+// the first page).
 func (d *DB) ListAuditEvents(orgID string, before int64, limit int) ([]*models.AuditEvent, error) {
-	if limit < 1 || limit > auditPageMax {
-		return nil, fmt.Errorf("audit page limit %d out of range", limit)
+	if limit < 1 {
+		return nil, fmt.Errorf("audit page limit %d must be at least 1", limit)
 	}
 	rows, err := d.conn.Query(`
 		SELECT e.id, e.created_at, e.actor_id, COALESCE(u.username,''), e.action, e.target, e.ip, e.detail::text

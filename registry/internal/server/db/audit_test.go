@@ -102,7 +102,4 @@ func TestListAuditEventsPagesNewestFirst(t *testing.T) {
 	if _, err := d.ListAuditEvents("o1", 0, 0); err == nil {
 		t.Fatal("limit 0 accepted")
 	}
-	if _, err := d.ListAuditEvents("o1", 0, 201); err == nil {
-		t.Fatal("limit 201 accepted")
-	}
 }

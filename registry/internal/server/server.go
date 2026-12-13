@@ -102,6 +102,7 @@ func (s *Server) Close() { s.db.Close() }
 func (s *Server) registerRoutes() {
 	authH := &handlers.AuthHandler{DB: s.db, JWTSecret: s.cfg.JWTSecret, Email: s.cfg.Email, BaseURL: s.cfg.BaseURL}
 	orgH := &handlers.OrgHandler{DB: s.db}
+	auditH := &handlers.AuditHandler{DB: s.db}
 	pkgH := &handlers.PackageHandler{DB: s.db, Storage: s.store}
 	webH := &handlers.WebHandler{}
 
@@ -149,6 +150,7 @@ func (s *Server) registerRoutes() {
 		{"GET /api/v1/orgs", &public, orgH.ListOrgs},
 		{"POST /api/v1/orgs", &adminScope, orgH.CreateOrg},
 		{"GET /api/v1/orgs/{org}", &public, orgH.GetOrg},
+		{"GET /api/v1/orgs/{org}/audit", &adminScope, auditH.List},
 		{"POST /api/v1/orgs/{org}/members", &adminScope, orgH.AddMember},
 		{"DELETE /api/v1/orgs/{org}/members/{username}", &adminScope, orgH.RemoveMember},
 
