@@ -186,3 +186,16 @@ func countAction(rows []auditRow, action string) int {
 	}
 	return n
 }
+
+// A non-owner gets the same refusal whether the username exists or not, so the
+// endpoint cannot be used to find out which accounts exist.
+func TestNonOwnerCannotProbeUsernames(t *testing.T) {
+	e, s := setupAcme(t)
+	for _, caller := range []string{"bob", "carol", "dave"} {
+		for _, target := range []string{"nobody", "dave", "carol"} {
+			if status := transferTo(t, e, s[caller].Token, target); status != http.StatusForbidden {
+				t.Fatalf("%s to %s: status %d, want 403", caller, target, status)
+			}
+		}
+	}
+}

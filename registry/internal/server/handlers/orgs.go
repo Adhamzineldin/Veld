@@ -145,25 +145,60 @@ func (h *OrgHandler) RemoveMember(w http.ResponseWriter, r *http.Request) {
 // credential must be allowed on, and the user named username. It answers the
 // error itself and returns ok=false when the request must stop.
 func (h *OrgHandler) orgAndTarget(w http.ResponseWriter, r *http.Request, username string) (*models.Org, *models.User, bool) {
-	org, err := h.DB.GetOrgByName(r.PathValue("org"))
-	if err != nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
+	org, ok := h.orgFor(w, r)
+	if !ok {
 		return nil, nil, false
 	}
-	if org == nil || !serverauth.TokenAllowsOrg(r, org.ID) {
-		jsonError(w, "org not found", http.StatusNotFound)
-		return nil, nil, false
-	}
-	target, err := h.DB.GetUserByUsername(username)
-	if err != nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
-		return nil, nil, false
-	}
-	if target == nil {
-		jsonError(w, "user not found", http.StatusNotFound)
+	target, ok := h.targetUser(w, username)
+	if !ok {
 		return nil, nil, false
 	}
 	return org, target, true
+}
+
+// orgFor resolves the org named in the path, which the caller's credential
+// must be allowed on. It answers the error itself and returns ok=false when
+// the request must stop.
+func (h *OrgHandler) orgFor(w http.ResponseWriter, r *http.Request) (*models.Org, bool) {
+	org, err := h.DB.GetOrgByName(r.PathValue("org"))
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return nil, false
+	}
+	if org == nil || !serverauth.TokenAllowsOrg(r, org.ID) {
+		jsonError(w, "org not found", http.StatusNotFound)
+		return nil, false
+	}
+	return org, true
+}
+
+// targetUser resolves the user named username. It answers the error itself
+// and returns ok=false when the request must stop.
+func (h *OrgHandler) targetUser(w http.ResponseWriter, username string) (*models.User, bool) {
+	target, err := h.DB.GetUserByUsername(username)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return nil, false
+	}
+	if target == nil {
+		jsonError(w, "user not found", http.StatusNotFound)
+		return nil, false
+	}
+	return target, true
+}
+
+// isOwner answers 403 and returns false unless userID is an owner of orgID.
+func (h *OrgHandler) isOwner(w http.ResponseWriter, orgID, userID string) bool {
+	m, err := h.DB.GetOrgMember(orgID, userID)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return false
+	}
+	if m == nil || !serverauth.Role(m.Role).AtLeast(serverauth.RoleOwner) {
+		jsonError(w, serverauth.ErrTransferForbidden.Error(), http.StatusForbidden)
+		return false
+	}
+	return true
 }
 
 // changeMember checks a membership change against auth.MembershipChange and
@@ -238,7 +273,16 @@ func (h *OrgHandler) Transfer(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "username is required", http.StatusBadRequest)
 		return
 	}
-	org, target, ok := h.orgAndTarget(w, r, body.Username)
+	org, ok := h.orgFor(w, r)
+	if !ok {
+		return
+	}
+	// The owner check comes before the target lookup, so a caller who is not
+	// an owner cannot tell an unknown username from a known one.
+	if !h.isOwner(w, org.ID, u.ID) {
+		return
+	}
+	target, ok := h.targetUser(w, body.Username)
 	if !ok {
 		return
 	}
