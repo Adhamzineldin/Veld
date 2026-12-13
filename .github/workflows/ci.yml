@@ -238,7 +238,7 @@ jobs:
         working-directory: registry
         # Fails the job on any reachable vulnerability. The Go toolchain comes from
         # registry/go.mod, which pins a patched release.
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: Registry client unit tests
         run: cargo test -p veld-registry-client
       - name: Registry end-to-end test (real registry and PostgreSQL)
