@@ -56,12 +56,24 @@ func (e *Env) Do(method, path, token string, body any) (Response, error) {
 }
 
 // PostPackage uploads a publish request: the manifest JSON and the tarball.
+// PostPackage uploads a publish request: the manifest JSON and the tarball.
 func (e *Env) PostPackage(token, org, name, version string, tarball []byte) (Response, error) {
+	return e.PostPackageWithFields(token, org, name, version, tarball, nil)
+}
+
+// PostPackageWithFields is PostPackage with extra form fields, such as the
+// publish tool's "check" result.
+func (e *Env) PostPackageWithFields(token, org, name, version string, tarball []byte, fields map[string]string) (Response, error) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	manifest := fmt.Sprintf(`{"org":%q,"name":%q,"version":%q}`, org, name, version)
 	if err := mw.WriteField("manifest", manifest); err != nil {
 		return Response{}, err
+	}
+	for k, v := range fields {
+		if err := mw.WriteField(k, v); err != nil {
+			return Response{}, err
+		}
 	}
 	fw, err := mw.CreateFormFile("tarball", "package.tar.gz")
 	if err != nil {

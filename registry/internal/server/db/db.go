@@ -440,7 +440,8 @@ func (d *DB) CountPackages() (int, error) {
 
 // ── Package Versions ──────────────────────────────────────────────────────────
 
-// CreatePackageVersion stores a new version with its service metadata.
+// CreatePackageVersion stores a new version with its service metadata and
+// its check result.
 func (d *DB) CreatePackageVersion(v *models.PackageVersion) error {
 	consumes := v.Consumes
 	if consumes == nil {
@@ -450,21 +451,35 @@ func (d *DB) CreatePackageVersion(v *models.PackageVersion) error {
 	if err != nil {
 		return err
 	}
+	signatures := v.Signatures
+	if signatures == nil {
+		signatures = map[string]string{}
+	}
+	signaturesJSON, err := json.Marshal(signatures)
+	if err != nil {
+		return err
+	}
 	kind := v.Kind
 	if kind == "" {
 		kind = models.KindUnknown
 	}
+	checkStatus := v.CheckStatus
+	if checkStatus == "" {
+		checkStatus = models.CheckNotChecked
+	}
 	_, err = d.conn.Exec(`
-		INSERT INTO package_versions(id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,published_by,published_at,kind,consumes)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+		INSERT INTO package_versions(id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,published_by,published_at,
+			kind,consumes,check_status,check_breaking,check_previous,signatures)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		v.ID, v.PackageID, v.Version, v.TarballKey, v.TarballSHA,
-		v.TarballSize, v.Manifest, v.PublishedBy, v.PublishedAt, kind, string(consumesJSON),
+		v.TarballSize, v.Manifest, v.PublishedBy, v.PublishedAt,
+		kind, string(consumesJSON), checkStatus, v.CheckBreaking, v.CheckPrevious, string(signaturesJSON),
 	)
 	return err
 }
 
 const versionSelectCols = `
-	SELECT id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,deprecated,published_by,published_at,deleted_at,yanked_at,yank_reason,sunset_at,kind,consumes
+	SELECT id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,deprecated,published_by,published_at,deleted_at,yanked_at,yank_reason,sunset_at,kind,consumes,check_status,check_breaking,check_previous,signatures
 	FROM package_versions`
 
 // rowScanner is the part of *sql.Row and *sql.Rows that scanVersionRow reads.
@@ -476,10 +491,11 @@ type rowScanner interface {
 func scanVersionRow(s rowScanner) (*models.PackageVersion, error) {
 	pv := &models.PackageVersion{}
 	var dep sql.NullString
-	var consumes string
+	var consumes, signatures string
 	err := s.Scan(&pv.ID, &pv.PackageID, &pv.Version, &pv.TarballKey, &pv.TarballSHA,
 		&pv.TarballSize, &pv.Manifest, &dep, &pv.PublishedBy, &pv.PublishedAt, &pv.DeletedAt,
-		&pv.YankedAt, &pv.YankReason, &pv.SunsetAt, &pv.Kind, &consumes)
+		&pv.YankedAt, &pv.YankReason, &pv.SunsetAt, &pv.Kind, &consumes,
+		&pv.CheckStatus, &pv.CheckBreaking, &pv.CheckPrevious, &signatures)
 	if err != nil {
 		return nil, err
 	}
@@ -488,6 +504,9 @@ func scanVersionRow(s rowScanner) (*models.PackageVersion, error) {
 	}
 	if err := json.Unmarshal([]byte(consumes), &pv.Consumes); err != nil {
 		return nil, fmt.Errorf("stored consumes of %s@%s: %w", pv.PackageID, pv.Version, err)
+	}
+	if err := json.Unmarshal([]byte(signatures), &pv.Signatures); err != nil {
+		return nil, fmt.Errorf("stored signatures of %s@%s: %w", pv.PackageID, pv.Version, err)
 	}
 	return pv, nil
 }

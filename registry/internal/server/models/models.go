@@ -80,6 +80,15 @@ type PackageVersion struct {
 	// and KindUnknown otherwise. Consumes lists the services a service calls.
 	Kind     string   `json:"kind"`
 	Consumes []string `json:"consumes,omitempty"`
+	// CheckStatus is the registry's verdict on the version's breaking-change
+	// check: not_checked, passed, breaking (a breaking change with a major
+	// bump), or bump_required (a breaking change without one). CheckPrevious is
+	// the version the check compared against. Signatures are the per-operation
+	// signatures the publish tool sent; the registry stores them verbatim.
+	CheckStatus   string            `json:"check_status"`
+	CheckBreaking bool              `json:"check_breaking"`
+	CheckPrevious string            `json:"check_previous,omitempty"`
+	Signatures    map[string]string `json:"signatures,omitempty"`
 	// Dependencies is the package's own `[dependencies]` (name -> semver range), derived
 	// from Manifest so clients can resolve a graph without downloading.
 	Dependencies map[string]string `json:"dependencies"`
@@ -238,4 +247,12 @@ func atoi(s string) int {
 const (
 	KindUnknown = "unknown" // no [service] table in the manifest
 	KindService = "service"
+)
+
+// Check states of a version (PackageVersion.CheckStatus).
+const (
+	CheckNotChecked   = "not_checked"   // no check was sent, or the package is not a service
+	CheckPassed       = "passed"        // the check found no breaking change
+	CheckBreaking     = "breaking"      // a breaking change, with a major version bump
+	CheckBumpRequired = "bump_required" // a breaking change without a major version bump
 )

@@ -86,7 +86,10 @@ func Database(t *testing.T) *Env {
 
 // Start runs the registry server on the test database and serves it over
 // HTTP until the test ends.
-func (e *Env) Start() {
+func (e *Env) Start() { e.StartWith(nil) }
+
+// StartWith is Start with the server configuration adjusted by mutate.
+func (e *Env) StartWith(mutate func(*server.Config)) {
 	e.t.Helper()
 	dir, err := os.MkdirTemp("", "veld-storage-")
 	if err != nil {
@@ -94,12 +97,16 @@ func (e *Env) Start() {
 	}
 	e.storage = dir
 	e.t.Cleanup(func() { removeEventually(e.t, dir) })
-	srv, err := server.New(server.Config{
+	cfg := server.Config{
 		DSN:         e.testDSN,
 		StoragePath: e.storage,
 		JWTSecret:   JWTSecret,
 		BaseURL:     "http://registry.test",
-	})
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	srv, err := server.New(cfg)
 	if err != nil {
 		e.t.Fatalf("start registry: %v", err)
 	}

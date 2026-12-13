@@ -79,6 +79,21 @@ valid, not the service itself, and listed once (otherwise publish answers 422). 
 listing entry has `kind` (`service`, or `unknown` when there is no `[service]` table) and
 `consumes`. Versions published before this metadata existed read as `unknown`.
 
+## Breaking-change check on publish
+
+A service publish may carry a `check` form field, the result of `veld diff` against the last
+published contract: `{"breaking": true, "signatures": {"Users.get": "<signature>"}}`.
+The registry stores the verdict and the signatures verbatim; it never computes them.
+
+- Only a service (a package with a `[service]` table) is checked. Any other package, and a
+  publish with no `check`, is `not_checked`.
+- `check_status` is `passed`, `breaking` (a breaking change with a major version bump), or
+  `bump_required` (a breaking change without one). The publish response carries `check_status`
+  and, for `bump_required`, a `warnings` list.
+- `bump_required` is only a warning while `VERSION_CHECK_ENFORCE` is off. When it is on, the
+  publish answers 422 and stores nothing.
+- Versions published before the check existed read as `not_checked`.
+
 ## Running with PostgreSQL
 
 ```bash

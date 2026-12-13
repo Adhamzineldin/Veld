@@ -20,6 +20,9 @@ import (
 type PackageHandler struct {
 	DB      *db.DB
 	Storage storage.Backend
+	// EnforceVersionCheck refuses a publish whose breaking change has no major
+	// version bump. Off, such a publish is stored and reported with a warning.
+	EnforceVersionCheck bool
 }
 
 // ListPackages handles GET /api/v1/packages
@@ -186,6 +189,11 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	outcome, ok := h.checkPublish(w, r, pkg, validated, manifest.Version)
+	if !ok {
+		return
+	}
+
 	// Every upload writes its own file (the version id is in the key), so a
 	// concurrent publish of the same version can never overwrite or delete
 	// the file of the one that wins the insert.
@@ -231,6 +239,7 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		Kind:        kindOf(validated),
 		Consumes:    consumesOf(validated),
 	}
+	outcome.applyTo(pv)
 	if err := h.DB.CreatePackageVersion(pv); err != nil {
 		if delErr := h.Storage.Delete(tarballKey); delErr != nil {
 			log.Printf("publish: could not remove unused upload %s: %v", tarballKey, delErr)
@@ -243,12 +252,7 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jsonCreated(w, map[string]interface{}{
-		"package": fmt.Sprintf("@%s/%s", org.Name, pkg.Name),
-		"version": pv.Version,
-		"size":    size,
-		"sha256":  sha,
-	})
+	jsonCreated(w, publishResponse(org.Name, pkg.Name, pv, size, sha, outcome))
 }
 
 // Download handles GET /api/v1/packages/{org}/{name}/{version}/download

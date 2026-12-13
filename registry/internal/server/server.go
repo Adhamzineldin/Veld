@@ -24,6 +24,9 @@ type Config struct {
 	JWTSecret   string       // HMAC secret for session JWTs (min 16 chars)
 	BaseURL     string       // public base URL for email links, e.g. "https://registry.example.com"
 	Email       email.Config // optional SMTP settings
+	// EnforceVersionCheck refuses a service publish whose breaking change has no
+	// major version bump. Off (the default), it is stored and reported as a warning.
+	EnforceVersionCheck bool
 }
 
 // Server is the assembled registry HTTP server.
@@ -102,7 +105,7 @@ func (s *Server) Close() { s.db.Close() }
 func (s *Server) registerRoutes() {
 	authH := &handlers.AuthHandler{DB: s.db, JWTSecret: s.cfg.JWTSecret, Email: s.cfg.Email, BaseURL: s.cfg.BaseURL}
 	orgH := &handlers.OrgHandler{DB: s.db}
-	pkgH := &handlers.PackageHandler{DB: s.db, Storage: s.store}
+	pkgH := &handlers.PackageHandler{DB: s.db, Storage: s.store, EnforceVersionCheck: s.cfg.EnforceVersionCheck}
 	webH := &handlers.WebHandler{}
 
 	// ── Authorization matrix ────────────────────────────────────────────────
