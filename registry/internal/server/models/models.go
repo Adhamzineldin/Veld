@@ -272,3 +272,16 @@ const (
 	CheckBreaking     = "breaking"      // a breaking change, with a major version bump
 	CheckBumpRequired = "bump_required" // a breaking change without a major version bump
 )
+
+// Invitation is a pending offer to join an organization. It never carries an
+// e-mail address: the invitee is not a member yet.
+type Invitation struct {
+	ID             string    `json:"id"`
+	Org            string    `json:"org"`
+	OrgDisplayName string    `json:"org_display_name,omitempty"`
+	Invitee        string    `json:"invitee"`
+	Role           string    `json:"role"`
+	InvitedBy      string    `json:"invited_by"`
+	CreatedAt      time.Time `json:"created_at"`
+	ExpiresAt      time.Time `json:"expires_at"`
+}
