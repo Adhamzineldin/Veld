@@ -114,7 +114,7 @@ func startReplacement(t *testing.T, e *servertest.Env, s servertest.Session) (se
 	var setup struct {
 		Secret string `json:"secret"`
 	}
-	doOK(t, e, http.MethodPost, "/api/v1/auth/setup-totp", s.Token, nil).JSON(t, &setup)
+	doOK(t, e, http.MethodPost, "/api/v1/auth/setup-totp", s.Token, map[string]string{"password": replayPW}).JSON(t, &setup)
 	code, err := serverauth.CodeAt(setup.Secret, time.Now())
 	if err != nil {
 		t.Fatal(err)

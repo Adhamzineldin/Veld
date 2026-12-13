@@ -91,8 +91,8 @@ or 404 (hidden or missing). Rate-limited routes answer 429 with `Retry-After`.
 | `GET /auth/me` | any | The current user. |
 | `POST /auth/verify-email` | none | Confirm an address with the emailed `token`. |
 | `POST /auth/resend-verification` | session | Email a new verification link (503 when SMTP is not set up). 5 per hour per account (429). |
-| `POST /auth/setup-totp` | session | Start 2FA: returns a secret and an otpauth URL. |
-| `POST /auth/confirm-totp` | session | Finish 2FA with a `code` (and the password and current code when replacing an existing 2FA). Audited. |
+| `POST /auth/setup-totp` | session | Start 2FA with the account `password`: returns a secret and an otpauth URL. A missing password is 400, a wrong one 401 and counts as a failed sign-in. |
+| `POST /auth/confirm-totp` | session | Finish 2FA with a `code` and the account `password` (and the `current_code` too when replacing an existing 2FA). Audited. |
 | `DELETE /auth/totp` | session | Turn 2FA off with the account `password` and a current `current_code` (400 without it, 401 when either is wrong, counted under the login and 2FA rules; the password alone is enough when 2FA is already off). A code is accepted once across login, change-password, replace and disable. Audited. |
 | `GET /tokens` | admin | List the caller's API tokens (a token sees only the ones it created). |
 | `POST /tokens` | admin | Create an API token (`name`, `scopes`, optional `org_id`, optional `expires_days`). 20 per hour per account. The plain token is shown once. Audited. |
