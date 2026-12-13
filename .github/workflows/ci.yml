@@ -234,6 +234,9 @@ jobs:
         run: |
           go vet ./...
           go test ./...
+      - name: Registry vulnerability scan (govulncheck)
+        working-directory: registry
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
       - name: Registry client unit tests
         run: cargo test -p veld-registry-client
       - name: Registry end-to-end test (real registry and PostgreSQL)
