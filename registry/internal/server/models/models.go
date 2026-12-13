@@ -26,6 +26,8 @@ type Org struct {
 	DisplayName string    `json:"display_name"`
 	Description string    `json:"description"`
 	CreatedAt   time.Time `json:"created_at"`
+	// DefaultVisibility is the visibility a new package takes: public or private.
+	DefaultVisibility string `json:"default_visibility"`
 }
 
 // OrgMember links a user to an org with a role.

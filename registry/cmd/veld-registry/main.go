@@ -15,6 +15,7 @@ import (
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/email"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/handlers"
 )
 
 type fileConfig struct {
@@ -23,7 +24,15 @@ type fileConfig struct {
 	StoragePath string `json:"storage"`
 	JWTSecret   string `json:"secret"`
 	BaseURL     string `json:"base_url"`
-	SMTP        struct {
+	// Package limits; absent means the default (see handlers.DefaultLimits).
+	MaxUploadBytes   *int64 `json:"max_upload_bytes"`
+	MaxUnpackedBytes *int64 `json:"max_unpacked_bytes"`
+	MaxPackageFiles  *int64 `json:"max_package_files"`
+	OrgQuotaBytes    *int64 `json:"org_quota_bytes"`
+	// Registration mode (open, domain or closed) and, for domain, its domains.
+	Registration        string   `json:"registration"`
+	RegistrationDomains []string `json:"registration_domains"`
+	SMTP                struct {
 		Host     string `json:"host"`
 		Port     int    `json:"port"`
 		Username string `json:"username"`
@@ -67,6 +76,9 @@ func run() error {
 	flag.StringVar(&flagDSN, "dsn", "", "PostgreSQL DSN")
 	flag.StringVar(&flagStorage, "storage", "", "tarball storage directory (default ./packages)")
 	flag.StringVar(&flagSecret, "secret", "", "JWT signing secret (min 16 chars)")
+	limitFlags := defineLimitFlags()
+	regFlags := defineRegistrationFlags()
+	quotaFlag := flag.Int64("org-quota-bytes", 0, "tarball bytes one organization may hold, 0 for no quota (default 1073741824)")
 	flag.Parse()
 
 	cfgPath := configFile
@@ -79,13 +91,25 @@ func run() error {
 		}
 	}
 	fc := loadFile(cfgPath)
+	quota, err := pickInt64(flagsSet()["org-quota-bytes"], *quotaFlag, "ORG_QUOTA_BYTES", fc.OrgQuotaBytes, defaultOrgQuotaBytes)
+	if err != nil {
+		return err
+	}
+	regMode, regDomains := registrationSettings(flagsSet(), *regFlags, fc)
+	limits, err := packageLimits(flagsSet(), *limitFlags, fc)
+	if err != nil {
+		return err
+	}
 
 	cfg := server.Config{
-		Addr:        first(flagAddr, os.Getenv("VELD_ADDR"), fc.Addr, ":8080"),
-		DSN:         first(flagDSN, os.Getenv("VELD_DSN"), fc.DSN),
-		StoragePath: first(flagStorage, os.Getenv("VELD_STORAGE"), fc.StoragePath, "./packages"),
-		JWTSecret:   first(flagSecret, os.Getenv("VELD_SECRET"), fc.JWTSecret),
-		BaseURL:     first(os.Getenv("VELD_BASE_URL"), fc.BaseURL),
+		Limits:        limits,
+		OrgQuotaBytes: quota,
+		Registration:  handlers.Registration{Mode: regMode, Domains: regDomains},
+		Addr:          first(flagAddr, os.Getenv("VELD_ADDR"), fc.Addr, ":8080"),
+		DSN:           first(flagDSN, os.Getenv("VELD_DSN"), fc.DSN),
+		StoragePath:   first(flagStorage, os.Getenv("VELD_STORAGE"), fc.StoragePath, "./packages"),
+		JWTSecret:     first(flagSecret, os.Getenv("VELD_SECRET"), fc.JWTSecret),
+		BaseURL:       first(os.Getenv("VELD_BASE_URL"), fc.BaseURL),
 		Email: email.Config{
 			Host:     first(os.Getenv("SMTP_HOST"), fc.SMTP.Host),
 			Port:     fc.SMTP.Port,

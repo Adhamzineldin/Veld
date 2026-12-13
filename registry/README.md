@@ -16,8 +16,9 @@ description = "optional"
 "contracts/invoices.veld" = "<64 hex chars>"
 ```
 
-It also enforces size limits (32 MB upload, 128 MB unpacked, 5000 entries), rejects non-regular
-entries and unsafe paths, and checks the publisher is an owner or admin of the org.
+It also enforces size limits (5 MB upload, 20 MB unpacked, 1,000 files; see the table below), rejects non-regular
+entries and unsafe paths, and checks the publisher is an owner or admin of the org. When SMTP is
+configured, publishing also needs a verified email address (403 until verified).
 
 ## Configuration
 
@@ -32,8 +33,18 @@ See `registry.config.example.json`.
 | JWT secret, 16+ chars (required) | `--secret` | `VELD_SECRET` | `secret` | |
 | Public URL for email links | | `VELD_BASE_URL` | `base_url` | |
 | SMTP | | `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | `smtp.*` | disabled |
+| Largest upload | `--max-upload-bytes` | `MAX_UPLOAD_BYTES` | `max_upload_bytes` | `5242880` (5 MB) |
+| Largest unpacked package | `--max-unpacked-bytes` | `MAX_UNPACKED_BYTES` | `max_unpacked_bytes` | `20971520` (20 MB) |
+| Most files per package | `--max-package-files` | `MAX_PACKAGE_FILES` | `max_package_files` | `1000` |
+
+Each limit must be positive and at most 1 TiB (bytes) or 1,048,576 (files); the server refuses to start otherwise.
+| Storage quota per organization (0 = none) | `--org-quota-bytes` | `ORG_QUOTA_BYTES` | `org_quota_bytes` | `1073741824` (1 GB) |
+| Who may register | `--registration` | `REGISTRATION_MODE` | `registration` | `closed` (`open`, `domain` or `closed`) |
+| Email domains for `domain` registration | `--registration-domains` | `REGISTRATION_DOMAINS` | `registration_domains` | none (comma-separated; required in `domain` mode) |
 
 `--config path` selects a config file; otherwise `registry.config.json` in the working directory is used.
+Registration is closed by default: after an upgrade, sign-up stays closed until `registration` is set to `open` or `domain`.
+In `domain` mode only addresses at the listed domains (exact match, case-insensitive) can register.
 The schema is created automatically on first start.
 
 ## Running with PostgreSQL
@@ -42,12 +53,19 @@ The schema is created automatically on first start.
 createdb veld
 export VELD_DSN='postgres://veld:secret@localhost:5432/veld?sslmode=disable'
 export VELD_SECRET="$(openssl rand -hex 32)"
-go run ./cmd/veld-registry --addr :8080
+go run ./cmd/veld-registry --addr :8080 --registration open
 ```
+
+Sign-up is closed by default, so the first run needs `--registration open` (or `REGISTRATION_MODE=open`) to create the first user. Set it back to `closed` once the users exist.
 
 Terminate TLS in front of the registry (the CLI requires `https` except for localhost).
 Create a user with `POST /api/v1/auth/register`, an org with `POST /api/v1/orgs`, and an API token
 (`vtk_...`, scope `write` to publish) with `POST /api/v1/tokens`.
+
+Visibility: a package is `public` or `private`. A private package is shown only to members of its
+org (others get 404). An org owner or admin sets it with `PATCH /api/v1/packages/{org}/{name}`
+(`{"visibility": "public"}`), and sets the default for new packages of the org with
+`PATCH /api/v1/orgs/{org}` (`{"default_visibility": "private"}`). New organizations default to `public`.
 
 ## Docker
 
@@ -55,8 +73,11 @@ Create a user with `POST /api/v1/auth/register`, an org with `POST /api/v1/orgs`
 docker build -t veld-registry .
 docker run -p 8080:8080 -v veld-data:/data \
   -e VELD_DSN='postgres://veld:secret@db:5432/veld?sslmode=disable' \
-  -e VELD_SECRET="$(openssl rand -hex 32)" veld-registry
+  -e VELD_SECRET="$(openssl rand -hex 32)" \
+  -e REGISTRATION_MODE=open veld-registry
 ```
+
+`REGISTRATION_MODE=open` lets the first user register; remove it once the users exist.
 
 ## Tests
 

@@ -165,8 +165,8 @@ func (d *DB) CountUsers() (int, error) {
 func (d *DB) GetOrgByName(name string) (*models.Org, error) {
 	o := &models.Org{}
 	err := d.conn.QueryRow(
-		`SELECT id,name,display_name,description,created_at FROM orgs WHERE name=$1`, name,
-	).Scan(&o.ID, &o.Name, &o.DisplayName, &o.Description, &o.CreatedAt)
+		`SELECT id,name,display_name,description,created_at,default_visibility FROM orgs WHERE name=$1`, name,
+	).Scan(&o.ID, &o.Name, &o.DisplayName, &o.Description, &o.CreatedAt, &o.DefaultVisibility)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -176,8 +176,8 @@ func (d *DB) GetOrgByName(name string) (*models.Org, error) {
 func (d *DB) GetOrgByID(id string) (*models.Org, error) {
 	o := &models.Org{}
 	err := d.conn.QueryRow(
-		`SELECT id,name,display_name,description,created_at FROM orgs WHERE id=$1`, id,
-	).Scan(&o.ID, &o.Name, &o.DisplayName, &o.Description, &o.CreatedAt)
+		`SELECT id,name,display_name,description,created_at,default_visibility FROM orgs WHERE id=$1`, id,
+	).Scan(&o.ID, &o.Name, &o.DisplayName, &o.Description, &o.CreatedAt, &o.DefaultVisibility)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -186,7 +186,7 @@ func (d *DB) GetOrgByID(id string) (*models.Org, error) {
 
 func (d *DB) ListOrgs() ([]*models.Org, error) {
 	rows, err := d.conn.Query(
-		`SELECT id,name,display_name,description,created_at FROM orgs ORDER BY name`,
+		`SELECT id,name,display_name,description,created_at,default_visibility FROM orgs ORDER BY name`,
 	)
 	if err != nil {
 		return nil, err
@@ -197,7 +197,7 @@ func (d *DB) ListOrgs() ([]*models.Org, error) {
 
 func (d *DB) ListOrgsForUser(userID string) ([]*models.Org, error) {
 	rows, err := d.conn.Query(`
-		SELECT o.id,o.name,o.display_name,o.description,o.created_at
+		SELECT o.id,o.name,o.display_name,o.description,o.created_at,o.default_visibility
 		FROM orgs o JOIN org_members m ON o.id=m.org_id
 		WHERE m.user_id=$1 ORDER BY o.name`, userID)
 	if err != nil {
@@ -211,7 +211,7 @@ func scanOrgs(rows *sql.Rows) ([]*models.Org, error) {
 	var out []*models.Org
 	for rows.Next() {
 		o := &models.Org{}
-		if err := rows.Scan(&o.ID, &o.Name, &o.DisplayName, &o.Description, &o.CreatedAt); err != nil {
+		if err := rows.Scan(&o.ID, &o.Name, &o.DisplayName, &o.Description, &o.CreatedAt, &o.DefaultVisibility); err != nil {
 			return nil, err
 		}
 		out = append(out, o)
@@ -441,13 +441,7 @@ func (d *DB) CountPackages() (int, error) {
 // ── Package Versions ──────────────────────────────────────────────────────────
 
 func (d *DB) CreatePackageVersion(v *models.PackageVersion) error {
-	_, err := d.conn.Exec(`
-		INSERT INTO package_versions(id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,published_by,published_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		v.ID, v.PackageID, v.Version, v.TarballKey, v.TarballSHA,
-		v.TarballSize, v.Manifest, v.PublishedBy, v.PublishedAt,
-	)
-	return err
+	return insertVersion(d.conn, v)
 }
 
 const versionSelectCols = `

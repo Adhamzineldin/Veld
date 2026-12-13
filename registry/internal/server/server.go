@@ -24,6 +24,34 @@ type Config struct {
 	JWTSecret   string       // HMAC secret for session JWTs (min 16 chars)
 	BaseURL     string       // public base URL for email links, e.g. "https://registry.example.com"
 	Email       email.Config // optional SMTP settings
+	// OrgQuotaBytes caps the tarball bytes one organization may hold. Zero means no quota.
+	OrgQuotaBytes int64
+	// Limits bound one package upload. Zero fields take handlers.DefaultLimits.
+	Limits handlers.Limits
+	// Registration is who may create an account. The zero value is closed.
+	Registration handlers.Registration
+}
+
+// withDefaultLimits fills the unset fields of l from handlers.DefaultLimits
+// and rejects a negative value.
+func withDefaultLimits(l handlers.Limits) (handlers.Limits, error) {
+	if l.UploadBytes < 0 || l.UnpackedBytes < 0 || l.Files < 0 {
+		return l, fmt.Errorf("package limits must not be negative")
+	}
+	def := handlers.DefaultLimits()
+	if l.UploadBytes == 0 {
+		l.UploadBytes = def.UploadBytes
+	}
+	if l.UnpackedBytes == 0 {
+		l.UnpackedBytes = def.UnpackedBytes
+	}
+	if l.Files == 0 {
+		l.Files = def.Files
+	}
+	if !l.Valid() {
+		return l, fmt.Errorf("package limits must be at most %d bytes and %d files", handlers.MaxLimitBytes, handlers.MaxLimitFiles)
+	}
+	return l, nil
 }
 
 // Server is the assembled registry HTTP server.
@@ -39,6 +67,19 @@ func New(cfg Config) (*Server, error) {
 	if cfg.JWTSecret == "" || len(cfg.JWTSecret) < 16 {
 		return nil, fmt.Errorf("JWT_SECRET must be at least 16 characters")
 	}
+	lim, err := withDefaultLimits(cfg.Limits)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Limits = lim
+	if cfg.OrgQuotaBytes < 0 {
+		return nil, fmt.Errorf("the organization storage quota must not be negative")
+	}
+	reg, err := handlers.NewRegistration(cfg.Registration.Mode, cfg.Registration.Domains)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Registration = reg
 	database, err := db.Open(cfg.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("open db: %w", err)
@@ -100,9 +141,21 @@ func (s *Server) Close() { s.db.Close() }
 // ── Route registration ─────────────────────────────────────────────────────────
 
 func (s *Server) registerRoutes() {
-	authH := &handlers.AuthHandler{DB: s.db, JWTSecret: s.cfg.JWTSecret, Email: s.cfg.Email, BaseURL: s.cfg.BaseURL}
+	authH := &handlers.AuthHandler{
+		DB:           s.db,
+		JWTSecret:    s.cfg.JWTSecret,
+		Email:        s.cfg.Email,
+		BaseURL:      s.cfg.BaseURL,
+		Registration: s.cfg.Registration,
+	}
 	orgH := &handlers.OrgHandler{DB: s.db}
-	pkgH := &handlers.PackageHandler{DB: s.db, Storage: s.store}
+	pkgH := &handlers.PackageHandler{
+		DB:                   s.db,
+		Storage:              s.store,
+		Limits:               s.cfg.Limits,
+		RequireVerifiedEmail: s.cfg.Email.Enabled(),
+		OrgQuotaBytes:        s.cfg.OrgQuotaBytes,
+	}
 	webH := &handlers.WebHandler{}
 
 	// ── Authorization matrix ────────────────────────────────────────────────
@@ -149,6 +202,7 @@ func (s *Server) registerRoutes() {
 		{"GET /api/v1/orgs", &public, orgH.ListOrgs},
 		{"POST /api/v1/orgs", &adminScope, orgH.CreateOrg},
 		{"GET /api/v1/orgs/{org}", &public, orgH.GetOrg},
+		{"PATCH /api/v1/orgs/{org}", &adminScope, orgH.UpdateOrg},
 		{"POST /api/v1/orgs/{org}/members", &adminScope, orgH.AddMember},
 		{"DELETE /api/v1/orgs/{org}/members/{username}", &adminScope, orgH.RemoveMember},
 
@@ -156,6 +210,7 @@ func (s *Server) registerRoutes() {
 		{"GET /api/v1/packages", &public, pkgH.ListPackages},
 		{"POST /api/v1/packages", &writeScope, pkgH.Publish},
 		{"GET /api/v1/packages/{org}/{name}", &public, pkgH.GetPackage},
+		{"PATCH /api/v1/packages/{org}/{name}", &writeScope, pkgH.SetVisibility},
 		{"GET /api/v1/packages/{org}/{name}/versions", &public, pkgH.ListVersions},
 		{"GET /api/v1/packages/{org}/{name}/{version}/download", &public, pkgH.Download},
 		{"POST /api/v1/packages/{org}/{name}/{version}/deprecate", &writeScope, pkgH.DeprecateVersion},
@@ -210,9 +265,9 @@ type requestLimits struct {
 var (
 	// jsonLimits covers every JSON API route.
 	jsonLimits = requestLimits{maxBody: 64 << 10, readTimeout: 30 * time.Second, writeTimeout: 60 * time.Second}
-	// publishLimits: the handler caps the upload itself (maxUploadBytes).
+	// publishLimits: the handler caps the upload itself (Config.Limits.UploadBytes).
 	publishLimits = requestLimits{maxBody: 0, readTimeout: 10 * time.Minute, writeTimeout: 11 * time.Minute}
-	// downloadLimits: a package of up to 32 MB to a slow client.
+	// downloadLimits: a package of up to the upload limit to a slow client.
 	downloadLimits = requestLimits{maxBody: 64 << 10, readTimeout: 30 * time.Second, writeTimeout: 10 * time.Minute}
 )
 

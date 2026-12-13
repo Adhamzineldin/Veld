@@ -65,7 +65,7 @@ func goodEntries() []entry {
 }
 
 func TestValidatePackageAccepts(t *testing.T) {
-	m, err := ValidatePackage("acme", "lib", "1.0.0", bytes.NewReader(makeTarball(t, goodEntries())))
+	m, err := ValidatePackage("acme", "lib", "1.0.0", bytes.NewReader(makeTarball(t, goodEntries())), DefaultLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,12 +98,12 @@ func TestValidatePackageRejects(t *testing.T) {
 	}
 	for name, es := range cases {
 		t.Run(name, func(t *testing.T) {
-			if _, err := ValidatePackage("acme", "lib", "1.0.0", bytes.NewReader(makeTarball(t, es))); err == nil {
+			if _, err := ValidatePackage("acme", "lib", "1.0.0", bytes.NewReader(makeTarball(t, es)), DefaultLimits()); err == nil {
 				t.Fatal("expected rejection")
 			}
 		})
 	}
-	if _, err := ValidatePackage("acme", "lib", "1.0.0", strings.NewReader("not gzip")); err == nil {
+	if _, err := ValidatePackage("acme", "lib", "1.0.0", strings.NewReader("not gzip"), DefaultLimits()); err == nil {
 		t.Fatal("expected gzip rejection")
 	}
 }
@@ -145,7 +145,7 @@ func publishRequest(t *testing.T, manifest string, tarball []byte, user *models.
 // The handler is driven with a nil DB: every case below must be rejected
 // before any database access happens.
 func TestPublishRejectsBeforeDatabase(t *testing.T) {
-	h := &PackageHandler{}
+	h := &PackageHandler{Limits: DefaultLimits()}
 	user := &models.User{ID: "u1"}
 	good := makeTarball(t, goodEntries())
 	okManifest := `{"org":"acme","name":"lib","version":"1.0.0"}`
@@ -187,7 +187,7 @@ func entriesWithDeps(deps string) []entry {
 
 func TestValidatePackageAcceptsDependencies(t *testing.T) {
 	deps := "\"@acme/money\" = \"^1.2\"\n\"@acme/ids\" = \">=1, <2\"\n\"@other/x\" = \"*\"\n\"@acme/pre\" = \"^2.0.0-beta.1\"\n"
-	m, err := ValidatePackage("acme", "lib", "1.0.0", bytes.NewReader(makeTarball(t, entriesWithDeps(deps))))
+	m, err := ValidatePackage("acme", "lib", "1.0.0", bytes.NewReader(makeTarball(t, entriesWithDeps(deps))), DefaultLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestValidatePackageRejectsBadDependencies(t *testing.T) {
 	}
 	for name, deps := range cases {
 		t.Run(name, func(t *testing.T) {
-			if _, err := ValidatePackage("acme", "lib", "1.0.0", bytes.NewReader(makeTarball(t, entriesWithDeps(deps)))); err == nil {
+			if _, err := ValidatePackage("acme", "lib", "1.0.0", bytes.NewReader(makeTarball(t, entriesWithDeps(deps))), DefaultLimits()); err == nil {
 				t.Fatal("expected rejection")
 			}
 		})

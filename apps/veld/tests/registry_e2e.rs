@@ -338,6 +338,7 @@ fn start_stack() -> Option<Stack> {
     let base = format!("http://127.0.0.1:{port}");
     let mut cmd = Command::new(&registry_bin);
     cmd.args(["--addr", &format!("127.0.0.1:{port}"), "--dsn", &dsn])
+        .args(["--registration", "open"])
         .args(["--secret", "e2e-test-secret-0123456789abcdef", "--storage"])
         .arg(work_path.join("storage"))
         .current_dir(&work_path);
