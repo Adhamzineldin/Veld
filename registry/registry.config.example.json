@@ -4,6 +4,15 @@
   "storage": "./packages",
   "secret": "replace-this-with-openssl-rand-hex-32",
   "base_url": "https://registry.yourcompany.com",
+  "trusted_proxies": [],
+  "rate_limits": {
+    "login_per_ip_per_minute": 10,
+    "login_failures_per_account": 5,
+    "register_per_ip_per_hour": 5,
+    "two_factor_failures_per_account": 5,
+    "tokens_per_account_per_hour": 20,
+    "publish_per_token_per_hour": 30
+  },
   "smtp": {
     "host": "smtp.example.com",
     "port": 587,
