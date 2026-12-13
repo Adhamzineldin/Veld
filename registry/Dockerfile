@@ -17,5 +17,4 @@ EXPOSE 8080
 # address like the server does (VELD_ADDR or the config file in /data) and asks /readyz.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["veld-registry", "healthcheck"]
-VOLUME /data
 ENTRYPOINT ["veld-registry"]
