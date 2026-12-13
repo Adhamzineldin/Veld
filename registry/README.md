@@ -36,6 +36,25 @@ See `registry.config.example.json`.
 `--config path` selects a config file; otherwise `registry.config.json` in the working directory is used.
 The schema is created automatically on first start.
 
+## Tarball storage
+
+Tarballs are content-addressed. An upload is stored once at
+`blobs/sha256/<first two hex digits>/<sha256>.tar.gz` under the tarball directory, and
+the version row points at that key. Identical bytes share one file. Writes are atomic
+(temporary file, then rename). A download reads the whole file and checks its size and
+sha256 against the database before any byte is sent: a mismatch is a logged 500, never
+the corrupt bytes. Versions published before this layout keep their old keys and keep
+working.
+
+A file is removed only when no live (not deleted) version references it. Deleting a
+version, and the cleanup after a lost publish race, run under a per-key PostgreSQL
+advisory lock, so a publish and a delete of the last reference cannot interleave.
+
+Legacy files are moved to their blob keys by `blobs.Store.MigrateLegacy` (package
+`internal/server/blobs`). It verifies each file against its recorded sha256 first, skips
+(and counts as failed) any file that does not match, and is safe to run again. It is not
+run at start-up yet; the command that calls it is added separately.
+
 ## Running with PostgreSQL
 
 ```bash
