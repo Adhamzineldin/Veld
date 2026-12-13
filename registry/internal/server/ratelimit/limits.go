@@ -1,6 +1,9 @@
 package ratelimit
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // Limits are the configured allowances, as counts. A zero count takes its
 // default. The windows are part of each setting's name: "per minute",
@@ -65,3 +68,26 @@ func (l Limits) TokensPerUser() Rule { return Rule{Limit: l.TokensPerAccount, Wi
 
 // PublishRule is the rule for publishing with one API token.
 func (l Limits) PublishRule() Rule { return Rule{Limit: l.PublishPerToken, Window: time.Hour} }
+
+// Validate rejects a negative count. Zero is fine (it means the default); a
+// negative count would be a rule that allows nothing, which locks everyone
+// out of that action, so a typo in the config file is a start-up error.
+func (l Limits) Validate() error {
+	counts := []struct {
+		key string
+		n   int
+	}{
+		{"login_per_ip_per_minute", l.LoginPerIP},
+		{"login_failures_per_account", l.LoginFailures},
+		{"register_per_ip_per_hour", l.RegisterPerIP},
+		{"two_factor_failures_per_account", l.TwoFactorFailures},
+		{"tokens_per_account_per_hour", l.TokensPerAccount},
+		{"publish_per_token_per_hour", l.PublishPerToken},
+	}
+	for _, c := range counts {
+		if c.n < 0 {
+			return fmt.Errorf("rate_limits.%s must not be negative, got %d", c.key, c.n)
+		}
+	}
+	return nil
+}

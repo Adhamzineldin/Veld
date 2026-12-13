@@ -17,8 +17,14 @@ type Rule struct {
 // sweepEvery is how often Limiter drops keys whose events have all expired.
 const sweepEvery = time.Minute
 
+// hit is one recorded event. The id lets a reservation be given back exactly.
+type hit struct {
+	at time.Time
+	id uint64
+}
+
 type entry struct {
-	hits   []time.Time
+	hits   []hit
 	window time.Duration
 }
 
@@ -28,6 +34,7 @@ type Limiter struct {
 	now     func() time.Time
 	entries map[string]*entry
 	sweptAt time.Time
+	nextID  uint64
 }
 
 // New returns a Limiter reading time from now; nil means the wall clock.
@@ -42,16 +49,48 @@ func New(now func() time.Time) *Limiter {
 // attempt is not recorded; the duration says when the next one would be
 // allowed.
 func (l *Limiter) Allow(key string, r Rule) (bool, time.Duration) {
+	_, ok, wait := l.Reserve(key, r)
+	return ok, wait
+}
+
+// Reserve is Allow that also returns the id of the recorded attempt, so the
+// caller can give it back with Refund once the attempt turned out to be fine.
+// Counting before the work and refunding after it keeps parallel requests from
+// all passing a check that none of them has counted yet.
+func (l *Limiter) Reserve(key string, r Rule) (id uint64, ok bool, wait time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
 	l.sweep(now)
 	e := l.live(key, now, r)
 	if wait, blocked := e.blockedFor(now, r); blocked {
-		return false, wait
+		return 0, false, wait
 	}
-	e.hits = append(e.hits, now)
-	return true, 0
+	return l.record(e, now), true, 0
+}
+
+// Refund removes the attempt Reserve recorded under id. An unknown, expired or
+// already refunded id changes nothing.
+func (l *Limiter) Refund(key string, id uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, ok := l.entries[key]
+	if !ok {
+		return
+	}
+	for i, h := range e.hits {
+		if h.id == id {
+			e.hits = append(e.hits[:i:i], e.hits[i+1:]...)
+			return
+		}
+	}
+}
+
+// record appends an event at now to e and returns its id. The caller holds l.mu.
+func (l *Limiter) record(e *entry, now time.Time) uint64 {
+	l.nextID++
+	e.hits = append(e.hits, hit{at: now, id: l.nextID})
+	return l.nextID
 }
 
 // Blocked reports whether key has used up r, without recording anything. It
@@ -71,8 +110,7 @@ func (l *Limiter) Fail(key string, r Rule) {
 	defer l.mu.Unlock()
 	now := l.now()
 	l.sweep(now)
-	e := l.live(key, now, r)
-	e.hits = append(e.hits, now)
+	l.record(l.live(key, now, r), now)
 }
 
 // live returns key's entry with the events outside r's window dropped.
@@ -91,7 +129,7 @@ func (l *Limiter) live(key string, now time.Time, r Rule) *entry {
 func (e *entry) prune(now time.Time) {
 	cutoff := now.Add(-e.window)
 	i := 0
-	for i < len(e.hits) && !e.hits[i].After(cutoff) {
+	for i < len(e.hits) && !e.hits[i].at.After(cutoff) {
 		i++
 	}
 	e.hits = e.hits[i:]
@@ -106,7 +144,7 @@ func (e *entry) blockedFor(now time.Time, r Rule) (time.Duration, bool) {
 	if len(e.hits) < r.Limit {
 		return 0, false
 	}
-	return e.hits[len(e.hits)-r.Limit].Add(r.Window).Sub(now), true
+	return e.hits[len(e.hits)-r.Limit].at.Add(r.Window).Sub(now), true
 }
 
 // sweep forgets keys with no events left, so memory follows the active keys.
