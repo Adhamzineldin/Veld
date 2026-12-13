@@ -45,3 +45,19 @@ func TestNewMajorSuggestsOneDeprecationCommand(t *testing.T) {
 		t.Fatalf("1.5.0 after 2.0.0: status %d, want no suggestion", r.Status)
 	}
 }
+
+// A pre-release is neither a trigger nor an existing major: 2.0.0-rc.1 suggests
+// nothing, and the final 2.0.0 that follows still does.
+func TestPreReleaseDoesNotCountAsAMajor(t *testing.T) {
+	e := servertest.New(t)
+	owner := e.Register("owner@example.com", "owner", "correct horse battery")
+	e.CreateOrg(owner, "acme")
+	publishVersion(t, e, owner, "orders", "1.0.0", "")
+	if r := publishVersion(t, e, owner, "orders", "2.0.0-rc.1", ""); r.Status != http.StatusCreated || suggestionOf(t, r) != "" {
+		t.Fatalf("2.0.0-rc.1: status %d, want no suggestion", r.Status)
+	}
+	r := publishVersion(t, e, owner, "orders", "2.0.0", "")
+	if cmd := suggestionOf(t, r); !strings.Contains(cmd, `"range":"<2.0.0"`) {
+		t.Fatalf("2.0.0 after its rc: suggestion %q, want the <2.0.0 deprecation", cmd)
+	}
+}

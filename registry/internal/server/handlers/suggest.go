@@ -15,17 +15,26 @@ type deprecationSuggestion struct {
 }
 
 // suggestDeprecation returns the suggestion for publishing version of pkg, or
-// nil when version does not start a new major (a live version with an equal
-// or higher major already exists, or the package has no live versions).
+// nil. A pre-release never starts a major, and a pre-release already published
+// does not count as one: the suggestion is for a final version that is above
+// every final major published so far, and only when some final version exists.
 func suggestDeprecation(pkg *models.Package, version string, live []*models.PackageVersion) *deprecationSuggestion {
-	if len(live) == 0 {
+	if !isFinal(version) {
 		return nil
 	}
 	major := majorOf(version)
+	hasFinal := false
 	for _, v := range live {
+		if !isFinal(v.Version) {
+			continue
+		}
 		if majorOf(v.Version) >= major {
 			return nil
 		}
+		hasFinal = true
+	}
+	if !hasFinal {
+		return nil
 	}
 	name := fmt.Sprintf("@%s/%s", pkg.OrgName, pkg.Name)
 	return &deprecationSuggestion{
@@ -36,4 +45,10 @@ func suggestDeprecation(pkg *models.Package, version string, live []*models.Pack
 				`$VELD_REGISTRY/api/v1/packages/%s/%s/deprecate`,
 			major, version, pkg.OrgName, pkg.Name),
 	}
+}
+
+// isFinal reports whether version is a release, not a pre-release.
+func isFinal(version string) bool {
+	_, _, _, pre := models.ParseSemver(version)
+	return pre == ""
 }
