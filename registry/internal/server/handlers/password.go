@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/db"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -49,7 +50,7 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
-	if err := h.DB.ChangePassword(u.ID, string(hash), serverauth.GetSessionID(r)); err != nil {
+	if err := h.DB.ChangePassword(u.ID, string(hash), serverauth.GetSessionID(r), db.AuditEntry{IP: clientIP(r)}); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
@@ -64,7 +65,7 @@ func (h *AuthHandler) LogoutAll(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if err := h.DB.RevokeAllSessions(u.ID); err != nil {
+	if err := h.DB.RevokeAllSessions(u.ID, db.AuditEntry{IP: clientIP(r)}); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}

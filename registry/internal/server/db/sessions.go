@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"fmt"
 	"time"
 )
@@ -40,33 +41,46 @@ func (d *DB) RevokeSession(id string) error {
 }
 
 // ChangePassword stores a new password hash for userID and revokes every
-// session of that user except keepSessionID, in one transaction.
-func (d *DB) ChangePassword(userID, passwordHash, keepSessionID string) (err error) {
-	tx, err := d.conn.Begin()
+// session of that user except keepSessionID, in one transaction with its
+// audit row. The detail holds the number of sessions ended, never the hash.
+func (d *DB) ChangePassword(userID, passwordHash, keepSessionID string, ev AuditEntry) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE users SET password_hash=$1 WHERE id=$2`, passwordHash, userID); err != nil {
+			return err
+		}
+		res, err := tx.Exec(
+			`UPDATE sessions SET revoked_at=NOW() WHERE user_id=$1 AND id<>$2 AND revoked_at IS NULL`,
+			userID, keepSessionID,
+		)
+		if err != nil {
+			return err
+		}
+		return recordSessionsEnded(tx, ev, userID, ActionPasswordChange, res)
+	})
+}
+
+// RevokeAllSessions ends every session of userID and audits it in the same
+// transaction.
+func (d *DB) RevokeAllSessions(userID string, ev AuditEntry) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(
+			`UPDATE sessions SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL`, userID,
+		)
+		if err != nil {
+			return err
+		}
+		return recordSessionsEnded(tx, ev, userID, ActionLogoutAll, res)
+	})
+}
+
+// recordSessionsEnded writes the account-level audit row of an event that
+// ended sessions: no org, the user as the actor.
+func recordSessionsEnded(tx *sql.Tx, ev AuditEntry, userID, action string, res sql.Result) error {
+	n, err := res.RowsAffected()
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
-	if _, err = tx.Exec(`UPDATE users SET password_hash=$1 WHERE id=$2`, passwordHash, userID); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(
-		`UPDATE sessions SET revoked_at=NOW() WHERE user_id=$1 AND id<>$2 AND revoked_at IS NULL`,
-		userID, keepSessionID,
-	); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// RevokeAllSessions ends every session of userID.
-func (d *DB) RevokeAllSessions(userID string) error {
-	_, err := d.conn.Exec(
-		`UPDATE sessions SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL`, userID,
-	)
-	return err
+	ev.ActorID, ev.Action = userID, action
+	ev.Detail = map[string]any{"sessions_ended": n}
+	return recordAudit(tx, ev)
 }

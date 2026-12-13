@@ -27,6 +27,8 @@ const (
 	ActionVersionYank      = "version.yank"
 	ActionVersionUnyank    = "version.unyank"
 	ActionDeploymentRecord = "deployment.record"
+	ActionPasswordChange   = "password.change"
+	ActionLogoutAll        = "session.logout_all"
 )
 
 // AuditEntry is what a caller asks the database to record. The database layer
