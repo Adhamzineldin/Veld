@@ -53,6 +53,11 @@ type PackageManifest struct {
 	// Service is the optional [service] table. Its presence makes the package
 	// a service; without it the package's kind is unknown.
 	Service *ServiceSection `toml:"service"`
+	// Check is the optional [check] table: the publish tool's breaking-change
+	// verdict for a service. Signatures is the optional [signatures] table, the
+	// per-operation signatures, stored verbatim. Both apply to services only.
+	Check      *CheckSection     `toml:"check"`
+	Signatures map[string]string `toml:"signatures"`
 }
 
 // ServiceSection is the [service] table of veld-package.toml.
@@ -186,6 +191,9 @@ func checkManifest(m *PackageManifest, org, name, version string, sums map[strin
 	if err := checkService(m, org, name); err != nil {
 		return err
 	}
+	if err := validateSignatures(m.Signatures); err != nil {
+		return err
+	}
 	for p, sum := range m.Files {
 		if !sha256Re.MatchString(sum) {
 			return fmt.Errorf("manifest checksum for %q is not a sha256 hex digest", p)
@@ -282,4 +290,11 @@ func checkService(m *PackageManifest, org, name string) error {
 		seen[svc] = true
 	}
 	return nil
+}
+
+// CheckSection is the [check] table of veld-package.toml.
+type CheckSection struct {
+	// Breaking is true when the publish tool found a breaking change against the
+	// previous published contract.
+	Breaking bool `toml:"breaking"`
 }

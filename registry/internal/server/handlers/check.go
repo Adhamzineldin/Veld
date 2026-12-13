@@ -1,26 +1,24 @@
 package handlers
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
 )
 
-// Limits on the signatures a publish may send.
+// Limits on the signatures a manifest may list.
 const (
 	maxSignatures        = 10000
 	maxSignatureOpLength = 256
 	maxSignatureLength   = 512
 )
 
-// versionCheck is the publish tool's breaking-change check (veld diff) of a
-// service, sent in the publish form's "check" field as JSON.
+// versionCheck is the breaking-change check of a service, as the publish tool
+// wrote it into the manifest: its [check] table and its [signatures] table.
 type versionCheck struct {
-	Breaking   bool              `json:"breaking"`
-	Signatures map[string]string `json:"signatures"`
+	Breaking   bool
+	Signatures map[string]string
 }
 
 // checkOutcome is what the registry records and reports for one publish.
@@ -33,29 +31,23 @@ type checkOutcome struct {
 	suggestion *deprecationSuggestion
 }
 
-// readCheck parses the optional "check" form field. An empty field means no
-// check was sent.
-func readCheck(raw string) (*versionCheck, error) {
-	if raw == "" {
-		return nil, nil
+// checkOf is the check a validated manifest declares, or nil without a [check] table.
+func checkOf(m *PackageManifest) *versionCheck {
+	if m.Check == nil {
+		return nil
 	}
-	var c versionCheck
-	if err := json.Unmarshal([]byte(raw), &c); err != nil {
-		return nil, fmt.Errorf("check must be JSON {\"breaking\": bool, \"signatures\": {...}}")
-	}
-	if err := validateSignatures(c.Signatures); err != nil {
-		return nil, err
-	}
-	return &c, nil
+	return &versionCheck{Breaking: m.Check.Breaking, Signatures: m.Signatures}
 }
 
+// validateSignatures checks the size of a manifest's [signatures] table. The
+// registry stores the signatures verbatim; it never computes them.
 func validateSignatures(sigs map[string]string) error {
 	if len(sigs) > maxSignatures {
-		return fmt.Errorf("check lists more than %d signatures", maxSignatures)
+		return fmt.Errorf("[signatures] lists more than %d operations", maxSignatures)
 	}
 	for op, sig := range sigs {
-		if strings.TrimSpace(op) == "" || len(op) > maxSignatureOpLength {
-			return fmt.Errorf("a signature name must be 1 to %d characters", maxSignatureOpLength)
+		if op == "" || len(op) > maxSignatureOpLength {
+			return fmt.Errorf("a [signatures] name must be 1 to %d characters", maxSignatureOpLength)
 		}
 		if len(sig) > maxSignatureLength {
 			return fmt.Errorf("signature of %q is longer than %d characters", op, maxSignatureLength)
@@ -65,7 +57,7 @@ func validateSignatures(sigs map[string]string) error {
 }
 
 // evaluateCheck decides the check status of publishing version. Only a
-// service is checked: for any other package, or when no check was sent, the
+// service is checked: for any other package, or with no [check] table, the
 // status is not_checked. The registry never computes a signature or a diff;
 // it only compares the reported breaking change with the version numbers.
 func evaluateCheck(kind string, check *versionCheck, version string, live []*models.PackageVersion) checkOutcome {
@@ -116,21 +108,17 @@ func (o checkOutcome) applyTo(v *models.PackageVersion) {
 	v.Signatures = o.signatures
 }
 
-// checkPublish reads the publish's check, evaluates it against the package's
-// live versions, and refuses a bump_required outcome when enforcement is on.
-// It answers the error itself and returns ok=false when the publish must stop.
-func (h *PackageHandler) checkPublish(w http.ResponseWriter, r *http.Request, pkg *models.Package, m *PackageManifest, version string) (checkOutcome, bool) {
-	check, err := readCheck(r.FormValue("check"))
-	if err != nil {
-		jsonError(w, err.Error(), http.StatusBadRequest)
-		return checkOutcome{}, false
-	}
+// checkPublish evaluates the manifest's check against the package's live
+// versions, adds the major-version suggestion, and refuses a bump_required
+// outcome when enforcement is on. It answers the error itself and returns
+// ok=false when the publish must stop.
+func (h *PackageHandler) checkPublish(w http.ResponseWriter, pkg *models.Package, m *PackageManifest, version string) (checkOutcome, bool) {
 	live, err := h.DB.ListPackageVersions(pkg.ID)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return checkOutcome{}, false
 	}
-	out := evaluateCheck(kindOf(m), check, version, live)
+	out := evaluateCheck(kindOf(m), checkOf(m), version, live)
 	out.suggestion = suggestDeprecation(pkg, version, live)
 	if out.status == models.CheckBumpRequired && h.EnforceVersionCheck {
 		jsonError(w, out.warning, http.StatusUnprocessableEntity)
@@ -141,7 +129,7 @@ func (h *PackageHandler) checkPublish(w http.ResponseWriter, r *http.Request, pk
 
 // publishResponse is the body of a successful publish. It keeps the fields the
 // clients read (package, version, size, sha256) and adds the check's verdict,
-// with its warning when there is one.
+// its warning, and the major-version suggestion when there are any.
 func publishResponse(orgName, pkgName string, pv *models.PackageVersion, size int64, sha string, outcome checkOutcome) map[string]interface{} {
 	resp := map[string]interface{}{
 		"package":      fmt.Sprintf("@%s/%s", orgName, pkgName),

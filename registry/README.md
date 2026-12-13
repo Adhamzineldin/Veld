@@ -82,12 +82,23 @@ listing entry has `kind` (`service`, or `unknown` when there is no `[service]` t
 
 ## Breaking-change check on publish
 
-A service publish may carry a `check` form field, the result of `veld diff` against the last
-published contract: `{"breaking": true, "signatures": {"Users.get": "<signature>"}}`.
-The registry stores the verdict and the signatures verbatim; it never computes them.
+A service writes the publish tool's breaking-change check (`veld diff` against the last published
+contract) into `veld-package.toml`:
 
-- Only a service (a package with a `[service]` table) is checked. Any other package, and a
-  publish with no `check`, is `not_checked`.
+```toml
+[check]
+breaking = true
+
+[signatures]
+"Users.get" = "<signature>"
+```
+
+The registry reads both tables from the validated manifest, stores the verdict and the signatures
+verbatim, and never computes them. A malformed `[signatures]` table (an empty name, or a value that is
+too long) is a 422 like any invalid manifest.
+
+- Only a service (a package with a `[service]` table) is checked. For any other package, or a manifest
+  without `[check]`, the status is `not_checked`.
 - `check_status` is `passed`, `breaking` (a breaking change with a major version bump), or
   `bump_required` (a breaking change without one). The publish response carries `check_status`
   and, for `bump_required`, a `warnings` list.

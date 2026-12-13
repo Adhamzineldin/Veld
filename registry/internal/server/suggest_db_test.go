@@ -27,11 +27,11 @@ func TestNewMajorSuggestsOneDeprecationCommand(t *testing.T) {
 	e := servertest.New(t)
 	owner := e.Register("owner@example.com", "owner", "correct horse battery")
 	e.CreateOrg(owner, "acme")
-	first := publishChecked(t, e, owner, "orders", "1.0.0", "", "")
+	first := publishVersion(t, e, owner, "orders", "1.0.0", "")
 	if got := suggestionOf(t, first); got != "" {
 		t.Fatalf("first publish suggested %q, want nothing", got)
 	}
-	r := publishChecked(t, e, owner, "orders", "2.0.0", "", "")
+	r := publishVersion(t, e, owner, "orders", "2.0.0", "")
 	if r.Status != http.StatusCreated {
 		t.Fatalf("2.0.0: status %d", r.Status)
 	}
@@ -41,7 +41,7 @@ func TestNewMajorSuggestsOneDeprecationCommand(t *testing.T) {
 			t.Fatalf("suggestion %q lacks %q", cmd, want)
 		}
 	}
-	if r := publishChecked(t, e, owner, "orders", "1.5.0", "", ""); r.Status != http.StatusCreated || suggestionOf(t, r) != "" {
+	if r := publishVersion(t, e, owner, "orders", "1.5.0", ""); r.Status != http.StatusCreated || suggestionOf(t, r) != "" {
 		t.Fatalf("1.5.0 after 2.0.0: status %d, want no suggestion", r.Status)
 	}
 }

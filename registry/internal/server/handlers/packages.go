@@ -189,7 +189,7 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	outcome, ok := h.checkPublish(w, r, pkg, validated, manifest.Version)
+	outcome, ok := h.checkPublish(w, pkg, validated, manifest.Version)
 	if !ok {
 		return
 	}
