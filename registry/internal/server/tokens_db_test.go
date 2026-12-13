@@ -7,14 +7,16 @@ import (
 	"github.com/Adhamzineldin/Veld/registry/internal/server/servertest"
 )
 
-// tokenFixture is a user with an admin token, one child of that token and
-// one token made by the session itself.
+// tokenFixture is a user with an admin token bound to one organization, a
+// child of that token and a token the session made itself.
 type tokenFixture struct {
 	env            *servertest.Env
 	session        servertest.Session
+	orgID          string // the organization the admin token is bound to
 	admin          string // plain admin token
 	adminID        string
 	child          string // plain token the admin token created (write scope)
+	childID        string
 	sessionTokenID string // a read token the session created, not the admin token
 }
 
@@ -22,17 +24,18 @@ func newTokenFixture(t *testing.T) tokenFixture {
 	t.Helper()
 	e := servertest.New(t)
 	session := e.Register("owner@example.com", "owner", "correct horse battery")
+	orgID := e.CreateOrg(session, "acme")
 	admin, adminID := e.CreateAPIToken(session.Token, map[string]any{
-		"name": "ci-admin", "scopes": []string{"admin"},
+		"name": "ci-admin", "scopes": []string{"admin"}, "org_id": orgID,
 	})
-	child, _ := e.CreateAPIToken(admin, map[string]any{
+	child, childID := e.CreateAPIToken(admin, map[string]any{
 		"name": "child-write", "scopes": []string{"write"},
 	})
 	_, sessionTokenID := e.CreateAPIToken(session.Token, map[string]any{
 		"name": "session-made", "scopes": []string{"read"},
 	})
-	return tokenFixture{env: e, session: session, admin: admin, adminID: adminID,
-		child: child, sessionTokenID: sessionTokenID}
+	return tokenFixture{env: e, session: session, orgID: orgID, admin: admin, adminID: adminID,
+		child: child, childID: childID, sessionTokenID: sessionTokenID}
 }
 
 // An admin token cannot create a child that outlives it.
@@ -48,8 +51,32 @@ func TestAdminTokenChildCannotOutliveItsParent(t *testing.T) {
 	}
 }
 
+// A child of an org-bound admin token is bound to the same org: a child
+// asking for another org is refused, and one asking for none inherits it.
+func TestAdminTokenChildIsBoundToTheParentsOrg(t *testing.T) {
+	f := newTokenFixture(t)
+	otherOrg := f.env.CreateOrg(f.session, "other")
+
+	r, err := f.env.Do(http.MethodPost, "/api/v1/tokens", f.admin,
+		map[string]any{"name": "wrong-org", "scopes": []string{"read"}, "org_id": otherOrg})
+	if err != nil || r.Status != http.StatusForbidden {
+		t.Fatalf("child for another org: status %d, err %v, want 403", r.Status, err)
+	}
+
+	_, childID := f.env.CreateAPIToken(f.admin, map[string]any{
+		"name": "inherits-org", "scopes": []string{"read"},
+	})
+	var orgID string
+	if err := f.env.DB().QueryRow(`SELECT org_id FROM tokens WHERE id=$1`, childID).Scan(&orgID); err != nil {
+		t.Fatal(err)
+	}
+	if orgID != f.orgID {
+		t.Fatalf("child bound to org %s, want the parent's %s", orgID, f.orgID)
+	}
+}
+
 // An admin token lists only its children, and cannot delete a token it did
-// not create.
+// not create. It can delete its own child, and the child then stops working.
 func TestAdminTokenManagesOnlyItsChildren(t *testing.T) {
 	f := newTokenFixture(t)
 	r, err := f.env.Do(http.MethodGet, "/api/v1/tokens", f.admin, nil)
@@ -74,6 +101,15 @@ func TestAdminTokenManagesOnlyItsChildren(t *testing.T) {
 	}
 	if kept != 1 {
 		t.Fatal("the admin token deleted a token it did not create")
+	}
+
+	r, err = f.env.Do(http.MethodDelete, "/api/v1/tokens/"+f.childID, f.admin, nil)
+	if err != nil || r.Status != http.StatusNoContent {
+		t.Fatalf("delete its own child: status %d, err %v, want 204", r.Status, err)
+	}
+	r, err = f.env.Do(http.MethodGet, "/api/v1/auth/me", f.child, nil)
+	if err != nil || r.Status != http.StatusUnauthorized {
+		t.Fatalf("deleted child token: status %d, err %v, want 401", r.Status, err)
 	}
 }
 
