@@ -127,6 +127,8 @@ func (s *Server) registerRoutes() {
 		{"POST /api/v1/auth/register", nil, authH.Register},
 		{"POST /api/v1/auth/login", nil, authH.Login},
 		{"POST /api/v1/auth/logout", nil, authH.Logout},
+		{"POST /api/v1/auth/change-password", &sessionOnly, authH.ChangePassword},
+		{"POST /api/v1/auth/logout-all", &sessionOnly, authH.LogoutAll},
 		{"POST /api/v1/auth/totp-login", nil, authH.TOTPLogin}, // checks its own second-factor token
 		{"POST /api/v1/auth/verify-email", nil, authH.VerifyEmail},
 		{"GET /api/v1/auth/me", &anyCaller, authH.Me},

@@ -37,8 +37,16 @@ func normalizeRegistration(email, username, password string) (string, string, er
 	if !usernameRe.MatchString(username) {
 		return "", "", errors.New("username must be 3 to 32 characters: letters, digits, '-' and '_', starting with a letter or digit")
 	}
-	if len(password) < minPasswordBytes || len(password) > maxPasswordBytes {
-		return "", "", errors.New("password must be 8 to 72 bytes long")
+	if err := checkPassword(password); err != nil {
+		return "", "", err
 	}
 	return email, username, nil
+}
+
+// checkPassword enforces the length rule every password must meet.
+func checkPassword(password string) error {
+	if len(password) < minPasswordBytes || len(password) > maxPasswordBytes {
+		return errors.New("password must be 8 to 72 bytes long")
+	}
+	return nil
 }

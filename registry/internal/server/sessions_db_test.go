@@ -90,3 +90,89 @@ func mustStatus(t *testing.T, e *servertest.Env, method, path, token string, bod
 		t.Fatalf("%s %s: status %d, want %d: %s", method, path, r.Status, want, r.Body)
 	}
 }
+
+func TestChangePasswordEndsTheOtherSessionsOnly(t *testing.T) {
+	e := servertest.New(t)
+	const old, fresh = "correct horse battery", "new horse staple battery"
+	here := e.Register("change@example.com", "changer", old)
+	there := e.Login("change@example.com", old)
+	mustStatus(t, e, http.MethodPost, "/api/v1/auth/change-password", here.Token, map[string]string{
+		"current_password": old, "new_password": fresh,
+	}, http.StatusOK)
+
+	if got := meStatus(t, e, here.Token); got != http.StatusOK {
+		t.Fatalf("the session that changed the password: status %d, want 200", got)
+	}
+	if got := meStatus(t, e, there.Token); got != http.StatusUnauthorized {
+		t.Fatalf("another session after the change: status %d, want 401", got)
+	}
+	mustStatus(t, e, http.MethodPost, "/api/v1/auth/login", "", map[string]string{
+		"email": "change@example.com", "password": old,
+	}, http.StatusUnauthorized)
+	e.Login("change@example.com", fresh)
+}
+
+func TestChangePasswordNeedsTheCurrentPassword(t *testing.T) {
+	e := servertest.New(t)
+	s := e.Register("wrongcur@example.com", "wrongcur", "correct horse battery")
+	mustStatus(t, e, http.MethodPost, "/api/v1/auth/change-password", s.Token, map[string]string{
+		"current_password": "not the password", "new_password": "new horse staple battery",
+	}, http.StatusUnauthorized)
+	e.Login("wrongcur@example.com", "correct horse battery")
+}
+
+func TestChangePasswordValidatesTheNewPassword(t *testing.T) {
+	e := servertest.New(t)
+	s := e.Register("short@example.com", "shortpw", "correct horse battery")
+	mustStatus(t, e, http.MethodPost, "/api/v1/auth/change-password", s.Token, map[string]string{
+		"current_password": "correct horse battery", "new_password": "short",
+	}, http.StatusBadRequest)
+}
+
+func TestChangePasswordNeedsTheAuthenticatorCodeWhenTwoFactorIsOn(t *testing.T) {
+	e := servertest.New(t)
+	const pw = "correct horse battery"
+	s := e.Register("twofa@example.com", "twofa", pw)
+	secret, err := serverauth.GenerateTOTPSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB().Exec(`UPDATE users SET totp_enabled=true, totp_secret=$1 WHERE id=$2`, secret, s.UserID); err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]string{"current_password": pw, "new_password": "new horse staple battery"}
+	mustStatus(t, e, http.MethodPost, "/api/v1/auth/change-password", s.Token, body, http.StatusUnauthorized)
+
+	code, err := serverauth.CurrentTOTP(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body["current_code"] = code
+	mustStatus(t, e, http.MethodPost, "/api/v1/auth/change-password", s.Token, body, http.StatusOK)
+}
+
+func TestChangePasswordRefusesAPITokens(t *testing.T) {
+	e := servertest.New(t)
+	s := e.Register("tokpw@example.com", "tokpw", "correct horse battery")
+	plain, _ := e.CreateAPIToken(s.Token, map[string]any{"name": "ci", "scopes": []string{"admin"}})
+	mustStatus(t, e, http.MethodPost, "/api/v1/auth/change-password", plain, map[string]string{
+		"current_password": "correct horse battery", "new_password": "new horse staple battery",
+	}, http.StatusForbidden)
+}
+
+func TestLogoutAllEndsEverySessionButNotAPITokens(t *testing.T) {
+	e := servertest.New(t)
+	s := e.Register("all@example.com", "allsess", "correct horse battery")
+	other := e.Login("all@example.com", "correct horse battery")
+	plain, _ := e.CreateAPIToken(s.Token, map[string]any{"name": "ci", "scopes": []string{"read"}})
+	mustStatus(t, e, http.MethodPost, "/api/v1/auth/logout-all", s.Token, nil, http.StatusOK)
+
+	for name, tok := range map[string]string{"this session": s.Token, "the other session": other.Token} {
+		if got := meStatus(t, e, tok); got != http.StatusUnauthorized {
+			t.Fatalf("%s after logout-all: status %d, want 401", name, got)
+		}
+	}
+	if got := meStatus(t, e, plain); got != http.StatusOK {
+		t.Fatalf("API token after logout-all: status %d, want 200", got)
+	}
+}

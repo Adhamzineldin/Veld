@@ -38,3 +38,35 @@ func (d *DB) RevokeSession(id string) error {
 	)
 	return err
 }
+
+// ChangePassword stores a new password hash for userID and revokes every
+// session of that user except keepSessionID, in one transaction.
+func (d *DB) ChangePassword(userID, passwordHash, keepSessionID string) (err error) {
+	tx, err := d.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+	if _, err = tx.Exec(`UPDATE users SET password_hash=$1 WHERE id=$2`, passwordHash, userID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(
+		`UPDATE sessions SET revoked_at=NOW() WHERE user_id=$1 AND id<>$2 AND revoked_at IS NULL`,
+		userID, keepSessionID,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RevokeAllSessions ends every session of userID.
+func (d *DB) RevokeAllSessions(userID string) error {
+	_, err := d.conn.Exec(
+		`UPDATE sessions SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL`, userID,
+	)
+	return err
+}
