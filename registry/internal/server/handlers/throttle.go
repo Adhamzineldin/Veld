@@ -3,6 +3,7 @@ package handlers
 import (
 	"math"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"time"
 
@@ -20,7 +21,18 @@ type Throttle struct {
 
 // clientKey names the bucket of one scope for the request's client address.
 func (t *Throttle) clientKey(r *http.Request, scope string) string {
-	return scope + "|" + t.Clients.Client(r)
+	return scope + "|" + bucketOf(t.Clients.Client(r))
+}
+
+// bucketOf maps a client address to its rate-limit bucket. An IPv6 client owns
+// a whole /64, so the prefix is the bucket; rotating addresses inside it must
+// not give a fresh allowance. IPv4 and unparsable values are kept as they are.
+func bucketOf(addr string) string {
+	a, err := netip.ParseAddr(addr)
+	if err != nil || !a.Is6() || a.Is4In6() {
+		return addr
+	}
+	return netip.PrefixFrom(a, 64).Masked().String()
 }
 
 // take records one attempt under key. When the rule is used up it writes the
