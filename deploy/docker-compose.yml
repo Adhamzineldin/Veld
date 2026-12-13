@@ -1,0 +1,82 @@
+# Veld Registry stack: PostgreSQL 17, the registry, and Caddy in front for TLS.
+# Setup, upgrades, backups and secret rotation: see README.md in this folder.
+name: veld
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: veld
+      POSTGRES_USER: veld
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      # Data lives on the host, in a folder you can back up and move.
+      - ${VELD_DATA_DIR:-./data}/postgres:/var/lib/postgresql/data
+    networks:
+      data:
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U veld -d veld"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  registry:
+    build: ../registry
+    image: veld-registry:local
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      VELD_DSN: postgres://veld:${POSTGRES_PASSWORD}@postgres:5432/veld?sslmode=disable
+      VELD_SECRET: ${VELD_SECRET:?set VELD_SECRET in .env (openssl rand -hex 32)}
+      VELD_BASE_URL: ${VELD_BASE_URL:?set VELD_BASE_URL in .env}
+      VELD_STORAGE: /data/packages
+      # Closed by default: accounts are made with `admin create-user`. Opening
+      # sign-up is a deliberate change in .env (see README.md, upgrade).
+      REGISTRATION_MODE: ${REGISTRATION_MODE:-closed}
+      # The only proxy whose X-Forwarded-For the registry believes: the Caddy
+      # container, at its fixed address on the edge network.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.30.10.10/32}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+    volumes:
+      # The registry runs as uid 10001: chown this folder to 10001 before the first start.
+      - ${VELD_DATA_DIR:-./data}/packages:/data/packages
+    networks:
+      edge:
+      data:
+
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    depends_on:
+      - registry
+    environment:
+      # A domain (registry.example.com) gets automatic HTTPS. http://localhost serves plain HTTP.
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      edge:
+        ipv4_address: 172.30.10.10
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.10.0/24
+  data:
+
+volumes:
+  caddy_data:
+  caddy_config:
