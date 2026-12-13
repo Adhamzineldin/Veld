@@ -294,8 +294,12 @@ func trustedProxies(fromFile []string) []string {
 }
 
 // envLimits overrides the file's rate limits with the RATE_* variables. A
-// value that is not a positive whole number is an error, never ignored.
+// value that is not a positive whole number is an error, never ignored, and so
+// is a negative count in the file.
 func envLimits(fromFile ratelimit.Limits) (ratelimit.Limits, error) {
+	if err := fromFile.Validate(); err != nil {
+		return fromFile, err
+	}
 	l := fromFile
 	settings := []struct {
 		env string

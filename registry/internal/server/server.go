@@ -124,6 +124,9 @@ func New(cfg Config) (*Server, error) {
 
 // newThrottle builds the rate limiter and the trusted-proxy rules from cfg.
 func newThrottle(cfg Config) (*handlers.Throttle, error) {
+	if err := cfg.RateLimits.Validate(); err != nil {
+		return nil, err
+	}
 	clients, err := clientip.New(cfg.TrustedProxies)
 	if err != nil {
 		return nil, fmt.Errorf("trusted proxies: %w", err)

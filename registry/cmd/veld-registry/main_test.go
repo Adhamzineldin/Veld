@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -129,5 +130,22 @@ func TestBoolSettingPrefersAValidEnvironmentValue(t *testing.T) {
 		if got := boolSetting("VERSION_CHECK_ENFORCE_TEST", tc.fromFile); got != tc.want {
 			t.Errorf("env %q file %v = %v, want %v", tc.env, tc.fromFile, got, tc.want)
 		}
+	}
+}
+
+// A negative count in the config file would refuse every request of that kind,
+// so it stops start-up with a message naming the key, like a bad RATE_* value.
+func TestServeConfigRejectsNegativeFileRateLimits(t *testing.T) {
+	for _, key := range []string{
+		"login_per_ip_per_minute", "login_failures_per_account", "register_per_ip_per_hour",
+		"two_factor_failures_per_account", "tokens_per_account_per_hour", "publish_per_token_per_hour",
+	} {
+		t.Run(key, func(t *testing.T) {
+			args := runCase(t, settingCase{file: `{"dsn":"d","secret":"0123456789abcdef","rate_limits":{"` + key + `":-1}}`})
+			_, err := serveConfig(args, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), key) {
+				t.Fatalf("serveConfig = %v, want an error naming %s", err, key)
+			}
+		})
 	}
 }
