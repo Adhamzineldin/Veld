@@ -461,15 +461,7 @@ func (h *AuthHandler) setSessionCookie(w http.ResponseWriter, r *http.Request, j
 // whenever the registry is served over https (its public base URL, or this
 // request), so the browser never sends the session over plain http.
 func (h *AuthHandler) setCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     serverauth.SessionCookie,
-		Value:    value,
-		MaxAge:   maxAge,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   r.TLS != nil || strings.HasPrefix(strings.ToLower(h.BaseURL), "https://"),
-		SameSite: http.SameSiteLaxMode,
-	})
+	serverauth.SetSessionCookie(w, r, h.BaseURL, value, maxAge)
 }
 
 // ── Token endpoints ────────────────────────────────────────────────────────────

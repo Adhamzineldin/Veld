@@ -51,6 +51,10 @@ var (
 	ErrInsufficientScope = errors.New("token lacks the required scope")
 	ErrSessionRequired   = errors.New("this action requires an interactive login, not an API token")
 	ErrSessionEnded      = errors.New("the login session has ended")
+	// ErrStaleSession marks a session credential that can never work again:
+	// expired, revoked, ended or naming a user that is gone. It is not set for
+	// a server error, so a database outage never clears anybody's cookie.
+	ErrStaleSession = errors.New("the session credential is stale")
 )
 
 // caller is who a request acts as: a user, and either an API token or the
@@ -66,6 +70,9 @@ type Authenticator struct {
 	store  Store
 	secret string
 	now    func() time.Time
+	// BaseURL is the registry's public URL; an https one makes the cookie Secure
+	// when a stale cookie is cleared.
+	BaseURL string
 }
 
 // NewAuthenticator builds an Authenticator over store, verifying JWTs with secret.
@@ -78,6 +85,12 @@ func (a *Authenticator) Require(req Requirement) func(http.Handler) http.Handler
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			c, err := a.authenticate(r)
+			if err != nil && req.Optional && staleCookie(r, err) {
+				// An ended session cookie on a route that does not need a login is
+				// an anonymous visitor; the cookie is cleared so it is not sent again.
+				SetSessionCookie(w, r, a.BaseURL, "", -1)
+				c, err = caller{}, nil
+			}
 			if err == nil {
 				err = authorize(req, c.user, c.token)
 			}
@@ -168,15 +181,21 @@ func SessionIDFromRequest(r *http.Request, secret string) string {
 func (a *Authenticator) fromSession(jwt string) (caller, error) {
 	claims, err := VerifyJWT(jwt, a.secret, PurposeSession)
 	if err != nil {
-		return caller{}, errors.Join(ErrUnauthenticated, err)
+		return caller{}, errors.Join(ErrUnauthenticated, ErrStaleSession, err)
 	}
 	active, err := a.store.SessionActive(claims.Sid, claims.Sub, a.now())
-	if err != nil || !active {
-		return caller{}, errors.Join(ErrUnauthenticated, ErrSessionEnded)
-	}
-	user, err := a.user(claims.Sub)
 	if err != nil {
-		return caller{}, err
+		return caller{}, errors.Join(ErrUnauthenticated, err)
+	}
+	if !active {
+		return caller{}, errors.Join(ErrUnauthenticated, ErrSessionEnded, ErrStaleSession)
+	}
+	user, err := a.store.GetUserByID(claims.Sub)
+	if err != nil {
+		return caller{}, errors.Join(ErrUnauthenticated, err)
+	}
+	if user == nil { // the account is gone: this cookie can never work again
+		return caller{}, errors.Join(ErrUnauthenticated, ErrStaleSession)
 	}
 	return caller{user: user, session: claims.Sid}, nil
 }

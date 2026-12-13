@@ -213,6 +213,7 @@ func (s *Server) registerRoutes() {
 	// Sessions hold every scope; API tokens need the scope named. Handlers add
 	// resource checks (org role, org-bound tokens) on top.
 	authn := serverauth.NewAuthenticator(s.db, s.cfg.JWTSecret)
+	authn.BaseURL = s.cfg.BaseURL
 	var (
 		public      = serverauth.Requirement{Optional: true}
 		anyCaller   = serverauth.Requirement{}
