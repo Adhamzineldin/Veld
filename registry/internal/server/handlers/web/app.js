@@ -336,19 +336,19 @@ function renderPackageDetail() {
     (manage ? `
       <button class="btn btn-ghost btn-sm" ${act('click', 'setPackageVisibility', priv ? 'public' : 'private')}>${priv ? 'Make public' : 'Make private'}</button>
       <button class="btn btn-ghost btn-sm" ${act('click', 'openDeprecateRange')}>Deprecate range</button>` : '');
-  const latest = versions[0];
+  const latest = pkg.latest_version; // skips yanked versions
   const cell = 'padding:5px 0;border:none';
   document.getElementById('detail-info-card').innerHTML = `
     <div class="section-title mb-3">Package info</div>
     <table style="width:100%;border:none">
       <tr><td class="text-muted text-sm" style="${cell}">Scope</td><td style="${cell};font-family:var(--mono);font-size:12px">@${esc(org)}</td></tr>
       <tr><td class="text-muted text-sm" style="${cell}">Visibility</td><td style="${cell}"><span class="badge ${priv?'badge-priv':'badge-pub'}">${esc(pkg.visibility)}</span></td></tr>
-      <tr><td class="text-muted text-sm" style="${cell}">Latest</td><td style="${cell};font-family:var(--mono);font-size:12px">${latest ? 'v'+esc(latest.version) : '—'}</td></tr>
+      <tr><td class="text-muted text-sm" style="${cell}">Latest</td><td style="${cell};font-family:var(--mono);font-size:12px">${latest ? 'v'+esc(latest) : '—'}</td></tr>
       <tr><td class="text-muted text-sm" style="${cell}">Versions</td><td style="${cell}">${versions.length}</td></tr>
       <tr><td class="text-muted text-sm" style="${cell}">Published</td><td style="${cell}">${timeAgo(pkg.created_at)}</td></tr>
     </table>`;
   renderVersions(org, name, versions, manage);
-  const lv = latest ? latest.version : '1.0.0';
+  const lv = latest || '1.0.0';
   document.getElementById('install-dep-code').textContent = `"dependencies": {\n  "@${org}/${name}": "${lv}"\n}`;
   document.getElementById('install-pull-code').textContent = `veld pull @${org}/${name}@${lv}`;
   document.getElementById('install-import-code').textContent =

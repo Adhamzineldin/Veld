@@ -266,3 +266,16 @@ func TestTokenFormSendsOnlyKnownScopes(t *testing.T) {
 		}
 	}
 }
+
+// The package page shows the server's latest_version, which skips yanked
+// versions. versions[0] is just the first row, so a yanked or older version
+// could be shown as latest.
+func TestPackagePageShowsTheServersLatestVersion(t *testing.T) {
+	_, script := get(t, webMux(), "/assets/app.js")
+	if strings.Contains(script, "= versions[0]") {
+		t.Error("app.js takes the latest version from versions[0]; use pkg.latest_version")
+	}
+	if !strings.Contains(script, "pkg.latest_version") {
+		t.Error("app.js never reads pkg.latest_version on the package page")
+	}
+}
