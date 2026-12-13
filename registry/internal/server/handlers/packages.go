@@ -228,6 +228,8 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		Manifest:    string(manifestJSON),
 		PublishedBy: u.ID,
 		PublishedAt: time.Now().UTC(),
+		Kind:        kindOf(validated),
+		Consumes:    consumesOf(validated),
 	}
 	if err := h.DB.CreatePackageVersion(pv); err != nil {
 		if delErr := h.Storage.Delete(tarballKey); delErr != nil {

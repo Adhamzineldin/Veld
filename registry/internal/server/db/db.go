@@ -440,18 +440,31 @@ func (d *DB) CountPackages() (int, error) {
 
 // ── Package Versions ──────────────────────────────────────────────────────────
 
+// CreatePackageVersion stores a new version with its service metadata.
 func (d *DB) CreatePackageVersion(v *models.PackageVersion) error {
-	_, err := d.conn.Exec(`
-		INSERT INTO package_versions(id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,published_by,published_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+	consumes := v.Consumes
+	if consumes == nil {
+		consumes = []string{}
+	}
+	consumesJSON, err := json.Marshal(consumes)
+	if err != nil {
+		return err
+	}
+	kind := v.Kind
+	if kind == "" {
+		kind = models.KindUnknown
+	}
+	_, err = d.conn.Exec(`
+		INSERT INTO package_versions(id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,published_by,published_at,kind,consumes)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 		v.ID, v.PackageID, v.Version, v.TarballKey, v.TarballSHA,
-		v.TarballSize, v.Manifest, v.PublishedBy, v.PublishedAt,
+		v.TarballSize, v.Manifest, v.PublishedBy, v.PublishedAt, kind, string(consumesJSON),
 	)
 	return err
 }
 
 const versionSelectCols = `
-	SELECT id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,deprecated,published_by,published_at,deleted_at,yanked_at,yank_reason,sunset_at
+	SELECT id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,deprecated,published_by,published_at,deleted_at,yanked_at,yank_reason,sunset_at,kind,consumes
 	FROM package_versions`
 
 // rowScanner is the part of *sql.Row and *sql.Rows that scanVersionRow reads.
@@ -463,14 +476,18 @@ type rowScanner interface {
 func scanVersionRow(s rowScanner) (*models.PackageVersion, error) {
 	pv := &models.PackageVersion{}
 	var dep sql.NullString
+	var consumes string
 	err := s.Scan(&pv.ID, &pv.PackageID, &pv.Version, &pv.TarballKey, &pv.TarballSHA,
 		&pv.TarballSize, &pv.Manifest, &dep, &pv.PublishedBy, &pv.PublishedAt, &pv.DeletedAt,
-		&pv.YankedAt, &pv.YankReason, &pv.SunsetAt)
+		&pv.YankedAt, &pv.YankReason, &pv.SunsetAt, &pv.Kind, &consumes)
 	if err != nil {
 		return nil, err
 	}
 	if dep.Valid {
 		pv.Deprecated = dep.String
+	}
+	if err := json.Unmarshal([]byte(consumes), &pv.Consumes); err != nil {
+		return nil, fmt.Errorf("stored consumes of %s@%s: %w", pv.PackageID, pv.Version, err)
 	}
 	return pv, nil
 }

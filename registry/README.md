@@ -65,6 +65,20 @@ Nothing is deprecated automatically. Publishing a new major version answers with
 - A version listing entry has `sunset_at` and `sunset_passed`. A passed sunset is advice only:
   the registry never refuses a download because of it.
 
+## Service metadata
+
+A package is a service when its `veld-package.toml` has a `[service]` table:
+
+```toml
+[service]
+consumes = ["@acme/users", "@acme/billing"]
+```
+
+`consumes` is optional and lists the `@org/name` services this service calls; each must be
+valid, not the service itself, and listed once (otherwise publish answers 422). Every version
+listing entry has `kind` (`service`, or `unknown` when there is no `[service]` table) and
+`consumes`. Versions published before this metadata existed read as `unknown`.
+
 ## Running with PostgreSQL
 
 ```bash

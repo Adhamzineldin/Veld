@@ -50,6 +50,15 @@ type PackageManifest struct {
 	// Dependencies maps `@org/name` to a semver range (the package's own
 	// `[dependencies]`, written by `veld publish`).
 	Dependencies map[string]string `toml:"dependencies"`
+	// Service is the optional [service] table. Its presence makes the package
+	// a service; without it the package's kind is unknown.
+	Service *ServiceSection `toml:"service"`
+}
+
+// ServiceSection is the [service] table of veld-package.toml.
+type ServiceSection struct {
+	// Consumes lists the @org/name services this service calls.
+	Consumes []string `toml:"consumes"`
 }
 
 // ValidateNames checks the org/name/version triple from the publish form. The
@@ -174,6 +183,9 @@ func checkManifest(m *PackageManifest, org, name, version string, sums map[strin
 	if err := checkDependencies(m, org, name); err != nil {
 		return err
 	}
+	if err := checkService(m, org, name); err != nil {
+		return err
+	}
 	for p, sum := range m.Files {
 		if !sha256Re.MatchString(sum) {
 			return fmt.Errorf("manifest checksum for %q is not a sha256 hex digest", p)
@@ -241,6 +253,33 @@ func checkDependencies(m *PackageManifest, org, name string) error {
 		if !ValidRange(rng) {
 			return fmt.Errorf("dependency %q has an invalid version range %q", dep, rng)
 		}
+	}
+	return nil
+}
+
+// checkService checks the optional [service] table. It names the services
+// the package consumes; each must be a valid package name, other than the
+// package itself, and listed once.
+func checkService(m *PackageManifest, org, name string) error {
+	if m.Service == nil {
+		return nil
+	}
+	if len(m.Service.Consumes) > maxDependencies {
+		return fmt.Errorf("[service] lists more than %d consumed services", maxDependencies)
+	}
+	self := "@" + org + "/" + name
+	seen := map[string]bool{}
+	for _, svc := range m.Service.Consumes {
+		if !depNameRe.MatchString(svc) || strings.Contains(svc, "..") {
+			return fmt.Errorf("service consumes %q, which is not a valid package name (@org/name)", svc)
+		}
+		if svc == self {
+			return fmt.Errorf("service %q cannot consume itself", self)
+		}
+		if seen[svc] {
+			return fmt.Errorf("service consumes %q more than once", svc)
+		}
+		seen[svc] = true
 	}
 	return nil
 }

@@ -76,6 +76,10 @@ type PackageVersion struct {
 	// SunsetPassed is computed when the version is presented; it is advice only.
 	SunsetAt     *time.Time `json:"sunset_at,omitempty"`
 	SunsetPassed bool       `json:"sunset_passed"`
+	// Kind is KindService when the package's manifest has a [service] table,
+	// and KindUnknown otherwise. Consumes lists the services a service calls.
+	Kind     string   `json:"kind"`
+	Consumes []string `json:"consumes,omitempty"`
 	// Dependencies is the package's own `[dependencies]` (name -> semver range), derived
 	// from Manifest so clients can resolve a graph without downloading.
 	Dependencies map[string]string `json:"dependencies"`
@@ -229,3 +233,9 @@ func atoi(s string) int {
 	}
 	return n
 }
+
+// Kinds of package, as recorded for each version.
+const (
+	KindUnknown = "unknown" // no [service] table in the manifest
+	KindService = "service"
+)
