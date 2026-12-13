@@ -621,24 +621,35 @@ func (d *DB) ListPackageVersions(packageID string) ([]*models.PackageVersion, er
 }
 
 // SetVersionYank yanks a live version (yank true) or restores it. It reports
-// false when the version is missing, deleted, or already in that state.
-func (d *DB) SetVersionYank(packageID, version string, yank bool, reason string) (bool, error) {
-	var res sql.Result
-	var err error
-	if yank {
-		res, err = d.conn.Exec(`UPDATE package_versions SET yanked_at = NOW(), yank_reason = $3
-			WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL AND yanked_at IS NULL`,
-			packageID, version, reason)
-	} else {
-		res, err = d.conn.Exec(`UPDATE package_versions SET yanked_at = NULL, yank_reason = ''
-			WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL AND yanked_at IS NOT NULL`,
-			packageID, version)
-	}
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n == 1, err
+// false when the version is missing, deleted, or already in that state. A real
+// change is audited in the same transaction; a refused one records nothing.
+func (d *DB) SetVersionYank(packageID, version string, yank bool, reason string, ev AuditEntry) (bool, error) {
+	changed := false
+	err := d.inTx(func(tx *sql.Tx) error {
+		var res sql.Result
+		var err error
+		if yank {
+			res, err = tx.Exec(`UPDATE package_versions SET yanked_at = NOW(), yank_reason = $3
+				WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL AND yanked_at IS NULL`,
+				packageID, version, reason)
+			ev.Action, ev.Detail = ActionVersionYank, map[string]any{"reason": reason}
+		} else {
+			res, err = tx.Exec(`UPDATE package_versions SET yanked_at = NULL, yank_reason = ''
+				WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL AND yanked_at IS NOT NULL`,
+				packageID, version)
+			ev.Action = ActionVersionUnyank
+		}
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n != 1 {
+			return err
+		}
+		changed = true
+		return recordAudit(tx, ev)
+	})
+	return changed && err == nil, err
 }
 
 func (d *DB) DeprecatePackageVersion(packageID, version, message string, ev AuditEntry) error {

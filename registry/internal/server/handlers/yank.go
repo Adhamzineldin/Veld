@@ -45,7 +45,7 @@ func (h *PackageHandler) changeYank(w http.ResponseWriter, r *http.Request, yank
 		jsonError(w, "version not found", http.StatusNotFound)
 		return
 	}
-	changed, err := h.DB.SetVersionYank(pkg.ID, ver.Version, yank, reason)
+	changed, err := h.DB.SetVersionYank(pkg.ID, ver.Version, yank, reason, versionAudit(r, pkg, ver.Version, nil))
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
