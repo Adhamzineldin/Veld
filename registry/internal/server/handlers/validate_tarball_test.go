@@ -327,3 +327,23 @@ func TestValidatePackageRefusesSmallSparseEntry(t *testing.T) {
 		t.Fatal("accepted a sparse entry")
 	}
 }
+
+// The file limit counts regular files. Directory entries have their own cap and
+// do not eat into it.
+func TestValidatePackageCountsOnlyRegularFilesAgainstTheFileLimit(t *testing.T) {
+	lim := DefaultLimits()
+	lim.Files = 2
+	dirs := []entry{{name: "contracts/", typ: tar.TypeDir}, {name: "contracts/x/", typ: tar.TypeDir}}
+	ok := append(dirs, goodEntries()...) // two files, two directories
+	if _, err := ValidatePackage("acme", "lib", "1.0.0", bytes.NewReader(gzipData(entriesTar(t, ok))), lim); err != nil {
+		t.Fatalf("directories were counted as files: %v", err)
+	}
+	tooMany := append(goodEntries(), entry{name: "contracts/c.veld", body: "x"})
+	if _, err := ValidatePackage("acme", "lib", "1.0.0", bytes.NewReader(gzipData(entriesTar(t, tooMany))), lim); err == nil {
+		t.Fatal("accepted more regular files than the limit")
+	}
+	manyDirs := []entry{{name: "d1/", typ: tar.TypeDir}, {name: "d2/", typ: tar.TypeDir}, {name: "d3/", typ: tar.TypeDir}}
+	if _, err := ValidatePackage("acme", "lib", "1.0.0", bytes.NewReader(gzipData(entriesTar(t, append(manyDirs, goodEntries()...)))), lim); err == nil {
+		t.Fatal("accepted an unbounded number of directory entries")
+	}
+}

@@ -85,7 +85,7 @@ func ValidateNames(org, name, version string) error {
 type Limits struct {
 	UploadBytes   int64 // the compressed upload, as sent
 	UnpackedBytes int64 // total decompressed bytes of all entries
-	Files         int   // tar entries, directories included
+	Files         int   // regular files; directory entries get the same separate cap
 }
 
 // DefaultLimits is used when the configuration sets no value: 5 MB upload,
@@ -123,7 +123,7 @@ func ValidatePackage(org, name, version string, tarball io.Reader, lim Limits) (
 	var manifest *PackageManifest
 	sums := map[string]string{}
 	seen := map[string]bool{}
-	entries := 0
+	files, dirs := 0, 0
 	var total int64
 	for {
 		hdr, err := tr.Next()
@@ -133,11 +133,11 @@ func ValidatePackage(org, name, version string, tarball io.Reader, lim Limits) (
 		if err != nil {
 			return nil, errors.New("tarball is corrupt or exceeds the size limit")
 		}
-		entries++
-		if entries > lim.Files {
-			return nil, errors.New("tarball has too many entries")
-		}
 		if hdr.Typeflag == tar.TypeDir {
+			dirs++
+			if dirs > lim.Files {
+				return nil, errors.New("tarball has too many entries")
+			}
 			// Directories are not extracted, but their names get the same rule.
 			if err := checkEntryName(strings.TrimSuffix(hdr.Name, "/")); err != nil {
 				return nil, err
@@ -149,6 +149,10 @@ func ValidatePackage(org, name, version string, tarball io.Reader, lim Limits) (
 		}
 		if err := checkEntryName(hdr.Name); err != nil {
 			return nil, err
+		}
+		files++
+		if files > lim.Files {
+			return nil, errors.New("tarball has too many entries")
 		}
 		if err := checkSize(hdr, lim.UnpackedBytes-total); err != nil {
 			return nil, err
