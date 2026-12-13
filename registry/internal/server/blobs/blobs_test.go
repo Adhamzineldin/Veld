@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,5 +118,24 @@ func TestReadWorksOnALegacyKey(t *testing.T) {
 	got, err := s.Read(legacy, digestOf(data), int64(len(data)))
 	if err != nil || string(got) != string(data) {
 		t.Fatalf("legacy Read: %q, %v", got, err)
+	}
+}
+
+// A source that does not hash to the recorded digest must never reach the
+// blob key, not even briefly: the check runs before the write.
+func TestEnsureRefusesASourceBeforeWritingIt(t *testing.T) {
+	s, _ := newStore(t)
+	recorded := digestOf([]byte("the bytes the database recorded"))
+	key, _ := Key(recorded)
+	open := func() (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("bytes that do not match")), nil
+	}
+
+	if err := s.ensure(key, recorded, open); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("ensure with a mismatched source: err %v, want ErrCorrupt", err)
+	}
+	if rc, err := s.backend.Get(key); err == nil {
+		rc.Close()
+		t.Fatalf("a mismatched source left a file at %s", key)
 	}
 }

@@ -77,7 +77,9 @@ func (s *Store) Commit(key, sha string, open func() (io.ReadCloser, error), inse
 }
 
 // ensure writes the blob unless a file with the right digest is already there.
-// It must run under the key lock.
+// It must run under the key lock. The source is read once into memory (tarballs
+// are capped at the upload limit) and checked against sha before anything is
+// written, so bytes that do not match never reach the blob key.
 func (s *Store) ensure(key, sha string, open func() (io.ReadCloser, error)) error {
 	ok, err := s.holds(key, sha)
 	if err != nil || ok {
@@ -88,12 +90,16 @@ func (s *Store) ensure(key, sha string, open func() (io.ReadCloser, error)) erro
 		return fmt.Errorf("open source for blob %s: %w", key, err)
 	}
 	defer src.Close()
-	h := sha256.New()
-	if _, err := s.backend.Put(key, io.TeeReader(src, h)); err != nil {
-		return fmt.Errorf("write blob %s: %w", key, err)
+	var buf bytes.Buffer
+	if _, err := io.Copy(&buf, src); err != nil {
+		return fmt.Errorf("read source for blob %s: %w", key, err)
 	}
-	if hex.EncodeToString(h.Sum(nil)) != sha {
+	sum := sha256.Sum256(buf.Bytes())
+	if hex.EncodeToString(sum[:]) != sha {
 		return fmt.Errorf("%w: source for %s", ErrCorrupt, key)
+	}
+	if _, err := s.backend.Put(key, bytes.NewReader(buf.Bytes())); err != nil {
+		return fmt.Errorf("write blob %s: %w", key, err)
 	}
 	return nil
 }
