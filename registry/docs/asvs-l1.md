@@ -16,14 +16,12 @@ Evidence paths are relative to `registry/`. Test names are in
 
 ## Summary
 
-- Met: 58 controls, partly: 8, n/a: 2, not verified: 1 (see the tables).
+- Met: 59 controls, partly: 7, n/a: 2, not verified: 1 (see the tables).
 - Open gaps: CSRF relies on `SameSite=Lax` with no token (V3); the JWT secret
   is checked for length only (V3); TLS is terminated outside the process, so
-  the service cannot enforce it alone (V9); a dependency scan reports
-  Go standard library findings (V14, see below).
-- Dependency scan (govulncheck): **17 standard library vulnerabilities are
-  reported**, all fixed in newer Go toolchains (go1.27.2 to go1.27.5). Details
-  in section 4. The CI step is advisory: it reports findings but does not fail the job.
+  the service cannot enforce it alone (V9).
+- Dependency scan (govulncheck): **no reachable vulnerabilities** on go1.27.5.
+  The CI step fails the job on any reachable finding (section 4).
 
 ## 1. Architecture, design and threat modelling (V1)
 
@@ -68,21 +66,19 @@ Evidence paths are relative to `registry/`. Test names are in
 
 ## 4. Dependency and supply chain (V14, V15)
 
-govulncheck run locally on 2026-12-13 with `golang.org/x/vuln/cmd/govulncheck@v1.1.4`,
-from `registry/`, on local toolchain go1.27.1.
+govulncheck run on 2026-12-13 with `golang.org/x/vuln/cmd/govulncheck@v1.1.4`, from
+`registry/`, on go1.27.5 (the release `registry/go.mod` and the Dockerfile now pin).
 
 | Result | Count | Notes |
 |---|---|---|
-| Vulnerabilities in the Go standard library that the code reaches | 17 | GO-2026-6603, 6605, 6607, 6608, 6610, 6611, 6612, 6613, 6617, 6809, 6859, 7037, 7038, 7039, 7049, 7051, 7052. Fixed in go1.27.2 to go1.27.5. |
-| Vulnerabilities in imported packages (not called) | 2 | Reported, not reached |
-| Vulnerabilities in required modules (not called) | 23 | Reported, not reached |
+| Vulnerabilities the code reaches | 0 | "No vulnerabilities found." The earlier 17 standard library findings (fixed in go1.27.2 to go1.27.5) are gone. |
+| Vulnerabilities in imported packages (not called) | 0 | |
+| Vulnerabilities in required modules (not called) | 21 | Reported, not reached |
 
-Status: **partly**. The scan is in CI (`.github/workflows/ci.yml`, step
-"Registry vulnerability scan (govulncheck)"). It is advisory (`continue-on-error`): it lists the findings
-but does not fail the job, so the Rust client tests and the end-to-end test still run. The
-findings go away when the Go toolchain is moved to a release that includes the fixes. CI uses the Go version from
-`registry/go.mod` (1.26), so the findings there may differ from the local run.
-The fix is a toolchain bump, not a code change in this review.
+Status: **met**. The scan is in CI (`.github/workflows/ci.yml`, step
+"Registry vulnerability scan (govulncheck)") and fails the job on any reachable
+vulnerability. CI takes the Go version from `registry/go.mod` (1.27.5), the same
+release as the Dockerfile builder image. A test asserts both.
 
 ## 5. Input validation (V5)
 
@@ -170,7 +166,7 @@ The fix is a toolchain bump, not a code change in this review.
 | HTTP timeouts are set | met | `server.go:155-157` (`ReadHeaderTimeout`, `IdleTimeout`); per-route read and write deadlines at `server.go:293-302` |
 | Shutdown drains open requests | met | `TestServeDrainsOpenRequestsOnShutdown` |
 | Secrets come from environment or config, not from the repo | partly | `cmd/veld-registry/settings.go:88-102` reads env and file. No secret scanning in CI was checked. |
-| Dependency vulnerabilities are scanned in CI | partly | govulncheck step added; advisory, reports standard library findings without failing the job (section 4) |
+| Dependency vulnerabilities are scanned in CI | met | govulncheck step fails the job on a reachable finding (section 4) |
 
 ## 14. Not applicable
 
@@ -225,8 +221,7 @@ a thin margin, and not yet stable across cold starts**.
 
 ## 17. Open items
 
-1. Decide the Go toolchain bump so govulncheck reports no findings (section 4).
-2. CSRF token or a stricter cookie policy (section 3).
-3. Session idle timeout and a stronger JWT secret check (section 3).
-4. Investigate the cold-start publish latency (section 16).
-5. Verify TOTP secret encryption and the remaining web UI DOM sinks (section 15).
+1. CSRF token or a stricter cookie policy (section 3).
+2. Session idle timeout and a stronger JWT secret check (section 3).
+3. Investigate the cold-start publish latency (section 16).
+4. Verify TOTP secret encryption and the remaining web UI DOM sinks (section 15).
