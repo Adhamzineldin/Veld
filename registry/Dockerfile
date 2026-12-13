@@ -13,5 +13,8 @@ WORKDIR /data
 COPY --from=build /out/veld-registry /usr/local/bin/veld-registry
 ENV VELD_ADDR=:8080 VELD_STORAGE=/data/packages
 EXPOSE 8080
+# Readiness: the process is up and the database answers. The port comes from VELD_ADDR.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD sh -c 'wget -q -O /dev/null "http://127.0.0.1:${VELD_ADDR##*:}/readyz"'
 VOLUME /data
 ENTRYPOINT ["veld-registry"]
