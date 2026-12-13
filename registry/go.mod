@@ -1,6 +1,6 @@
 module github.com/Adhamzineldin/Veld/registry
 
-go 1.26
+go 1.27.5
 
 require (
 	github.com/lib/pq v1.10.9
