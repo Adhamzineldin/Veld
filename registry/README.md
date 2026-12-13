@@ -58,6 +58,32 @@ docker run -p 8080:8080 -v veld-data:/data \
   -e VELD_SECRET="$(openssl rand -hex 32)" veld-registry
 ```
 
+## Operator commands
+
+`veld-registry` with no arguments, or with flags, runs the server (`serve`). The other commands
+take the same `--config`, `--dsn`, `--storage` and `--secret` settings as the server:
+
+```bash
+veld-registry admin create-user --email you@example.com --username admin < password-file
+veld-registry verify --dsn "$VELD_DSN" --storage /data/packages
+```
+
+- `admin create-user` makes an account without the HTTP API, so it works while registration is
+  closed. The password is read from stdin (first line, its line ending removed), never from
+  argv. The command prints the username, never the email.
+- `verify` checks every stored tarball that is not deleted against the sha256 and size recorded at
+  publish. It prints each `missing:` or `corrupt:` problem and exits 1 if there is any.
+
+In the container: `docker compose exec -T registry veld-registry verify`.
+
+## Health probes
+
+- `GET /healthz`: 200 while the process serves HTTP.
+- `GET /readyz`: 200 when the database answers within 2 seconds, otherwise 503 with no detail.
+
+Neither needs credentials. The Docker image's HEALTHCHECK uses `/readyz`. Operations for backup,
+restore and the Compose stack are in `deploy/README.md`.
+
 ## Tests
 
 ```bash
