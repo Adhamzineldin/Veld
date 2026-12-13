@@ -36,6 +36,8 @@ services:
       VELD_STORAGE: /data/packages
       # Closed by default: accounts are made with `admin create-user`. Opening
       # sign-up is a deliberate change in .env (see README.md, upgrade).
+      # NOT ENFORCED YET: the registry does not read REGISTRATION_MODE until the
+      # registration release (see README.md, Open items). Sign-up stays open until then.
       REGISTRATION_MODE: ${REGISTRATION_MODE:-closed}
       # Required in "domain" mode: the email domains that may sign up, comma-separated.
       REGISTRATION_DOMAINS: ${REGISTRATION_DOMAINS:-}
