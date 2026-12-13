@@ -49,6 +49,28 @@ Terminate TLS in front of the registry (the CLI requires `https` except for loca
 Create a user with `POST /api/v1/auth/register`, an org with `POST /api/v1/orgs`, and an API token
 (`vtk_...`, scope `write` to publish) with `POST /api/v1/tokens`.
 
+## Audit log and ownership
+
+Every change below writes one row to `audit_events` in the same transaction as the change,
+so a change that was made always has its row and a refused change has none:
+
+- organization created; member added, role changed or removed; ownership transferred
+- API token created or deleted; two-factor sign-in enabled or disabled (account-level, no org)
+- package version published, deprecated or deleted
+
+A row holds the actor, the org (empty for account-level events), the action, the target
+(a username, a token id or `@org/name@version`), the client address (the connection's peer
+address) and a small JSON detail (roles, token name and scopes, version checksum, message).
+Passwords, tokens, token hashes, TOTP secrets and email addresses are never stored.
+Rows are never edited or deleted by the registry.
+
+- `GET /api/v1/orgs/{org}/audit?limit=&cursor=`: owners only. Returns `events` newest first
+  (`limit` 1 to 200, default 50) and `next_cursor`, which is empty on the last page. Pass
+  `next_cursor` back as `cursor` to get the next page.
+- `POST /api/v1/orgs/{org}/transfer` with `{"username": "..."}`: owners only. The named
+  existing member becomes the owner and the caller becomes an admin. Refused with 403 for a
+  non-owner, 409 for a user who is not a member, and 400 for a transfer to oneself.
+
 ## Docker
 
 ```bash
