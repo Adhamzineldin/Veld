@@ -12,8 +12,9 @@ import (
 
 // fakeStore is an in-memory Store.
 type fakeStore struct {
-	users  map[string]*models.User
-	tokens map[string]*models.Token // by hash
+	users    map[string]*models.User
+	tokens   map[string]*models.Token // by hash
+	sessions map[string]string        // live session ID -> user ID
 }
 
 func (f *fakeStore) GetUserByID(id string) (*models.User, error) { return f.users[id], nil }
@@ -21,6 +22,10 @@ func (f *fakeStore) GetTokenByHash(h string) (*models.Token, error) {
 	return f.tokens[h], nil
 }
 func (f *fakeStore) TouchToken(string) {}
+
+func (f *fakeStore) SessionActive(id, userID string, _ time.Time) (bool, error) {
+	return f.sessions[id] == userID && userID != "", nil
+}
 
 // fixture holds credentials of every kind the authorization matrix covers.
 type fixture struct {
@@ -31,7 +36,11 @@ type fixture struct {
 
 func newFixture(t *testing.T) fixture {
 	t.Helper()
-	store := &fakeStore{users: map[string]*models.User{"u1": {ID: "u1"}}, tokens: map[string]*models.Token{}}
+	store := &fakeStore{
+		users:    map[string]*models.User{"u1": {ID: "u1"}},
+		tokens:   map[string]*models.Token{},
+		sessions: map[string]string{"s1": "u1"},
+	}
 	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
 	past := now.Add(-time.Hour)
 	addToken := func(scopes []string, expires *time.Time) string {
@@ -42,11 +51,11 @@ func newFixture(t *testing.T) fixture {
 		store.tokens[hash] = &models.Token{ID: hash[:8], UserID: "u1", Scopes: scopes, ExpiresAt: expires}
 		return plain
 	}
-	session, err := IssueJWT("u1", PurposeSession, testSecret, time.Hour)
+	session, err := IssueJWT("u1", "s1", PurposeSession, testSecret, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondFactor, err := IssueJWT("u1", PurposeSecondFactor, testSecret, time.Hour)
+	secondFactor, err := IssueJWT("u1", "", PurposeSecondFactor, testSecret, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -91,10 +91,6 @@ type ledgerRow struct {
 	name    string
 }
 
-// embeddedLedger is the ledger after every migration embedded in the binary
-// has run on an empty database. Add a row here when a migration is added.
-var embeddedLedger = []ledgerRow{{1, "initial_schema"}, {100, "org_default_visibility"}}
-
 func readLedger(t *testing.T, c *sql.DB) []ledgerRow {
 	t.Helper()
 	rows, err := c.Query(`SELECT version, name FROM schema_migrations ORDER BY version`)
@@ -137,7 +133,7 @@ func TestMigrateFreshDatabase(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = d.Close() })
 	c := inspectDB(t, dsn)
-	want := embeddedLedger
+	want := embeddedLedger(t)
 	if got := readLedger(t, c); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("ledger = %v, want %v", got, want)
 	}
@@ -161,8 +157,8 @@ func TestMigrateAdoptsLegacySchema(t *testing.T) {
 		t.Fatalf("adopt legacy database: %v", err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
-	if got := readLedger(t, c); fmt.Sprint(got) != fmt.Sprint(embeddedLedger) {
-		t.Fatalf("ledger after adoption = %v, want only the baseline", got)
+	if got := readLedger(t, c); fmt.Sprint(got) != fmt.Sprint(embeddedLedger(t)) {
+		t.Fatalf("ledger after adoption = %v, want every embedded migration", got)
 	}
 	var hash, username string
 	if err := c.QueryRow(`SELECT password_hash, username FROM users WHERE id = 'u1'`).Scan(&hash, &username); err != nil {
@@ -191,7 +187,7 @@ func TestMigrateSecondStartIsNoop(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = second.Close() })
 	after := readLedger(t, c)
-	if fmt.Sprint(after) != fmt.Sprint(embeddedLedger) {
+	if fmt.Sprint(after) != fmt.Sprint(embeddedLedger(t)) {
 		t.Fatalf("ledger changed on second start: %v", after)
 	}
 	var stamp time.Time
@@ -228,7 +224,7 @@ func TestMigrateConcurrentStartsSucceed(t *testing.T) {
 		}
 	}
 	c := inspectDB(t, dsn)
-	if got := readLedger(t, c); fmt.Sprint(got) != fmt.Sprint(embeddedLedger) {
+	if got := readLedger(t, c); fmt.Sprint(got) != fmt.Sprint(embeddedLedger(t)) {
 		t.Fatalf("ledger after concurrent starts = %v", got)
 	}
 }
@@ -409,3 +405,18 @@ DO $$ BEGIN
   END IF;
 END $$;
 `
+
+// embeddedLedger is the ledger a database holds once every embedded
+// migration has run, in order.
+func embeddedLedger(t *testing.T) []ledgerRow {
+	t.Helper()
+	migs, err := loadMigrations(migrationFiles, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := make([]ledgerRow, 0, len(migs))
+	for _, m := range migs {
+		rows = append(rows, ledgerRow{m.version, m.name})
+	}
+	return rows
+}

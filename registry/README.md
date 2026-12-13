@@ -41,11 +41,20 @@ Each limit must be positive and at most 1 TiB (bytes) or 1,048,576 (files); the 
 | Storage quota per organization (0 = none) | `--org-quota-bytes` | `ORG_QUOTA_BYTES` | `org_quota_bytes` | `1073741824` (1 GB) |
 | Who may register | `--registration` | `REGISTRATION_MODE` | `registration` | `closed` (`open`, `domain` or `closed`) |
 | Email domains for `domain` registration | `--registration-domains` | `REGISTRATION_DOMAINS` | `registration_domains` | none (comma-separated; required in `domain` mode) |
+| Trusted reverse proxies (addresses or CIDR ranges) | | `TRUSTED_PROXIES` (comma-separated) | `trusted_proxies` | none |
+| Rate limits (attempts per window) | | `RATE_LOGIN_PER_IP`, `RATE_LOGIN_FAILURES`, `RATE_REGISTER_PER_IP`, `RATE_2FA_FAILURES`, `RATE_TOKENS_PER_ACCOUNT`, `RATE_PUBLISH_PER_TOKEN` | `rate_limits.*` | see below |
 
 `--config path` selects a config file; otherwise `registry.config.json` in the working directory is used.
 Registration is closed by default: after an upgrade, sign-up stays closed until `registration` is set to `open` or `domain`.
 In `domain` mode only addresses at the listed domains (exact match, case-insensitive) can register.
 The schema is created automatically on first start.
+
+### Sessions and rate limits
+
+- A login is a server-side session. Logout ends it; `POST /api/v1/auth/change-password` ends every other session of the account; `POST /api/v1/auth/logout-all` ends all of them. API tokens (`vtk_`) are not affected. A session JWT issued before this version has no session and is refused: each user logs in once again.
+- Rate limits are in memory, per server instance, and answer `429` with `Retry-After`. Defaults: 10 logins a minute per client address (`login_per_ip_per_minute`); 5 failed passwords per account in 15 minutes (`login_failures_per_account`); 5 registrations an hour per address (`register_per_ip_per_hour`); 5 failed 2FA codes per account in 15 minutes (`two_factor_failures_per_account`); 20 API tokens an hour per account (`tokens_per_account_per_hour`); 30 publishes an hour per API token (`publish_per_token_per_hour`). A zero or unset count takes its default.
+- The client address is the TCP peer. Only when the peer is listed in `TRUSTED_PROXIES` is the right-most `X-Forwarded-For` entry that is not itself trusted used instead. Leave the list empty unless a proxy you run sits in front of the registry.
+- A TOTP code is accepted once. A code for the same or an earlier time step is refused after it was used.
 
 ## Running with PostgreSQL
 

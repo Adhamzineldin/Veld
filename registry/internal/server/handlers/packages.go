@@ -28,6 +28,7 @@ type PackageHandler struct {
 	RequireVerifiedEmail bool
 	// OrgQuotaBytes caps the tarball bytes one organization may hold; 0 means no quota.
 	OrgQuotaBytes int64
+	Throttle      *Throttle
 }
 
 // ListPackages handles GET /api/v1/packages
@@ -151,6 +152,9 @@ func (h *PackageHandler) parsePublish(w http.ResponseWriter, r *http.Request) (*
 	}
 	if !serverauth.TokenHasScope(r, serverauth.ScopeWrite) {
 		jsonError(w, "token missing 'write' scope", http.StatusForbidden)
+		return nil, nil, nil, false
+	}
+	if tok := serverauth.GetToken(r); tok != nil && !h.Throttle.take(w, "publish|"+tok.ID, h.Throttle.Limits.PublishRule()) {
 		return nil, nil, nil, false
 	}
 	if h.RequireVerifiedEmail && !u.EmailVerified {

@@ -70,6 +70,7 @@ var (
 	ErrBadSignature   = errors.New("invalid token signature")
 	ErrTokenExpired   = errors.New("token expired")
 	ErrWrongPurpose   = errors.New("token not valid for this use")
+	ErrNoSession      = errors.New("token is not bound to a login session; log in again")
 )
 
 type jwtHeader struct {
@@ -79,20 +80,23 @@ type jwtHeader struct {
 
 // JWTClaims are the claims Veld signs.
 type JWTClaims struct {
-	Sub     string  `json:"sub"` // user ID
+	Sub     string  `json:"sub"`           // user ID
+	Sid     string  `json:"sid,omitempty"` // login session ID, set on session tokens
 	Purpose Purpose `json:"purpose"`
 	Exp     int64   `json:"exp"` // unix timestamp
 	Iat     int64   `json:"iat"`
 }
 
 // IssueJWT creates a signed JWT for userID that is valid only for purpose.
-func IssueJWT(userID string, purpose Purpose, secret string, ttl time.Duration) (string, error) {
+// A session token names its login session in sessionID; a second-factor
+// token passes "".
+func IssueJWT(userID, sessionID string, purpose Purpose, secret string, ttl time.Duration) (string, error) {
 	hdr, err := json.Marshal(jwtHeader{Alg: jwtAlgorithm, Typ: "JWT"})
 	if err != nil {
 		return "", err
 	}
 	now := time.Now().UTC()
-	claims, err := json.Marshal(JWTClaims{Sub: userID, Purpose: purpose, Iat: now.Unix(), Exp: now.Add(ttl).Unix()})
+	claims, err := json.Marshal(JWTClaims{Sub: userID, Sid: sessionID, Purpose: purpose, Iat: now.Unix(), Exp: now.Add(ttl).Unix()})
 	if err != nil {
 		return "", err
 	}
@@ -125,6 +129,9 @@ func VerifyJWT(token, secret string, want Purpose) (*JWTClaims, error) {
 	}
 	if claims.Purpose != want {
 		return nil, fmt.Errorf("%w: issued for %q", ErrWrongPurpose, claims.Purpose)
+	}
+	if want == PurposeSession && claims.Sid == "" {
+		return nil, ErrNoSession
 	}
 	return &claims, nil
 }

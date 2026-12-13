@@ -109,12 +109,26 @@ func (d *DB) SetPendingTOTPSecret(userID, secret string) error {
 	return err
 }
 
-// ConfirmTOTP promotes pending_totp_secret → totp_secret and enables TOTP.
-func (d *DB) ConfirmTOTP(userID string) error {
+// ConfirmTOTP promotes pending_totp_secret to totp_secret, enables TOTP and
+// records step, the time step the confirming code was generated in.
+func (d *DB) ConfirmTOTP(userID string, step int64) error {
 	_, err := d.conn.Exec(`
-		UPDATE users SET totp_secret=pending_totp_secret, pending_totp_secret='', totp_enabled=true
-		WHERE id=$1`, userID)
+		UPDATE users SET totp_secret=pending_totp_secret, pending_totp_secret='', totp_enabled=true,
+			totp_last_step=$2
+		WHERE id=$1`, userID, step)
 	return err
+}
+
+// AdvanceTOTPStep records step as the user's last accepted TOTP step. It reports
+// false when that step is not later than the one already recorded, which means
+// the code was used before and must be refused.
+func (d *DB) AdvanceTOTPStep(userID string, step int64) (bool, error) {
+	res, err := d.conn.Exec(`UPDATE users SET totp_last_step=$2 WHERE id=$1 AND totp_last_step < $2`, userID, step)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // DisableTOTP clears the TOTP secret and disables TOTP for a user.

@@ -22,6 +22,7 @@ import (
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/handlers"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/ratelimit"
 	_ "github.com/lib/pq" // the "postgres" driver used by the server and the helpers
 )
 
@@ -42,9 +43,22 @@ type Env struct {
 	DBName   string
 	admin    *sql.DB // a connection to the test database, for direct inspection
 	ts       *httptest.Server
-	storage  string // the tarball directory of the running server
-	testDSN  string // connection string of the test database
-	adminDSN string // the DSN that can create and drop databases
+	storage  string           // the tarball directory of the running server
+	testDSN  string           // connection string of the test database
+	adminDSN string           // the DSN that can create and drop databases
+	limits   ratelimit.Limits // the rate limits of the running server
+}
+
+// generous is the rate limit of servers from New: high enough that the API
+// tests, which make many requests from one address, never hit it. Tests of
+// the limits themselves use NewWithLimits.
+var generous = ratelimit.Limits{
+	LoginPerIP:        1 << 20,
+	LoginFailures:     1 << 20,
+	RegisterPerIP:     1 << 20,
+	TwoFactorFailures: 1 << 20,
+	TokensPerAccount:  1 << 20,
+	PublishPerToken:   1 << 20,
 }
 
 // New creates an empty database and starts the registry server on it.
@@ -72,7 +86,7 @@ func Database(t *testing.T) *Env {
 	if err := createDatabase(dsn, name); err != nil {
 		t.Fatalf("create test database: %v", err)
 	}
-	e := &Env{t: t, DBName: name, testDSN: testDSN, adminDSN: dsn}
+	e := &Env{t: t, DBName: name, testDSN: testDSN, adminDSN: dsn, limits: generous}
 	t.Cleanup(func() {
 		if err := dropDatabase(dsn, name); err != nil {
 			t.Errorf("drop test database %s: %v", name, err)
@@ -106,6 +120,7 @@ func (e *Env) StartWith(configure func(*server.Config)) {
 		JWTSecret:    JWTSecret,
 		BaseURL:      "http://registry.test",
 		Registration: handlers.Registration{Mode: handlers.RegistrationOpen},
+		RateLimits:   e.limits,
 	}
 	if configure != nil {
 		configure(&cfg)
@@ -185,4 +200,14 @@ func removeEventually(t *testing.T, dir string) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	t.Errorf("remove storage directory %s: %v", dir, err)
+}
+
+// NewWithLimits is New with the given rate limits. A zero count takes its
+// default, so ratelimit.Limits{} runs the server with the production limits.
+func NewWithLimits(t *testing.T, l ratelimit.Limits) *Env {
+	t.Helper()
+	e := Database(t)
+	e.limits = l
+	e.Start()
+	return e
 }

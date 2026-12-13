@@ -11,19 +11,24 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/email"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/handlers"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/ratelimit"
 )
 
 type fileConfig struct {
-	Addr        string `json:"addr"`
-	DSN         string `json:"dsn"`
-	StoragePath string `json:"storage"`
-	JWTSecret   string `json:"secret"`
-	BaseURL     string `json:"base_url"`
+	Addr           string           `json:"addr"`
+	DSN            string           `json:"dsn"`
+	StoragePath    string           `json:"storage"`
+	JWTSecret      string           `json:"secret"`
+	BaseURL        string           `json:"base_url"`
+	TrustedProxies []string         `json:"trusted_proxies"`
+	RateLimits     ratelimit.Limits `json:"rate_limits"`
 	// Package limits; absent means the default (see handlers.DefaultLimits).
 	MaxUploadBytes   *int64 `json:"max_upload_bytes"`
 	MaxUnpackedBytes *int64 `json:"max_unpacked_bytes"`
@@ -101,15 +106,22 @@ func run() error {
 		return err
 	}
 
+	rateLimits, err := envLimits(fc.RateLimits)
+	if err != nil {
+		return err
+	}
+
 	cfg := server.Config{
-		Limits:        limits,
-		OrgQuotaBytes: quota,
-		Registration:  handlers.Registration{Mode: regMode, Domains: regDomains},
-		Addr:          first(flagAddr, os.Getenv("VELD_ADDR"), fc.Addr, ":8080"),
-		DSN:           first(flagDSN, os.Getenv("VELD_DSN"), fc.DSN),
-		StoragePath:   first(flagStorage, os.Getenv("VELD_STORAGE"), fc.StoragePath, "./packages"),
-		JWTSecret:     first(flagSecret, os.Getenv("VELD_SECRET"), fc.JWTSecret),
-		BaseURL:       first(os.Getenv("VELD_BASE_URL"), fc.BaseURL),
+		Limits:         limits,
+		OrgQuotaBytes:  quota,
+		Registration:   handlers.Registration{Mode: regMode, Domains: regDomains},
+		Addr:           first(flagAddr, os.Getenv("VELD_ADDR"), fc.Addr, ":8080"),
+		DSN:            first(flagDSN, os.Getenv("VELD_DSN"), fc.DSN),
+		StoragePath:    first(flagStorage, os.Getenv("VELD_STORAGE"), fc.StoragePath, "./packages"),
+		JWTSecret:      first(flagSecret, os.Getenv("VELD_SECRET"), fc.JWTSecret),
+		BaseURL:        first(os.Getenv("VELD_BASE_URL"), fc.BaseURL),
+		TrustedProxies: trustedProxies(fc.TrustedProxies),
+		RateLimits:     rateLimits,
 		Email: email.Config{
 			Host:     first(os.Getenv("SMTP_HOST"), fc.SMTP.Host),
 			Port:     fc.SMTP.Port,
@@ -136,4 +148,48 @@ func run() error {
 	defer stop()
 	fmt.Printf("Veld Registry listening on %s (storage: %s)\n", cfg.Addr, cfg.StoragePath)
 	return srv.Start(ctx)
+}
+
+// trustedProxies is TRUSTED_PROXIES (comma-separated) when set, else the file's list.
+func trustedProxies(fromFile []string) []string {
+	v := os.Getenv("TRUSTED_PROXIES")
+	if v == "" {
+		return fromFile
+	}
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// envLimits overrides the file's rate limits with the RATE_* variables. A
+// value that is not a positive whole number is an error, never ignored.
+func envLimits(fromFile ratelimit.Limits) (ratelimit.Limits, error) {
+	l := fromFile
+	settings := []struct {
+		env string
+		dst *int
+	}{
+		{"RATE_LOGIN_PER_IP", &l.LoginPerIP},
+		{"RATE_LOGIN_FAILURES", &l.LoginFailures},
+		{"RATE_REGISTER_PER_IP", &l.RegisterPerIP},
+		{"RATE_2FA_FAILURES", &l.TwoFactorFailures},
+		{"RATE_TOKENS_PER_ACCOUNT", &l.TokensPerAccount},
+		{"RATE_PUBLISH_PER_TOKEN", &l.PublishPerToken},
+	}
+	for _, s := range settings {
+		v := os.Getenv(s.env)
+		if v == "" {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return l, fmt.Errorf("%s must be a positive whole number, got %q", s.env, v)
+		}
+		*s.dst = n
+	}
+	return l, nil
 }

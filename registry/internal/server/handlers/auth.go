@@ -19,6 +19,7 @@ import (
 // AuthHandler handles authentication endpoints.
 type AuthHandler struct {
 	DB        *db.DB
+	Throttle  *Throttle
 	JWTSecret string
 	Email     email.Config
 	BaseURL   string // e.g. "http://localhost:8080" — used for verification links
@@ -39,6 +40,9 @@ type loginBody struct {
 
 // Register handles POST /api/v1/auth/register
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
+	if !h.Throttle.take(w, h.Throttle.clientKey(r, "register"), h.Throttle.Limits.RegisterIP()) {
+		return
+	}
 	if err := h.Registration.CheckMode(); err != nil {
 		jsonError(w, err.Error(), http.StatusForbidden)
 		return
@@ -59,17 +63,12 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 	// A friendly answer for a taken name; the case-insensitive unique indexes
 	// decide a race between two registrations.
-	if taken, err := h.DB.GetUserByEmail(emailAddr); err != nil {
+	taken, err := h.nameTaken(emailAddr, username)
+	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
-		return
-	} else if taken != nil {
-		jsonError(w, "email or username already taken", http.StatusConflict)
 		return
 	}
-	if taken, err := h.DB.GetUserByUsername(username); err != nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
-		return
-	} else if taken != nil {
+	if taken {
 		jsonError(w, "email or username already taken", http.StatusConflict)
 		return
 	}
@@ -96,44 +95,45 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Send verification email asynchronously (non-blocking)
-	if h.Email.Enabled() {
-		log.Printf("[email] register: dispatching verification email for new user %s (%s)", u.Username, u.Email)
-		go h.sendVerificationEmail(u)
-	} else {
-		log.Printf("[email] register: SMTP not configured — skipping verification email for %s", u.Email)
-	}
+	h.sendVerificationIfConfigured(u)
 
-	jwt, err := serverauth.IssueJWT(u.ID, serverauth.PurposeSession, h.JWTSecret, serverauth.SessionTTL)
+	jwt, err := h.startSession(w, r, u)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
-	h.setSessionCookie(w, r, jwt)
 	jsonCreated(w, map[string]interface{}{"user": u, "token": jwt})
 }
 
 // Login handles POST /api/v1/auth/login
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
+	if !h.Throttle.take(w, h.Throttle.clientKey(r, "login"), h.Throttle.Limits.LoginIP()) {
+		return
+	}
 	var body loginBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		jsonError(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
+	failKey := "login-fail|" + strings.ToLower(strings.TrimSpace(body.Email))
+	if h.Throttle.locked(w, failKey, h.Throttle.Limits.LoginFailed()) {
+		return
+	}
 	u, err := h.DB.GetUserByEmail(body.Email)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
 	if !passwordMatches(u, body.Password) {
+		h.Throttle.fail(failKey, h.Throttle.Limits.LoginFailed())
 		jsonError(w, "invalid credentials", http.StatusUnauthorized)
 		return
 	}
 
 	// If TOTP is enabled, return partial session requiring second factor
 	if u.TOTPEnabled {
-		partial, err := serverauth.IssueJWT(u.ID, serverauth.PurposeSecondFactor, h.JWTSecret, serverauth.SecondFactorTTL)
+		partial, err := serverauth.IssueJWT(u.ID, "", serverauth.PurposeSecondFactor, h.JWTSecret, serverauth.SecondFactorTTL)
 		if err != nil {
 			jsonError(w, "server error", http.StatusInternalServerError)
 			return
@@ -145,12 +145,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jwt, err := serverauth.IssueJWT(u.ID, serverauth.PurposeSession, h.JWTSecret, serverauth.SessionTTL)
+	jwt, err := h.startSession(w, r, u)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
-	h.setSessionCookie(w, r, jwt)
 	jsonOK(w, map[string]interface{}{"user": u, "token": jwt})
 }
 
@@ -169,26 +168,41 @@ func (h *AuthHandler) TOTPLogin(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "session expired — please log in again", http.StatusUnauthorized)
 		return
 	}
+	twoFAKey := "2fa-fail|" + claims.Sub
+	if h.Throttle.locked(w, twoFAKey, h.Throttle.Limits.TwoFactorFailed()) {
+		return
+	}
 	u, err := h.DB.GetUserByID(claims.Sub)
 	if err != nil || u == nil {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if !u.TOTPEnabled || !serverauth.VerifyTOTP(u.TOTPSecret, body.Code) {
-		jsonError(w, "invalid authenticator code", http.StatusUnauthorized)
-		return
-	}
-	jwt, err := serverauth.IssueJWT(u.ID, serverauth.PurposeSession, h.JWTSecret, serverauth.SessionTTL)
+	accepted, err := h.acceptLoginCode(u, body.Code)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
-	h.setSessionCookie(w, r, jwt)
+	if !u.TOTPEnabled || !accepted {
+		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
+		jsonError(w, "invalid authenticator code", http.StatusUnauthorized)
+		return
+	}
+	jwt, err := h.startSession(w, r, u)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
 	jsonOK(w, map[string]interface{}{"user": u, "token": jwt})
 }
 
 // Logout handles POST /api/v1/auth/logout
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
+	if sid := serverauth.SessionIDFromRequest(r, h.JWTSecret); sid != "" {
+		if err := h.DB.RevokeSession(sid); err != nil {
+			jsonError(w, "server error", http.StatusInternalServerError)
+			return
+		}
+	}
 	h.setCookie(w, r, "", -1)
 	jsonOK(w, map[string]string{"message": "logged out"})
 }
@@ -254,15 +268,22 @@ func (h *AuthHandler) ConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "no pending TOTP setup — call /api/v1/auth/setup-totp first", http.StatusBadRequest)
 		return
 	}
+	twoFAKey := "2fa-fail|" + u.ID
+	if h.Throttle.locked(w, twoFAKey, h.Throttle.Limits.TwoFactorFailed()) {
+		return
+	}
 	if err := checkReplaceTOTP(fresh, body.Password, body.CurrentCode); err != nil {
+		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
 		jsonError(w, err.Error(), http.StatusUnauthorized)
 		return
 	}
-	if !serverauth.VerifyTOTP(fresh.PendingTOTPSecret, body.Code) {
+	pendingStep, ok := serverauth.MatchTOTP(fresh.PendingTOTPSecret, body.Code, time.Now())
+	if !ok {
+		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
 		jsonError(w, "invalid code", http.StatusUnauthorized)
 		return
 	}
-	if err := h.DB.ConfirmTOTP(u.ID); err != nil {
+	if err := h.DB.ConfirmTOTP(u.ID, pendingStep); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
@@ -289,7 +310,12 @@ func (h *AuthHandler) DisableTOTP(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	twoFAKey := "2fa-fail|" + u.ID
+	if h.Throttle.locked(w, twoFAKey, h.Throttle.Limits.TwoFactorFailed()) {
+		return
+	}
 	if bcrypt.CompareHashAndPassword([]byte(fresh.PasswordHash), []byte(body.Password)) != nil {
+		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
 		jsonError(w, "incorrect password", http.StatusUnauthorized)
 		return
 	}
@@ -461,6 +487,9 @@ func (h *AuthHandler) CreateToken(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if !h.Throttle.take(w, "tokens|"+u.ID, h.Throttle.Limits.TokensPerUser()) {
+		return
+	}
 	var body createTokenBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		jsonError(w, "invalid body", http.StatusBadRequest)
@@ -619,4 +648,30 @@ func passwordMatches(u *models.User, password string) bool {
 		return false
 	}
 	return bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) == nil
+}
+
+// nameTaken reports whether the email address or the username already belongs
+// to an account. The unique indexes still decide a race between two sign-ups.
+func (h *AuthHandler) nameTaken(emailAddr, username string) (bool, error) {
+	byEmail, err := h.DB.GetUserByEmail(emailAddr)
+	if err != nil {
+		return false, err
+	}
+	if byEmail != nil {
+		return true, nil
+	}
+	byName, err := h.DB.GetUserByUsername(username)
+	return byName != nil, err
+}
+
+// sendVerificationIfConfigured emails the verification link to a new account
+// when SMTP is set up, without blocking the sign-up. The log names the account
+// by ID, never by address.
+func (h *AuthHandler) sendVerificationIfConfigured(u *models.User) {
+	if !h.Email.Enabled() {
+		log.Printf("[email] register: SMTP not configured, no verification email for user %s", u.ID)
+		return
+	}
+	log.Printf("[email] register: dispatching verification email for user %s", u.ID)
+	go h.sendVerificationEmail(u)
 }
