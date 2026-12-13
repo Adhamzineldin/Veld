@@ -47,6 +47,24 @@ the reason is required) yanks a version. `POST .../{version}/unyank` restores it
 - It is never the package's `latest_version`.
 - Yanking a version that is yanked, or unyanking one that is not, answers 409.
 
+## Deprecating versions
+
+`POST /api/v1/packages/{org}/{name}/deprecate` (owner or admin) deprecates every live version
+in a range: `{"range": "<2.0.0", "message": "use 2.x", "sunset": "2027-06-01T00:00:00Z"}`.
+The range uses Cargo's syntax (`^1.2`, `~1.2.3`, `1.*`, `>=1, <2`). `message` is required;
+`sunset` is an optional RFC 3339 date. The response lists the versions it changed.
+`POST .../{version}/deprecate` still deprecates one version.
+
+Nothing is deprecated automatically. Publishing a new major version answers with a
+`suggestion` that gives the one command to deprecate the older majors.
+
+- A deprecated version's download carries `Deprecation: true`, `Sunset` (when a sunset is set)
+  and `Link: <...>; rel="successor-version"` (the newest stable version).
+- Every download and version listing carries `X-Veld-Latest`: the newest version that is
+  not yanked, not deprecated and not a pre-release.
+- A version listing entry has `sunset_at` and `sunset_passed`. A passed sunset is advice only:
+  the registry never refuses a download because of it.
+
 ## Running with PostgreSQL
 
 ```bash

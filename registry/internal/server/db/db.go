@@ -451,7 +451,7 @@ func (d *DB) CreatePackageVersion(v *models.PackageVersion) error {
 }
 
 const versionSelectCols = `
-	SELECT id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,deprecated,published_by,published_at,deleted_at,yanked_at,yank_reason
+	SELECT id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,deprecated,published_by,published_at,deleted_at,yanked_at,yank_reason,sunset_at
 	FROM package_versions`
 
 // rowScanner is the part of *sql.Row and *sql.Rows that scanVersionRow reads.
@@ -465,7 +465,7 @@ func scanVersionRow(s rowScanner) (*models.PackageVersion, error) {
 	var dep sql.NullString
 	err := s.Scan(&pv.ID, &pv.PackageID, &pv.Version, &pv.TarballKey, &pv.TarballSHA,
 		&pv.TarballSize, &pv.Manifest, &dep, &pv.PublishedBy, &pv.PublishedAt, &pv.DeletedAt,
-		&pv.YankedAt, &pv.YankReason)
+		&pv.YankedAt, &pv.YankReason, &pv.SunsetAt)
 	if err != nil {
 		return nil, err
 	}

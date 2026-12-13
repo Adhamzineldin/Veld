@@ -73,6 +73,7 @@ func (h *PackageHandler) ListVersions(w http.ResponseWriter, r *http.Request) {
 		versions = []*models.PackageVersion{}
 	}
 	presentVersions(versions)
+	setLatestHeader(w, versions)
 	jsonOK(w, versions)
 }
 
@@ -250,7 +251,7 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 
 // Download handles GET /api/v1/packages/{org}/{name}/{version}/download
 func (h *PackageHandler) Download(w http.ResponseWriter, r *http.Request) {
-	_, pkg, ok := h.visiblePackage(w, r)
+	org, pkg, ok := h.visiblePackage(w, r)
 	if !ok {
 		return
 	}
@@ -266,6 +267,12 @@ func (h *PackageHandler) Download(w http.ResponseWriter, r *http.Request) {
 	}
 	if ver.DeletedAt != nil {
 		jsonError(w, "version was deleted", http.StatusGone)
+		return
+	}
+
+	ver.Present(time.Now())
+	if err := h.setLifecycleHeaders(w, org.Name, pkg.Name, ver); err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
 
@@ -389,6 +396,6 @@ func (h *PackageHandler) DeleteVersion(w http.ResponseWriter, r *http.Request) {
 
 func presentVersions(versions []*models.PackageVersion) {
 	for _, v := range versions {
-		v.Present()
+		v.Present(time.Now())
 	}
 }

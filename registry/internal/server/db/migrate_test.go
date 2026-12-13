@@ -127,7 +127,7 @@ func openEmbedded(dsn string) (*DB, error) {
 
 // shippedLedger is the schema_migrations content after every migration in
 // the embedded directory has run. Add a row for each new migration file.
-var shippedLedger = []ledgerRow{{1, "initial_schema"}, {600, "version_yank"}}
+var shippedLedger = []ledgerRow{{1, "initial_schema"}, {600, "version_yank"}, {601, "deprecation_sunset"}}
 
 func TestMigrateFreshDatabase(t *testing.T) {
 	dsn := migrateTestDSN(t)
