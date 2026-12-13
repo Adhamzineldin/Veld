@@ -18,12 +18,13 @@ import (
 
 // Config holds runtime configuration for the registry server.
 type Config struct {
-	Addr        string       // e.g. ":8080"
-	DSN         string       // PostgreSQL DSN: postgres://user:pass@host/db?sslmode=disable
-	StoragePath string       // path to tarball storage directory
-	JWTSecret   string       // HMAC secret for session JWTs (min 16 chars)
-	BaseURL     string       // public base URL for email links, e.g. "https://registry.example.com"
-	Email       email.Config // optional SMTP settings
+	Addr               string       // e.g. ":8080"
+	DSN                string       // PostgreSQL DSN: postgres://user:pass@host/db?sslmode=disable
+	StoragePath        string       // path to tarball storage directory
+	JWTSecret          string       // HMAC secret for session JWTs (min 16 chars)
+	BaseURL            string       // public base URL for email links, e.g. "https://registry.example.com"
+	Email              email.Config // optional SMTP settings
+	CORSAllowedOrigins []string     // browser origins allowed to call the API cross-site; empty means same-origin only
 }
 
 // Server is the assembled registry HTTP server.
@@ -32,12 +33,17 @@ type Server struct {
 	db    *db.DB
 	store storage.Backend
 	mux   *http.ServeMux
+	cors  corsPolicy
 }
 
 // New creates and initialises a Server.
 func New(cfg Config) (*Server, error) {
 	if cfg.JWTSecret == "" || len(cfg.JWTSecret) < 16 {
 		return nil, fmt.Errorf("JWT_SECRET must be at least 16 characters")
+	}
+	policy, err := newCORSPolicy(cfg.CORSAllowedOrigins)
+	if err != nil {
+		return nil, err
 	}
 	database, err := db.Open(cfg.DSN)
 	if err != nil {
@@ -48,7 +54,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("open storage: %w", err)
 	}
 
-	s := &Server{cfg: cfg, db: database, store: store, mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, db: database, store: store, mux: http.NewServeMux(), cors: policy}
 	s.registerRoutes()
 	handlers.WarmUp()
 	return s, nil
@@ -186,19 +192,6 @@ func logger(next http.Handler) http.Handler {
 	})
 }
 
-func cors(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization,Content-Type")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 // requestLimits bound one route: the largest request body and how long
 // reading the request and writing the response may take.
 type requestLimits struct {
@@ -248,5 +241,5 @@ func withLimits(l requestLimits, next http.Handler) http.Handler {
 // Handler returns the server's complete HTTP handler, with the same CORS and
 // logging wrapping Start uses. It lets tests serve the registry in-process.
 func (s *Server) Handler() http.Handler {
-	return securityHeaders(isHTTPS(s.cfg.BaseURL), cors(logger(s.mux)))
+	return securityHeaders(isHTTPS(s.cfg.BaseURL), s.cors.wrap(logger(s.mux)))
 }

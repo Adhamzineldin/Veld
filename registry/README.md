@@ -32,6 +32,7 @@ See `registry.config.example.json`.
 | JWT secret, 16+ chars (required) | `--secret` | `VELD_SECRET` | `secret` | |
 | Public URL for email links | | `VELD_BASE_URL` | `base_url` | |
 | SMTP | | `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | `smtp.*` | disabled |
+| Browser origins allowed to call the API from another site (exact `https://host[:port]`, comma-separated) | `--cors-allowed-origins` | `CORS_ALLOWED_ORIGINS` | `cors_allowed_origins` | none (same-origin only) |
 
 `--config path` selects a config file; otherwise `registry.config.json` in the working directory is used.
 The schema is created automatically on first start.
