@@ -8,6 +8,9 @@
 # few extra files published after the dump, never fewer). The manifest lets
 # restore.sh check the files before anything is changed.
 set -euo pipefail
+# The dump holds password hashes, token hashes and TOTP secrets: create every file
+# and folder readable by this user only, whatever the caller's umask is.
+umask 077
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 root="$(to_posix "${1:-$DEPLOY_DIR/backups}")"
