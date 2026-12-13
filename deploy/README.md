@@ -56,6 +56,15 @@ The image's healthcheck probes the port in `VELD_ADDR` only. Set the listen addr
    sign up, `domain` lets only addresses at `REGISTRATION_DOMAINS` sign up. An existing registry
    that was open closes sign-up on this upgrade unless `.env` sets `REGISTRATION_MODE=open`.
 4. A registry upgrade does not change the stored tarballs; `verify` should report zero problems.
+5. **Move old tarballs to content-addressed keys (optional, once).** Packages published before
+   this layout keep working under their old keys. To move them, preview and then run:
+   ```bash
+   docker compose exec -T registry veld-registry migrate-storage --dry-run
+   docker compose exec -T registry veld-registry migrate-storage
+   docker compose exec -T registry veld-registry verify
+   ```
+   Back up first. A file that does not match its recorded sha256 is left where it is, still serves,
+   and makes the command exit 1; fix or restore it and run the command again. It is safe to repeat.
 
 ## Backup
 
