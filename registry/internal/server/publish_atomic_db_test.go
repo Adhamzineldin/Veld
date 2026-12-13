@@ -130,7 +130,7 @@ func TestPublishWithFailedAuditLeavesNothingBehind(t *testing.T) {
 	if n := count(t, e, `SELECT count(*) FROM audit_events WHERE action = 'package.publish'`); n != 0 {
 		t.Fatalf("%d publish audit rows, want 0", n)
 	}
-	if files := blobFiles(t, e); len(files) != 0 {
+	if files := blobFilesGone(t, e); len(files) != 0 {
 		t.Fatalf("blob files %v, want none", files)
 	}
 }
@@ -174,7 +174,7 @@ func TestPublishAndUnpublishWriteOneAuditRowEach(t *testing.T) {
 	if n := count(t, e, `SELECT count(*) FROM audit_events WHERE action = 'package.publish'`); n != 1 {
 		t.Fatalf("%d publish audit rows after the unpublish, want still 1", n)
 	}
-	if files := blobFiles(t, e); len(files) != 0 {
+	if files := blobFilesGone(t, e); len(files) != 0 {
 		t.Fatalf("blob files %v after the only version was unpublished, want none", files)
 	}
 }

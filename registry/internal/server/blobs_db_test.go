@@ -135,7 +135,7 @@ func TestDeleteKeepsABlobSharedByAnotherVersion(t *testing.T) {
 	if err != nil || del.Status != http.StatusNoContent {
 		t.Fatalf("delete 1.0.0: status %d, err %v", del.Status, err)
 	}
-	if files := blobFiles(t, e); len(files) != 0 {
+	if files := blobFilesGone(t, e); len(files) != 0 {
 		t.Fatalf("after the last reference is gone, blob files %v, want none (key %s)", files, key)
 	}
 }
@@ -434,7 +434,7 @@ func TestRetireReleasesTheBlobTheRowPointsAtAfterAMigration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Retire: %v", err)
 	}
-	if left := blobFiles(t, e); len(left) != 0 {
+	if left := blobFilesGone(t, e); len(left) != 0 {
 		t.Fatalf("blob files after the only version was unpublished: %v, want none", left)
 	}
 }
@@ -510,4 +510,18 @@ func TestMigrateStillFailsAMissingFileOfALiveVersion(t *testing.T) {
 	if err != nil || rep.Failed != 1 || rep.Skipped != 0 {
 		t.Fatalf("report %+v, err %v; want one failure", rep, err)
 	}
+}
+
+// blobFilesGone lists the blob files once removed ones have settled. On
+// Windows a deleted file stays listed under a temporary name for a moment
+// while a scanner or indexer still holds a handle on it; it is gone for good
+// within that time. A file that really stays is still reported.
+func blobFilesGone(t *testing.T, e *servertest.Env) []string {
+	t.Helper()
+	files := blobFiles(t, e)
+	for end := time.Now().Add(5 * time.Second); len(files) > 0 && time.Now().Before(end); {
+		time.Sleep(50 * time.Millisecond)
+		files = blobFiles(t, e)
+	}
+	return files
 }

@@ -42,7 +42,7 @@ func TestYankedVersionKeepsTheBlobItSharesWithADeletedVersion(t *testing.T) {
 	}
 
 	expectStatus(t, e, http.MethodDelete, "/api/v1/packages/acme/lib/1.0.1", owner.Token, nil, http.StatusNoContent)
-	if files := blobFiles(t, e); len(files) != 0 {
+	if files := blobFilesGone(t, e); len(files) != 0 {
 		t.Fatalf("after the last version is deleted, blob files %v, want none", files)
 	}
 }
