@@ -48,8 +48,10 @@ The image's healthcheck probes the port in `VELD_ADDR` only. Set the listen addr
 2. Pull the new source and rebuild:
    ```bash
    docker compose up -d --build
+   docker compose ps          # wait until the registry shows "healthy" (the schema is migrated by then)
    docker compose exec -T registry veld-registry verify
    ```
+   `verify` never migrates: if the schema is not up to date it fails, so run it after the start.
 3. **Registration: the intended default is closed, but this release does not enforce it.**
    `.env.example` and Compose set `REGISTRATION_MODE=closed`, which is the target: new accounts
    would then come from `admin create-user`, not from sign-up. The server does not read the
@@ -142,10 +144,9 @@ with closed registration use `SEED_ACCOUNTS=admin`. Do not seed a production reg
 ## Restore drill (unlogged estimates)
 
 Run once on Docker Desktop (Windows 11), with the stack on bind mounts on D:, three demo packages,
-and a 20 KB database dump. **These numbers were written down by hand. No drill script, timing
-log or command list is committed, so they cannot be reproduced and are estimates only.** The
-download and login rows were not logged either. Replace this table with the output of a logged
-drill before relying on it.
+and a 20 KB database dump. **No log was kept for these numbers. No drill script, timing log or command list is committed,
+so they cannot be reproduced.** The download and login rows have no record at all. Replace this
+table with the output of a logged drill before relying on it.
 
 | Step | Time |
 |---|---|
