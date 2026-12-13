@@ -1,0 +1,108 @@
+package db
+
+import (
+	"database/sql"
+	"fmt"
+
+	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
+)
+
+// WithKeyLock runs fn in one transaction that holds a PostgreSQL advisory lock
+// for key. Transactions with the same key run one after another, so the blob
+// work for one storage key (write, reference count, delete) is serialised
+// across every server that shares the database.
+func (d *DB) WithKeyLock(key string, fn func(tx *sql.Tx) error) (err error) {
+	tx, err := d.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+	if _, err = tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key); err != nil {
+		return err
+	}
+	if err = fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// InsertPackageVersionTx records a new version inside tx.
+func (d *DB) InsertPackageVersionTx(tx *sql.Tx, v *models.PackageVersion) error {
+	_, err := tx.Exec(`
+		INSERT INTO package_versions(id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,published_by,published_at)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		v.ID, v.PackageID, v.Version, v.TarballKey, v.TarballSHA,
+		v.TarballSize, v.Manifest, v.PublishedBy, v.PublishedAt,
+	)
+	return err
+}
+
+// TombstonePackageVersionTx marks a version deleted inside tx, as
+// DeletePackageVersion does. It reports false when no live version matched.
+func (d *DB) TombstonePackageVersionTx(tx *sql.Tx, packageID, version string) (bool, error) {
+	res, err := tx.Exec(
+		`UPDATE package_versions SET deleted_at = NOW()
+		 WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL`, packageID, version,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// CountLiveVersionsWithKey counts the live (not deleted) versions whose tarball
+// is stored under key. Tombstones are not counted: a deleted version never
+// serves its file, so it does not keep the file alive.
+func (d *DB) CountLiveVersionsWithKey(tx *sql.Tx, key string) (int, error) {
+	var n int
+	err := tx.QueryRow(
+		`SELECT count(*) FROM package_versions WHERE tarball_key=$1 AND deleted_at IS NULL`, key,
+	).Scan(&n)
+	return n, err
+}
+
+// ListLegacyVersions returns the live versions whose tarball is not yet stored
+// under a sha256-addressed blob key, in id order.
+func (d *DB) ListLegacyVersions(blobPrefix string) ([]*models.PackageVersion, error) {
+	rows, err := d.conn.Query(
+		versionSelectCols+` WHERE deleted_at IS NULL AND tarball_key NOT LIKE $1 ORDER BY id`,
+		blobPrefix+"%",
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*models.PackageVersion
+	for rows.Next() {
+		pv := &models.PackageVersion{}
+		var dep sql.NullString
+		if err := rows.Scan(&pv.ID, &pv.PackageID, &pv.Version, &pv.TarballKey, &pv.TarballSHA,
+			&pv.TarballSize, &pv.Manifest, &dep, &pv.PublishedBy, &pv.PublishedAt, &pv.DeletedAt); err != nil {
+			return nil, err
+		}
+		if dep.Valid {
+			pv.Deprecated = dep.String
+		}
+		out = append(out, pv)
+	}
+	return out, rows.Err()
+}
+
+// RepointVersionTx moves one version from one tarball key to another inside
+// tx. It reports false when the row no longer has fromKey, so a repeated or
+// concurrent migration leaves it alone.
+func (d *DB) RepointVersionTx(tx *sql.Tx, id, fromKey, toKey string) (bool, error) {
+	res, err := tx.Exec(
+		`UPDATE package_versions SET tarball_key=$3 WHERE id=$1 AND tarball_key=$2`, id, fromKey, toKey,
+	)
+	if err != nil {
+		return false, fmt.Errorf("repoint version %s: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
