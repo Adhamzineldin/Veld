@@ -70,6 +70,109 @@ docker run -p 8080:8080 -v veld-data:/data \
   -e VELD_SECRET="$(openssl rand -hex 32)" veld-registry
 ```
 
+## API
+
+Every route is under `/api/v1`. Errors are JSON `{"error": "..."}`. The "Auth" column is what the
+route demands: **none** reads no credential; **public** lets anyone in but shows more to a signed-in
+caller (a private package is invisible to everyone who is not a member of its org: it answers 404
+exactly as a missing one); **any** is a session or any valid API token; **session** is a login session
+only (API tokens get 403); **read/write/delete/admin** is an API token with that scope (a session
+holds every scope). Org routes also check the caller's role in the org, and an org-bound token only
+works on its own org. A refused request is 401 (no or bad credential), 403 (role or scope too low)
+or 404 (hidden or missing). Rate-limited routes answer 429 with `Retry-After`.
+
+| Method and path | Auth | What it does |
+|---|---|---|
+| `POST /auth/register` | none | Create an account (`email`, `username`, and a `password` of 8 to 72 bytes). Honors the registration mode: `closed` answers 403. 5 per hour per client address. Answers 201 with the user and a session token. |
+| `POST /auth/login` | none | Log in with `email` and `password`. 10 per minute per client address and 5 failures per account per 15 minutes (429). With 2FA on it answers `totp_required` and a short-lived `partial` token instead of a session. |
+| `POST /auth/totp-login` | none | Second step of a 2FA login: `partial` and `code`. 5 wrong codes per account per 15 minutes (429). A code is accepted once. |
+| `POST /auth/logout` | none | Ends this session on the server and clears the cookie. API tokens are not affected. |
+| `POST /auth/logout-all` | session | Ends every session of the user, including this one. Audited. |
+| `POST /auth/change-password` | session | `current_password`, `new_password`, and `current_code` when 2FA is on. Ends every other session, keeps this one. Wrong passwords count under the login account rule, wrong codes under the 2FA rule (429). Audited. |
+| `GET /auth/me` | any | The current user. |
+| `POST /auth/verify-email` | none | Confirm an address with the emailed `token`. |
+| `POST /auth/resend-verification` | session | Email a new verification link (503 when SMTP is not set up). |
+| `POST /auth/setup-totp` | session | Start 2FA: returns a secret and an otpauth URL. |
+| `POST /auth/confirm-totp` | session | Finish 2FA with a `code` (and the password and current code when replacing an existing 2FA). Audited. |
+| `DELETE /auth/totp` | session | Turn 2FA off with the account `password`. Audited. |
+| `GET /tokens` | admin | List the caller's API tokens (a token sees only the ones it created). |
+| `POST /tokens` | admin | Create an API token (`name`, `scopes`, optional `org_id`, optional `expires_days`). 20 per hour per account. The plain token is shown once. Audited. |
+| `DELETE /tokens/{id}` | admin | Delete a token. Audited. |
+| `GET /stats` | none | Counts of users, orgs, packages and versions. |
+| `GET /orgs` | public | Orgs of the caller, or all orgs when anonymous. |
+| `POST /orgs` | admin | Create an org; the caller becomes its owner. Audited. |
+| `GET /orgs/{org}` | public | One org. |
+| `PATCH /orgs/{org}` | admin, owner or admin | Set `default_visibility` (`public` or `private`) for packages published later. Existing packages keep theirs. Audited. |
+| `GET /orgs/{org}/audit?limit=&cursor=` | admin, owner | One page of the org's audit log, newest first, with `next_cursor`. |
+| `POST /orgs/{org}/members` | admin, owner or admin | Add a member or change a role (`username`, `role`). Audited. |
+| `DELETE /orgs/{org}/members/{username}` | admin, owner or admin | Remove a member. The last owner cannot be removed. Audited. |
+| `POST /orgs/{org}/transfer` | admin, owner | Hand the org to an existing member (`username`); the old owner becomes an admin. Audited. |
+| `GET /packages?q=` | public | Search packages the caller may see. |
+| `POST /packages` | write, owner or admin | Publish (multipart: manifest JSON and tarball). 30 per hour per token. Needs a verified email when SMTP is set up. 409 when the version exists, 403 over the org storage cap, 400 over the upload limit, 422 over the unpacked or file-count limit. Audited. |
+| `GET /packages/{org}/{name}` | public | One package and its latest version. |
+| `PATCH /packages/{org}/{name}` | write, owner or admin | Set `visibility` to `public` or `private`. Audited. |
+| `GET /packages/{org}/{name}/versions` | public | All live versions with `yanked`, `deprecated`, `sunset_at`, `kind`, `consumes`, `check_status`. |
+| `GET /packages/{org}/{name}/dependents` | public | Live versions of other packages that depend on this one. |
+| `GET /packages/{org}/{name}/deployments` | public | The version recorded for each environment. |
+| `POST /packages/{org}/{name}/deployments` | write, owner or admin | Record `environment` and `version`. Audited. |
+| `GET /packages/{org}/{name}/{version}/download` | public | The tarball. Sends `Deprecation`, `Sunset`, `Link` and `X-Veld-Latest` headers where they apply. A yanked version still downloads. |
+| `POST /packages/{org}/{name}/deprecate` | write, owner or admin | Deprecate every live version in a `range` (`message`, optional `sunset`). One audit row per changed version. |
+| `POST /packages/{org}/{name}/{version}/deprecate` | write, owner or admin | Deprecate one version; an empty `message` clears it. Audited. |
+| `POST /packages/{org}/{name}/{version}/yank` | write, owner or admin | Yank with a required `reason`. 409 when already yanked. Audited. |
+| `DELETE /packages/{org}/{name}/{version}/yank` | write, owner or admin | Restore a yanked version. 409 when not yanked. Audited. |
+| `DELETE /packages/{org}/{name}/{version}` | delete, owner | Unpublish a version (the number is never reused: a later publish of it answers 409; its download answers 410). Audited. |
+| `GET /healthz`, `GET /readyz` | none | Probes, outside `/api/v1`. See Health probes. They are exempt from every rate limit. |
+
+Every other path serves the web UI (`GET`) or is refused.
+
+## Sessions and accounts
+
+A login creates a session row; logging out, `logout-all` and a password change end sessions on the
+server, so a stolen cookie stops working. API tokens (`vtk_...`) are separate and survive all three.
+Failed logins and failed 2FA codes are counted per account over 15 minutes; a lockout is answered
+with 429 and shows in the request log as a 429 line (it is logged, not audited).
+
+## Audit log
+
+An org owner reads the org's audit log at `GET /orgs/{org}/audit`. A row is written in the same
+transaction as the change it records, so a failed or refused change leaves no row, and a change that
+does not alter anything (setting a visibility to the value it has) records nothing. Rows are never
+updated or deleted and never hold a password, a token, a hash or an email address.
+
+| Action | When | Target | Detail |
+|---|---|---|---|
+| `org.create` | org created | org name | |
+| `member.add`, `member.role`, `member.remove` | membership changes | username | `role`, `previous_role` |
+| `org.transfer` | ownership transferred | new owner's username | `previous_role` |
+| `org.default_visibility` | org default visibility changed | org name | `visibility`, `previous` |
+| `package.publish` | version published | `@org/name@version` | `size`, `sha256` |
+| `package.visibility` | package visibility changed | `@org/name` | `visibility`, `previous` |
+| `version.deprecate` | version deprecated or cleared (single or range) | `@org/name@version` | `message`, and for a range `range` and `sunset` |
+| `version.yank`, `version.unyank` | version yanked or restored | `@org/name@version` | `reason` (yank only) |
+| `version.delete` | version unpublished | `@org/name@version` | |
+| `deployment.record` | deployment recorded | `@org/name` | `environment`, `version`, `previous` |
+| `token.create`, `token.delete` | API token created or deleted (on the token's org, if it has one; otherwise account-level) | token id | `name`, and for create `scopes`, `parent_token_id` |
+
+Account-level events have no org, so they are not on any org's page; they are stored with the user as
+the actor: `totp.enable`, `totp.disable`, `password.change` and `session.logout_all` (detail
+`sessions_ended`), and `user.create` (made by `admin create-user`, no actor, detail the new user's id).
+
+## Upgrading
+
+The schema is created and migrated on start from numbered files in `internal/server/db/migrations`.
+Migrations are one-way, so back up first (`deploy/README.md`, Backup). An older database that has no
+migration ledger is adopted: the baseline is applied idempotently, then the newer files. After the
+upgrade:
+
+1. Start the server once so the schema is migrated, then run `veld-registry verify` (it never migrates).
+2. Registration is `closed` by default: an upgraded registry that let anyone sign up stops doing so
+   unless `REGISTRATION_MODE=open` (or `domain`) is set.
+3. Tarballs published before content-addressed storage keep their old keys and keep working. Move them
+   with `veld-registry migrate-storage --dry-run`, then `veld-registry migrate-storage` (see Operator
+   commands). It is optional, safe to repeat, and can run while the server is up.
+4. The Rust client and the `veld` CLI need no change: every new response field is optional and
+   `deprecated` stays a string.
+
 ## Operator commands
 
 `veld-registry` with no arguments, or with flags, runs the server (`serve`). The other commands
@@ -78,6 +181,8 @@ take the same `--config`, `--dsn`, `--storage` and `--secret` settings as the se
 ```bash
 veld-registry admin create-user --email you@example.com --username admin < password-file
 veld-registry verify --dsn "$VELD_DSN" --storage /data/packages
+veld-registry migrate-storage --dry-run --dsn "$VELD_DSN" --storage /data/packages
+veld-registry migrate-storage --dsn "$VELD_DSN" --storage /data/packages
 ```
 
 - `admin create-user` makes an account without the HTTP API, so it works while registration is
@@ -87,6 +192,13 @@ veld-registry verify --dsn "$VELD_DSN" --storage /data/packages
   publish. It prints each `missing:` or `corrupt:` problem and exits 1 if there is any.
 - `verify` never creates or migrates the schema: a database that has no schema, or is behind this
   binary, is an error. Start the server once (`serve`) to migrate it first.
+- `migrate-storage` moves tarballs stored under their old path keys to content-addressed blob keys
+  (see Tarball storage). Each file is checked against its recorded sha256 first; a missing or
+  mismatched file stays on its old key, keeps serving, and is counted as left. `--dry-run` reports what
+  would move and changes nothing: it opens the database read-only and does not migrate the schema. A
+  real run applies pending schema migrations first, like the server. It is safe to run again (it
+  finds only what is left) and exits 1 when any version is left. In the container:
+  `docker compose exec -T registry veld-registry migrate-storage --dry-run`.
 - Exit status: 0 on success and for `-h`, 2 for a bad command-line flag (as before), 1 for any other error.
 
 In the container: `docker compose exec -T registry veld-registry verify`.
@@ -115,10 +227,11 @@ A file is removed only when no live (not deleted) version references it. Deletin
 version, and the cleanup after a lost publish race, run under a per-key PostgreSQL
 advisory lock, so a publish and a delete of the last reference cannot interleave.
 
-Legacy files are moved to their blob keys by `blobs.Store.MigrateLegacy` (package
-`internal/server/blobs`). It verifies each file against its recorded sha256 first, skips
-(and counts as failed) any file that does not match, and is safe to run again. It is not
-run at start-up yet; the command that calls it is added separately.
+Legacy files are moved to their blob keys by `veld-registry migrate-storage` (it calls
+`blobs.Store.MigrateLegacy`, package `internal/server/blobs`). It verifies each file against its
+recorded sha256 first, skips (and counts as failed) any file that does not match, and is safe to
+run again. It is not run at start-up. A yanked version shares its blob like any other: the file
+stays until the last live version that uses it is deleted, and a yanked version still downloads.
 
 ## Yanking a version
 
