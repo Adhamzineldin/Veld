@@ -228,19 +228,16 @@ async function loadStats() {
 function loadGettingStarted() {
   const reg = window.location.origin;
   document.getElementById('gs-push-block').textContent =
-`# veld.config.json
-{
-  "registry": {
-    "enabled": true,
-    "url": "${reg}",
-    "org": "your-org",
-    "package": "your-package",
-    "version": "1.0.0"
-  }
-}
+`# veld.toml
+[registry]
+url = "${reg}"
 
-# Push
-veld push`;
+[library]
+package = "@your-org/your-package"
+version = "1.0.0"
+
+# Publish (after veld login, below)
+veld publish`;
   document.getElementById('gs-login-block').textContent =
 `# 1. Create a token at: ${reg}/#/tokens
 # 2. Authenticate the CLI
@@ -280,7 +277,7 @@ function filterPackages(q) {
 function renderPackages(pkgs) {
   const el = document.getElementById('pkg-list');
   if (!pkgs || !pkgs.length) {
-    el.innerHTML = `<div class="empty"><div class="empty-icon">📦</div><div class="empty-title">No packages found</div><div class="empty-sub">Packages pushed via <span class="inline-code">veld push</span> will appear here.</div></div>`;
+    el.innerHTML = `<div class="empty"><div class="empty-icon">📦</div><div class="empty-title">No packages found</div><div class="empty-sub">Packages published with <span class="inline-code">veld publish</span> will appear here.</div></div>`;
     return;
   }
   el.innerHTML = pkgs.map(p => `
@@ -349,10 +346,10 @@ function renderPackageDetail() {
     </table>`;
   renderVersions(org, name, versions, manage);
   const lv = latest || '1.0.0';
-  document.getElementById('install-dep-code').textContent = `"dependencies": {\n  "@${org}/${name}": "${lv}"\n}`;
-  document.getElementById('install-pull-code').textContent = `veld pull @${org}/${name}@${lv}`;
+  document.getElementById('install-dep-code').textContent = `[dependencies]\n"@${org}/${name}" = "${lv}"`;
+  document.getElementById('install-pull-code').textContent = `veld add @${org}/${name}@${lv}`;
   document.getElementById('install-import-code').textContent =
-    `import @${org}/${name}\n// or specific files:\nimport @${org}/${name}/models/*`;
+    `// module is a contract file's path inside the package, without .veld\nuse @${org}/${name}:module.{Type}`;
 }
 
 function renderVersions(org, name, versions, manage) {
@@ -366,7 +363,7 @@ function renderVersions(org, name, versions, manage) {
       <span class="version-tag">v${esc(v.version)}</span>
       <div class="version-meta">${versionNotes(v)}${formatBytes(v.tarball_size)} · ${timeAgo(v.published_at)}</div>
       <div class="version-actions">
-        <button class="btn btn-ghost btn-xs" ${act('click', 'copyText2', 'veld pull @' + org + '/' + name + '@' + v.version)}>Copy pull</button>
+        <button class="btn btn-ghost btn-xs" ${act('click', 'copyText2', 'veld add @' + org + '/' + name + '@' + v.version)}>Copy add</button>
         ${manage ? versionButtons(org, name, v) : ''}
       </div>
     </div>`).join('');

@@ -402,15 +402,16 @@ tr:hover td{background:rgba(255,255,255,.015)}
           <div class="section-header"><div class="section-title">Getting started</div></div>
           <div class="grid-2">
             <div class="card">
-              <h3 style="margin-bottom:10px">🚀 Push your first package</h3>
-              <p class="text-muted" style="font-size:13px;margin-bottom:14px">Add a registry block to your <span class="inline-code">veld.config.json</span> and push.</p>
+              <h3 style="margin-bottom:10px">🚀 Publish your first package</h3>
+              <p class="text-muted" style="font-size:13px;margin-bottom:14px">Add a registry block and a package name to your <span class="inline-code">veld.toml</span>, then publish.</p>
               <div class="code" id="gs-push-block">loading...</div>
             </div>
             <div class="card">
-              <h3 style="margin-bottom:10px">📥 Pull a dependency</h3>
-              <p class="text-muted" style="font-size:13px;margin-bottom:14px">Run <span class="inline-code">veld pull</span> to install a package into your project.</p>
-              <div class="code">veld pull @org/package@1.0.0</div>
-              <div class="code mt-2">veld generate  # imports from packages/ dir automatically</div>
+              <h3 style="margin-bottom:10px">📥 Add a dependency</h3>
+              <p class="text-muted" style="font-size:13px;margin-bottom:14px">Run <span class="inline-code">veld add</span> to add a package to <span class="inline-code">veld.toml</span>, install it and pin it in <span class="inline-code">veld.lock</span>.</p>
+              <div class="code">veld add @org/package@1.0.0</div>
+              <div class="code mt-2">// then, in a .veld contract:
+use @org/package:module.{Type}</div>
             </div>
           </div>
         </div>
@@ -483,15 +484,15 @@ tr:hover td{background:rgba(255,255,255,.015)}
             </div>
             <div id="detail-tab-install" class="hidden">
               <div class="section">
-                <div class="section-title mb-2">veld.config.json dependency</div>
+                <div class="section-title mb-2">veld.toml dependency</div>
                 <div class="code" id="install-dep-code"></div>
               </div>
               <div class="section">
-                <div class="section-title mb-2">Pull command</div>
+                <div class="section-title mb-2">Add command (writes veld.toml, installs, pins veld.lock)</div>
                 <div class="code" id="install-pull-code"></div>
               </div>
               <div class="section">
-                <div class="section-title mb-2">Import in .veld file</div>
+                <div class="section-title mb-2">Use in a .veld file</div>
                 <div class="code" id="install-import-code"></div>
               </div>
             </div>

@@ -279,3 +279,29 @@ func TestPackagePageShowsTheServersLatestVersion(t *testing.T) {
 		t.Error("app.js never reads pkg.latest_version on the package page")
 	}
 }
+
+// The page teaches the Veld 2 CLI and config (spec/config.md, "Registry
+// packages"): veld.toml, veld add, veld publish and use. The v1 names do not
+// exist any more.
+func TestPageTeachesTheVeld2CLI(t *testing.T) {
+	_, page := get(t, webMux(), "/")
+	_, script := get(t, webMux(), "/assets/app.js")
+	for _, old := range []string{"veld.config.json", "veld pull", "veld push", "import @"} {
+		if strings.Contains(page, old) {
+			t.Errorf("index.html still says %q", old)
+		}
+		if strings.Contains(script, old) {
+			t.Errorf("app.js still says %q", old)
+		}
+	}
+}
+
+// Code blocks hold multi-line snippets; without white-space: pre the lines
+// run together into one.
+func TestCodeBlocksKeepLineBreaks(t *testing.T) {
+	_, page := get(t, webMux(), "/")
+	rule := regexp.MustCompile(`\.code\{[^}]*\}`).FindString(page)
+	if !strings.Contains(rule, "white-space:pre") {
+		t.Errorf(".code rule %q does not keep line breaks", rule)
+	}
+}
