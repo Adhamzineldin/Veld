@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"sync/atomic"
 	"time"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
@@ -24,7 +25,10 @@ func IsUniqueViolation(err error) bool {
 }
 
 // DB wraps *sql.DB with all registry query methods.
-type DB struct{ conn *sql.DB }
+type DB struct {
+	conn         *sql.DB
+	sessionSweep atomic.Int64 // UnixNano of the last sweep of ended sessions
+}
 
 // Open connects to PostgreSQL at dsn and applies the embedded schema migrations.
 // dsn example: "postgres://user:pass@localhost:5432/veld?sslmode=disable"

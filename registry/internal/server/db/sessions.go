@@ -3,16 +3,54 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"log"
 	"time"
 )
 
+// SessionGrace is how long an expired or revoked session row is kept before it
+// is deleted.
+const SessionGrace = 7 * 24 * time.Hour
+
+// sweepEvery is the least time between two sweeps of ended sessions.
+const sweepEvery = time.Hour
+
 // CreateSession records a new login session of userID that ends at expiresAt.
+// It also deletes sessions that ended more than SessionGrace ago, at most once
+// an hour, so the table follows the live sessions instead of growing forever.
 func (d *DB) CreateSession(id, userID string, expiresAt time.Time) error {
 	_, err := d.conn.Exec(
 		`INSERT INTO sessions(id, user_id, expires_at) VALUES($1, $2, $3)`,
 		id, userID, expiresAt,
 	)
+	if err == nil {
+		d.sweepSessions()
+	}
 	return err
+}
+
+// sweepSessions runs DeleteStaleSessions when the last sweep is over an hour
+// old. A failed sweep is not an error of the login that triggered it.
+func (d *DB) sweepSessions() {
+	now := time.Now().UnixNano()
+	last := d.sessionSweep.Load()
+	if now-last < int64(sweepEvery) || !d.sessionSweep.CompareAndSwap(last, now) {
+		return
+	}
+	if _, err := d.DeleteStaleSessions(time.Now().Add(-SessionGrace)); err != nil {
+		log.Printf("[sessions] sweep failed: %v", err)
+	}
+}
+
+// DeleteStaleSessions deletes the sessions that expired or were revoked before
+// cutoff and returns how many it deleted.
+func (d *DB) DeleteStaleSessions(cutoff time.Time) (int64, error) {
+	res, err := d.conn.Exec(
+		`DELETE FROM sessions WHERE expires_at < $1 OR revoked_at < $1`, cutoff,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("delete stale sessions: %w", err)
+	}
+	return res.RowsAffected()
 }
 
 // SessionActive reports whether session id belongs to userID, is not revoked
