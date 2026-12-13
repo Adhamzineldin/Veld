@@ -66,7 +66,7 @@ func (s *Server) Start(ctx context.Context) error {
 		return err
 	}
 	log.Printf("Veld Registry listening on %s", ln.Addr())
-	return serve(ctx, ln, cors(logger(s.mux)), shutdownGrace)
+	return serve(ctx, ln, s.Handler(), shutdownGrace)
 }
 
 func serve(ctx context.Context, ln net.Listener, h http.Handler, grace time.Duration) error {
