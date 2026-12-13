@@ -427,7 +427,8 @@ func (d *DB) TransferOwnership(orgID, actorID, targetID string, check TransferCh
 			return err
 		}
 		ev.ActorID, ev.OrgID, ev.Action = actorID, orgID, ActionOwnerTransfer
-		ev.Detail = map[string]any{"previous_role": targetRole}
+		ev.Detail = map[string]any{"previous_role": targetRole, "actor_previous_role": actorRole,
+			"actor_new_role": "admin", "target_new_role": "owner"}
 		return recordAudit(tx, ev)
 	})
 }

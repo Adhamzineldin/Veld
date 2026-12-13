@@ -160,7 +160,7 @@ updated or deleted and never hold a password, a password hash, a token or an ema
 |---|---|---|---|
 | `org.create` | org created | org name | |
 | `member.add`, `member.role`, `member.remove` | membership changes | username | `role`, `previous_role` |
-| `org.transfer` | ownership transferred | new owner's username | `previous_role` |
+| `org.transfer` | ownership transferred | new owner's username | `previous_role` (the new owner's), `actor_previous_role`, `actor_new_role`, `target_new_role` |
 | `org.default_visibility` | org default visibility changed | org name | `visibility`, `previous` |
 | `package.publish` | version published | `@org/name@version` | `size`, `sha256` |
 | `package.visibility` | package visibility changed | `@org/name` | `visibility`, `previous` |
