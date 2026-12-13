@@ -169,12 +169,14 @@ func (h *AuthHandler) TOTPLogin(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	accepted, err := h.acceptLoginCode(u, body.Code)
-	if err != nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
-		return
+	accepted := false
+	if u.TOTPEnabled { // never spend a step for an account without 2FA
+		if accepted, err = h.acceptLoginCode(u, body.Code); err != nil {
+			jsonError(w, "server error", http.StatusInternalServerError)
+			return
+		}
 	}
-	if !u.TOTPEnabled || !accepted {
+	if !accepted {
 		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
 		jsonError(w, "invalid authenticator code", http.StatusUnauthorized)
 		return
@@ -264,15 +266,17 @@ func (h *AuthHandler) ConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 	if h.Throttle.locked(w, twoFAKey, h.Throttle.Limits.TwoFactorFailed()) {
 		return
 	}
-	if err := checkReplaceTOTP(fresh, body.Password, body.CurrentCode); err != nil {
-		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
-		jsonError(w, err.Error(), http.StatusUnauthorized)
-		return
-	}
 	pendingStep, ok := serverauth.MatchTOTP(fresh.PendingTOTPSecret, body.Code, time.Now())
 	if !ok {
 		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
 		jsonError(w, "invalid code", http.StatusUnauthorized)
+		return
+	}
+	if err := requireReplaceProof(fresh, body.Password, body.CurrentCode); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if fresh.TOTPEnabled && !h.proveIdentity(w, fresh, body.Password, body.CurrentCode) {
 		return
 	}
 	if err := h.DB.ConfirmTOTP(u.ID, pendingStep, db.AuditEntry{IP: clientIP(r)}); err != nil {
@@ -283,7 +287,7 @@ func (h *AuthHandler) ConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // DisableTOTP handles DELETE /api/v1/auth/totp
-// Requires password confirmation, then disables TOTP.
+// Requires the password and, while 2FA is on, a current authenticator code.
 func (h *AuthHandler) DisableTOTP(w http.ResponseWriter, r *http.Request) {
 	u := serverauth.GetUser(r)
 	if u == nil {
@@ -291,7 +295,8 @@ func (h *AuthHandler) DisableTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Password string `json:"password"`
+		Password    string `json:"password"`
+		CurrentCode string `json:"current_code"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Password == "" {
 		jsonError(w, "password is required", http.StatusBadRequest)
@@ -302,13 +307,11 @@ func (h *AuthHandler) DisableTOTP(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	twoFAKey := "2fa-fail|" + u.ID
-	if h.Throttle.locked(w, twoFAKey, h.Throttle.Limits.TwoFactorFailed()) {
+	if fresh.TOTPEnabled && body.CurrentCode == "" {
+		jsonError(w, "current_code is required to turn two-factor authentication off", http.StatusBadRequest)
 		return
 	}
-	if bcrypt.CompareHashAndPassword([]byte(fresh.PasswordHash), []byte(body.Password)) != nil {
-		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
-		jsonError(w, "incorrect password", http.StatusUnauthorized)
+	if !h.proveIdentity(w, fresh, body.Password, body.CurrentCode) {
 		return
 	}
 	if err := h.DB.DisableTOTP(u.ID, db.AuditEntry{IP: clientIP(r)}); err != nil {
@@ -597,22 +600,14 @@ func (h *AuthHandler) Stats(w http.ResponseWriter, r *http.Request) {
 	jsonOK(w, s)
 }
 
-// checkReplaceTOTP guards replacing an active second factor. With TOTP on, a
-// session alone (which a stolen cookie gives) is not enough: the caller must
-// also give the account password and a current code from the existing
-// authenticator, the same proof that turning TOTP off already needs.
-func checkReplaceTOTP(u *models.User, password, currentCode string) error {
-	if !u.TOTPEnabled {
-		return nil
-	}
-	if password == "" || currentCode == "" {
+// requireReplaceProof says what a request must carry to replace an active second
+// factor: with TOTP on, a session alone (which a stolen cookie gives) is not
+// enough, the caller must also give the account password and a current code
+// from the existing authenticator, the same proof that turning TOTP off needs.
+// It only checks that both are present; proveIdentity checks them.
+func requireReplaceProof(u *models.User, password, currentCode string) error {
+	if u.TOTPEnabled && (password == "" || currentCode == "") {
 		return errors.New("two-factor authentication is on: password and current_code are required to replace it")
-	}
-	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
-		return errors.New("incorrect password")
-	}
-	if !serverauth.VerifyTOTP(u.TOTPSecret, currentCode) {
-		return errors.New("invalid current code")
 	}
 	return nil
 }

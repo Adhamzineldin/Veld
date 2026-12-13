@@ -77,7 +77,12 @@ func (h *AuthHandler) proveIdentity(w http.ResponseWriter, u *models.User, passw
 	if h.Throttle.locked(w, twoFAKey, h.Throttle.Limits.TwoFactorFailed()) {
 		return false
 	}
-	if !serverauth.VerifyTOTP(u.TOTPSecret, code) {
+	accepted, err := h.acceptLoginCode(u, code)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return false
+	}
+	if !accepted {
 		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
 		jsonError(w, "invalid authenticator code", http.StatusUnauthorized)
 		return false
