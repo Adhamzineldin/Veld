@@ -144,3 +144,19 @@ func TestMalformedCheckIsRejected(t *testing.T) {
 		}
 	}
 }
+
+// Signatures are the service's baseline: they are kept even when no [check]
+// table is present, and the check status stays not_checked.
+func TestSignaturesAreKeptWithoutACheck(t *testing.T) {
+	e := servertest.New(t)
+	owner := e.Register("owner@example.com", "owner", "correct horse battery")
+	e.CreateOrg(owner, "acme")
+	extra := serviceExtra + "\n[signatures]\n\"Users.get\" = \"sig-base\"\n"
+	if r := publishVersion(t, e, owner, "orders", "1.0.0", extra); r.Status != http.StatusCreated {
+		t.Fatalf("1.0.0 with [signatures] only: status %d", r.Status)
+	}
+	v := checkedVersions(t, e, owner.Token, "orders")["1.0.0"]
+	if v.Signatures["Users.get"] != "sig-base" || v.CheckStatus != "not_checked" {
+		t.Fatalf("1.0.0 = %+v, want its baseline signatures kept and status not_checked", v)
+	}
+}

@@ -14,9 +14,12 @@ const (
 	maxSignatureLength   = 512
 )
 
-// versionCheck is the breaking-change check of a service, as the publish tool
-// wrote it into the manifest: its [check] table and its [signatures] table.
+// versionCheck is what a manifest says about a service's breaking changes:
+// whether it has a [check] table, the verdict in it, and the [signatures]
+// table. The signatures are kept even without a check: they are the baseline
+// the next check is made against.
 type versionCheck struct {
+	Present    bool
 	Breaking   bool
 	Signatures map[string]string
 }
@@ -31,12 +34,14 @@ type checkOutcome struct {
 	suggestion *deprecationSuggestion
 }
 
-// checkOf is the check a validated manifest declares, or nil without a [check] table.
+// checkOf reads the check of a validated manifest.
 func checkOf(m *PackageManifest) *versionCheck {
-	if m.Check == nil {
-		return nil
+	c := &versionCheck{Signatures: m.Signatures}
+	if m.Check != nil {
+		c.Present = true
+		c.Breaking = m.Check.Breaking
 	}
-	return &versionCheck{Breaking: m.Check.Breaking, Signatures: m.Signatures}
+	return c
 }
 
 // validateSignatures checks the size of a manifest's [signatures] table. The
@@ -56,19 +61,26 @@ func validateSignatures(sigs map[string]string) error {
 	return nil
 }
 
-// evaluateCheck decides the check status of publishing version. Only a
-// service is checked: for any other package, or with no [check] table, the
-// status is not_checked. The registry never computes a signature or a diff;
-// it only compares the reported breaking change with the version numbers.
+// evaluateCheck decides the outcome of publishing version. Only a service is
+// checked: for any other package the outcome is not_checked and nothing is
+// kept. For a service the signatures are always kept, and the status is
+// not_checked unless the manifest has a [check] table. The registry never
+// computes a signature or a diff; it compares the reported breaking change
+// with the version numbers.
 func evaluateCheck(kind string, check *versionCheck, version string, live []*models.PackageVersion) checkOutcome {
-	if kind != models.KindService || check == nil {
+	if kind != models.KindService {
 		return checkOutcome{status: models.CheckNotChecked}
 	}
-	out := checkOutcome{status: models.CheckPassed, breaking: check.Breaking, signatures: check.Signatures}
+	out := checkOutcome{status: models.CheckNotChecked, signatures: check.Signatures}
 	prev := previousVersion(version, live)
 	if prev != nil {
 		out.previous = prev.Version
 	}
+	if !check.Present {
+		return out
+	}
+	out.status = models.CheckPassed
+	out.breaking = check.Breaking
 	if !check.Breaking {
 		return out
 	}
