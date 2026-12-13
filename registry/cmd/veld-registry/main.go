@@ -28,6 +28,7 @@ type fileConfig struct {
 	JWTSecret      string           `json:"secret"`
 	BaseURL        string           `json:"base_url"`
 	TrustedProxies []string         `json:"trusted_proxies"`
+	CORSOrigins    []string         `json:"cors_allowed_origins"`
 	RateLimits     ratelimit.Limits `json:"rate_limits"`
 	// Package limits; absent means the default (see handlers.DefaultLimits).
 	MaxUploadBytes   *int64 `json:"max_upload_bytes"`
@@ -75,12 +76,13 @@ func main() {
 }
 
 func run() error {
-	var configFile, flagAddr, flagDSN, flagStorage, flagSecret string
+	var configFile, flagAddr, flagDSN, flagStorage, flagSecret, flagCORS string
 	flag.StringVar(&configFile, "config", "", "path to registry.config.json (auto-detected if omitted)")
 	flag.StringVar(&flagAddr, "addr", "", "listen address (default :8080)")
 	flag.StringVar(&flagDSN, "dsn", "", "PostgreSQL DSN")
 	flag.StringVar(&flagStorage, "storage", "", "tarball storage directory (default ./packages)")
 	flag.StringVar(&flagSecret, "secret", "", "JWT signing secret (min 16 chars)")
+	flag.StringVar(&flagCORS, "cors-allowed-origins", "", "comma-separated browser origins allowed to call the API cross-site (default none)")
 	limitFlags := defineLimitFlags()
 	regFlags := defineRegistrationFlags()
 	quotaFlag := flag.Int64("org-quota-bytes", 0, "tarball bytes one organization may hold, 0 for no quota (default 1073741824)")
@@ -112,16 +114,17 @@ func run() error {
 	}
 
 	cfg := server.Config{
-		Limits:         limits,
-		OrgQuotaBytes:  quota,
-		Registration:   handlers.Registration{Mode: regMode, Domains: regDomains},
-		Addr:           first(flagAddr, os.Getenv("VELD_ADDR"), fc.Addr, ":8080"),
-		DSN:            first(flagDSN, os.Getenv("VELD_DSN"), fc.DSN),
-		StoragePath:    first(flagStorage, os.Getenv("VELD_STORAGE"), fc.StoragePath, "./packages"),
-		JWTSecret:      first(flagSecret, os.Getenv("VELD_SECRET"), fc.JWTSecret),
-		BaseURL:        first(os.Getenv("VELD_BASE_URL"), fc.BaseURL),
-		TrustedProxies: trustedProxies(fc.TrustedProxies),
-		RateLimits:     rateLimits,
+		Limits:             limits,
+		OrgQuotaBytes:      quota,
+		Registration:       handlers.Registration{Mode: regMode, Domains: regDomains},
+		Addr:               first(flagAddr, os.Getenv("VELD_ADDR"), fc.Addr, ":8080"),
+		DSN:                first(flagDSN, os.Getenv("VELD_DSN"), fc.DSN),
+		StoragePath:        first(flagStorage, os.Getenv("VELD_STORAGE"), fc.StoragePath, "./packages"),
+		JWTSecret:          first(flagSecret, os.Getenv("VELD_SECRET"), fc.JWTSecret),
+		BaseURL:            first(os.Getenv("VELD_BASE_URL"), fc.BaseURL),
+		CORSAllowedOrigins: firstList(flagCORS, os.Getenv("CORS_ALLOWED_ORIGINS"), fc.CORSOrigins),
+		TrustedProxies:     trustedProxies(fc.TrustedProxies),
+		RateLimits:         rateLimits,
 		Email: email.Config{
 			Host:     first(os.Getenv("SMTP_HOST"), fc.SMTP.Host),
 			Port:     fc.SMTP.Port,
@@ -192,4 +195,16 @@ func envLimits(fromFile ratelimit.Limits) (ratelimit.Limits, error) {
 		*s.dst = n
 	}
 	return l, nil
+}
+
+// firstList returns the list from the first source that sets it: the flag, the
+// environment (comma-separated), then the config file.
+func firstList(flagValue, envValue string, fromFile []string) []string {
+	if flagValue != "" {
+		return splitList(flagValue)
+	}
+	if envValue != "" {
+		return splitList(envValue)
+	}
+	return fromFile
 }

@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/smtp"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -75,8 +76,14 @@ func (a *loginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
 
 // Send delivers an HTML email. Returns nil if SMTP is not configured (silent skip).
 func Send(cfg Config, to, subject, htmlBody string) error {
+	return redactRecipient(deliver(cfg, to, subject, htmlBody), to)
+}
+
+// deliver does the SMTP conversation. Its errors may echo the recipient, so
+// Send removes the address before any caller can log the error.
+func deliver(cfg Config, to, subject, htmlBody string) error {
 	if !cfg.Enabled() {
-		log.Printf("[smtp] Send skipped — SMTP not configured (host=%q from=%q)", cfg.Host, cfg.From)
+		log.Printf("[smtp] Send skipped — SMTP not configured")
 		return nil
 	}
 	port := cfg.Port
@@ -85,7 +92,7 @@ func Send(cfg Config, to, subject, htmlBody string) error {
 	}
 	// net.JoinHostPort brackets IPv6 literals correctly; fmt.Sprintf("%s:%d") does not.
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(port))
-	log.Printf("[smtp] connecting to %s (from=%s, to=%s, subject=%q)", addr, cfg.From, to, subject)
+	log.Printf("[smtp] connecting to %s", addr)
 
 	msg := strings.Join([]string{
 		"From: " + cfg.From,
@@ -116,7 +123,7 @@ func Send(cfg Config, to, subject, htmlBody string) error {
 	client, err := smtp.NewClient(conn, cfg.Host)
 	if err != nil {
 		conn.Close()
-		log.Printf("[smtp] ERROR creating SMTP client: %v", err)
+		smtpFailure("creating SMTP client", err, to)
 		return fmt.Errorf("smtp client: %w", err)
 	}
 	defer client.Close()
@@ -127,7 +134,7 @@ func Send(cfg Config, to, subject, htmlBody string) error {
 		log.Printf("[smtp] STARTTLS supported — upgrading connection")
 		tlsCfg := &tls.Config{ServerName: cfg.Host}
 		if err := client.StartTLS(tlsCfg); err != nil {
-			log.Printf("[smtp] ERROR STARTTLS: %v", err)
+			smtpFailure("STARTTLS", err, to)
 			return fmt.Errorf("smtp starttls: %w", err)
 		}
 		tlsOn = true
@@ -153,10 +160,10 @@ func Send(cfg Config, to, subject, htmlBody string) error {
 		log.Printf("[smtp] server AUTH mechanisms: %q", authMechs)
 
 		if strings.Contains(strings.ToUpper(authMechs), "LOGIN") {
-			log.Printf("[smtp] using LOGIN auth with username=%s", cfg.Username)
+			log.Printf("[smtp] using LOGIN auth")
 			authErr = client.Auth(&loginAuth{cfg.Username, cfg.Password})
 		} else if strings.Contains(strings.ToUpper(authMechs), "PLAIN") {
-			log.Printf("[smtp] using PLAIN auth with username=%s", cfg.Username)
+			log.Printf("[smtp] using PLAIN auth")
 			authErr = client.Auth(smtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host))
 		} else {
 			// Server didn't advertise known mechanisms — try LOGIN anyway
@@ -175,26 +182,26 @@ func Send(cfg Config, to, subject, htmlBody string) error {
 
 	// Set sender and recipient
 	if err := client.Mail(fromAddr); err != nil {
-		log.Printf("[smtp] ERROR MAIL FROM: %v", err)
+		smtpFailure("MAIL FROM", err, to)
 		return fmt.Errorf("smtp mail from: %w", err)
 	}
 	if err := client.Rcpt(to); err != nil {
-		log.Printf("[smtp] ERROR RCPT TO: %v", err)
+		smtpFailure("RCPT TO", err, to)
 		return fmt.Errorf("smtp rcpt to: %w", err)
 	}
 
 	// Write the message body
 	w, err := client.Data()
 	if err != nil {
-		log.Printf("[smtp] ERROR DATA: %v", err)
+		smtpFailure("DATA", err, to)
 		return fmt.Errorf("smtp data: %w", err)
 	}
 	if _, err := w.Write([]byte(msg)); err != nil {
-		log.Printf("[smtp] ERROR writing body: %v", err)
+		smtpFailure("writing body", err, to)
 		return fmt.Errorf("smtp write: %w", err)
 	}
 	if err := w.Close(); err != nil {
-		log.Printf("[smtp] ERROR closing body: %v", err)
+		smtpFailure("closing body", err, to)
 		return fmt.Errorf("smtp close: %w", err)
 	}
 
@@ -203,7 +210,7 @@ func Send(cfg Config, to, subject, htmlBody string) error {
 		log.Printf("[smtp] QUIT warning: %v", err)
 	}
 
-	log.Printf("[smtp] mail delivered successfully to %s", to)
+	log.Printf("[smtp] mail delivered successfully")
 	return nil
 }
 
@@ -240,4 +247,27 @@ func WelcomeEmail(username string) string {
   </div>
 </body>
 </html>`, html.EscapeString(username))
+}
+
+// redactRecipient returns err with the recipient's address replaced, ignoring
+// case: a server's reply often echoes the address it refused, possibly lowercased
+// (rows stored before registration lowercased addresses), and logs must not carry it.
+func redactRecipient(err error, to string) error {
+	if err == nil || to == "" {
+		return err
+	}
+	re, cerr := regexp.Compile("(?i)" + regexp.QuoteMeta(to))
+	if cerr != nil {
+		return errors.New("smtp error (details withheld)")
+	}
+	msg := err.Error()
+	if !re.MatchString(msg) {
+		return err
+	}
+	return errors.New(re.ReplaceAllLiteralString(msg, "<recipient>"))
+}
+
+// smtpFailure logs one failed SMTP step without the recipient address.
+func smtpFailure(step string, err error, to string) {
+	log.Printf("[smtp] ERROR %s: %v", step, redactRecipient(err, to))
 }

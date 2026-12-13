@@ -43,10 +43,13 @@ Each limit must be positive and at most 1 TiB (bytes) or 1,048,576 (files); the 
 | Email domains for `domain` registration | `--registration-domains` | `REGISTRATION_DOMAINS` | `registration_domains` | none (comma-separated; required in `domain` mode) |
 | Trusted reverse proxies (addresses or CIDR ranges) | | `TRUSTED_PROXIES` (comma-separated) | `trusted_proxies` | none |
 | Rate limits (attempts per window) | | `RATE_LOGIN_PER_IP`, `RATE_LOGIN_FAILURES`, `RATE_REGISTER_PER_IP`, `RATE_2FA_FAILURES`, `RATE_TOKENS_PER_ACCOUNT`, `RATE_PUBLISH_PER_TOKEN` | `rate_limits.*` | see below |
+| Browser origins allowed to call the API from another site (exact `https://host[:port]`, comma-separated; a default port is dropped, wildcards are rejected at startup) | `--cors-allowed-origins` | `CORS_ALLOWED_ORIGINS` | `cors_allowed_origins` | none (same-origin only) |
 
 `--config path` selects a config file; otherwise `registry.config.json` in the working directory is used.
 Registration is closed by default: after an upgrade, sign-up stays closed until `registration` is set to `open` or `domain`.
 In `domain` mode only addresses at the listed domains (exact match, case-insensitive) can register.
+Every request writes one JSON line to stderr: `request_id`, `method`, `path` (never the query string), `status`, `bytes` and `duration_ms`. A safe incoming `X-Request-ID` header (letters, digits, `.`, `_`, `-`; up to 64 characters) is kept, otherwise a new ID is made. The response always carries `X-Request-ID`. Tokens, passwords and email addresses are never logged.
+Every response carries `Content-Security-Policy` (scripts and styles only from the registry itself, no framing), `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. `Strict-Transport-Security` is added only when `base_url` is an `https://` URL, so a plain-HTTP development server is not pinned to HTTPS.
 The schema is created automatically on first start.
 
 ### Sessions and rate limits

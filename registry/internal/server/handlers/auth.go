@@ -356,10 +356,10 @@ func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 	// Send welcome email
 	u, _ := h.DB.GetUserByID(userID)
 	if u != nil && h.Email.Enabled() {
-		log.Printf("[email] verify-email: sending welcome email to %s (%s)", u.Username, u.Email)
+		log.Printf("[email] verify-email: sending welcome email to user %s", u.ID)
 		go func() {
 			if err := email.Send(h.Email, u.Email, "Welcome to Veld Registry!", email.WelcomeEmail(u.Username)); err != nil {
-				log.Printf("[email] ERROR sending welcome email to %s: %v", u.Email, err)
+				log.Printf("[email] ERROR sending welcome email to user %s: %v", u.ID, err)
 			}
 		}()
 	}
@@ -375,51 +375,51 @@ func (h *AuthHandler) ResendVerification(w http.ResponseWriter, r *http.Request)
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	log.Printf("[email] resend-verification: user=%s email=%s emailVerified=%v", u.Username, u.Email, u.EmailVerified)
+	log.Printf("[email] resend-verification: user=%s emailVerified=%v", u.ID, u.EmailVerified)
 	if u.EmailVerified {
-		log.Printf("[email] resend-verification: email already verified for %s — rejecting", u.Email)
+		log.Printf("[email] resend-verification: email already verified for user %s — rejecting", u.ID)
 		jsonError(w, "email already verified", http.StatusBadRequest)
 		return
 	}
 	if !h.Email.Enabled() {
-		log.Printf("[email] resend-verification: SMTP not configured (host=%q from=%q) — returning 503", h.Email.Host, h.Email.From)
+		log.Printf("[email] resend-verification: SMTP not configured (host=%q) — returning 503", h.Email.Host)
 		jsonError(w, "email not configured on this registry", http.StatusServiceUnavailable)
 		return
 	}
-	log.Printf("[email] resend-verification: dispatching verification email for %s", u.Email)
+	log.Printf("[email] resend-verification: dispatching verification email for user %s", u.ID)
 	go h.sendVerificationEmail(u)
 	jsonOK(w, map[string]string{"message": "verification email sent"})
 }
 
 func (h *AuthHandler) sendVerificationEmail(u *models.User) {
-	log.Printf("[email] sendVerificationEmail called for user=%s email=%s", u.Username, u.Email)
+	log.Printf("[email] sendVerificationEmail called for user=%s", u.ID)
 
 	if !h.Email.Enabled() {
-		log.Printf("[email] SMTP not configured — skipping verification email for %s", u.Email)
+		log.Printf("[email] SMTP not configured — skipping verification email for user %s", u.ID)
 		return
 	}
-	log.Printf("[email] SMTP config: host=%s port=%d from=%s username=%s",
-		h.Email.Host, h.Email.Port, h.Email.From, h.Email.Username)
+	log.Printf("[email] SMTP config: host=%s port=%d",
+		h.Email.Host, h.Email.Port)
 
 	tok := serverauth.GenerateID() + serverauth.GenerateID() // 256 random bits, hex
 	expiresAt := time.Now().Add(24 * time.Hour)
 	if err := h.DB.CreateEmailVerificationToken(tok, u.ID, expiresAt); err != nil {
-		log.Printf("[email] ERROR creating verification token for %s: %v", u.Email, err)
+		log.Printf("[email] ERROR creating verification token for user %s: %v", u.ID, err)
 		return
 	}
-	log.Printf("[email] verification token created for %s (expires %s)", u.Email, expiresAt.Format(time.RFC3339))
+	log.Printf("[email] verification token created for user %s (expires %s)", u.ID, expiresAt.Format(time.RFC3339))
 
 	base := strings.TrimRight(h.BaseURL, "/")
 	if base == "" {
 		base = "http://localhost:8080"
 	}
 	verifyURL := base + "/#/verify-email?token=" + tok
-	log.Printf("[email] sending verification email to %s (verify URL: %s)", u.Email, verifyURL)
+	log.Printf("[email] sending verification email to user %s", u.ID)
 
 	if err := email.Send(h.Email, u.Email, "Verify your Veld Registry email", email.VerificationEmail(u.Username, verifyURL)); err != nil {
-		log.Printf("[email] ERROR sending to %s: %v", u.Email, err)
+		log.Printf("[email] ERROR sending to user %s: %v", u.ID, err)
 	} else {
-		log.Printf("[email] verification email sent successfully to %s", u.Email)
+		log.Printf("[email] verification email sent successfully to user %s", u.ID)
 	}
 }
 

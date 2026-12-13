@@ -11,6 +11,7 @@
   "registration": "closed",
   "registration_domains": [],
   "trusted_proxies": [],
+  "cors_allowed_origins": [],
   "rate_limits": {
     "login_per_ip_per_minute": 10,
     "login_failures_per_account": 5,

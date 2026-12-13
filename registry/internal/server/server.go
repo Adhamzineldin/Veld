@@ -5,8 +5,10 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"time"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
@@ -20,12 +22,13 @@ import (
 
 // Config holds runtime configuration for the registry server.
 type Config struct {
-	Addr        string       // e.g. ":8080"
-	DSN         string       // PostgreSQL DSN: postgres://user:pass@host/db?sslmode=disable
-	StoragePath string       // path to tarball storage directory
-	JWTSecret   string       // HMAC secret for session JWTs (min 16 chars)
-	BaseURL     string       // public base URL for email links, e.g. "https://registry.example.com"
-	Email       email.Config // optional SMTP settings
+	Addr               string       // e.g. ":8080"
+	DSN                string       // PostgreSQL DSN: postgres://user:pass@host/db?sslmode=disable
+	StoragePath        string       // path to tarball storage directory
+	JWTSecret          string       // HMAC secret for session JWTs (min 16 chars)
+	BaseURL            string       // public base URL for email links, e.g. "https://registry.example.com"
+	Email              email.Config // optional SMTP settings
+	CORSAllowedOrigins []string     // browser origins allowed to call the API cross-site; empty means same-origin only
 	// OrgQuotaBytes caps the tarball bytes one organization may hold. Zero means no quota.
 	OrgQuotaBytes int64
 	// Limits bound one package upload. Zero fields take handlers.DefaultLimits.
@@ -70,6 +73,8 @@ type Server struct {
 	store    storage.Backend
 	mux      *http.ServeMux
 	throttle *handlers.Throttle
+	cors     corsPolicy
+	reqLog   *slog.Logger // one JSON line per request
 }
 
 // New creates and initialises a Server.
@@ -94,6 +99,10 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	policy, err := newCORSPolicy(cfg.CORSAllowedOrigins)
+	if err != nil {
+		return nil, err
+	}
 	database, err := db.Open(cfg.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("open db: %w", err)
@@ -103,7 +112,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("open storage: %w", err)
 	}
 
-	s := &Server{cfg: cfg, db: database, store: store, mux: http.NewServeMux(), throttle: throttle}
+	s := &Server{cfg: cfg, db: database, store: store, mux: http.NewServeMux(), throttle: throttle, cors: policy, reqLog: newRequestLogger(os.Stderr)}
 	s.registerRoutes()
 	handlers.WarmUp()
 	return s, nil
@@ -257,33 +266,13 @@ func (s *Server) registerRoutes() {
 
 	// ── Web UI ──────────────────────────────────────────────────────────────
 	// All non-API routes serve the SPA index (hash routing handles the rest client-side)
+	s.mux.HandleFunc("GET /assets/{file}", webH.ServeAsset)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		webH.ServeIndex(w, r)
 	})
 }
 
 // ── Middleware ─────────────────────────────────────────────────────────────────
-
-func logger(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		next.ServeHTTP(w, r)
-		log.Printf("%s %s %s", r.Method, r.URL.Path, time.Since(start))
-	})
-}
-
-func cors(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization,Content-Type")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
 
 // requestLimits bound one route: the largest request body and how long
 // reading the request and writing the response may take.
@@ -333,4 +322,6 @@ func withLimits(l requestLimits, next http.Handler) http.Handler {
 
 // Handler returns the server's complete HTTP handler, with the same CORS and
 // logging wrapping Start uses. It lets tests serve the registry in-process.
-func (s *Server) Handler() http.Handler { return cors(logger(s.mux)) }
+func (s *Server) Handler() http.Handler {
+	return requestLog(s.reqLog, securityHeaders(isHTTPS(s.cfg.BaseURL), s.cors.wrap(s.mux)))
+}

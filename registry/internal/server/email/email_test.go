@@ -55,3 +55,25 @@ func TestEmailBodiesEscapeUserValues(t *testing.T) {
 		t.Fatal("verification link is not escaped")
 	}
 }
+
+// A server's reply can echo the address in another case from the one stored
+// (legacy rows were not lowercased), so the redaction must ignore case.
+func TestRedactRecipientIgnoresCase(t *testing.T) {
+	err := redactRecipient(errors.New("550 5.1.1 <eyad@corp.com>: recipient rejected"), "Eyad@Corp.com")
+	if msg := err.Error(); strings.Contains(strings.ToLower(msg), "eyad@corp.com") {
+		t.Errorf("address survived redaction: %q", msg)
+	}
+	if got := err.Error(); got != "550 5.1.1 <<recipient>>: recipient rejected" {
+		t.Errorf("redacted message = %q", got)
+	}
+}
+
+func TestRedactRecipientLeavesOtherErrorsAlone(t *testing.T) {
+	orig := errors.New("421 service not available")
+	if got := redactRecipient(orig, "a@b.example"); got != orig {
+		t.Errorf("unrelated error was rewritten: %v", got)
+	}
+	if got := redactRecipient(nil, "a@b.example"); got != nil {
+		t.Errorf("nil error became %v", got)
+	}
+}
