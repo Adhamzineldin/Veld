@@ -21,7 +21,10 @@ each applied file. Start-up applies only the numbers missing from it.
 
 - A database that has the tables but no `schema_migrations` (created before numbered
   migrations) is adopted at `0001`: the ledger row is written, `0001` is not run, and no
-  data is changed.
+  data is changed. That old schema lacks `tokens.parent_token_id`, `package_versions.deleted_at`
+  and the case-insensitive unique indexes on users, so `0002` adds them with idempotent
+  statements (a no-op on a fresh database). If two accounts differ only by letter case,
+  `0002` stops start-up with a message and rolls back; merge the accounts and start again.
 - Migrations run under `pg_advisory_lock`, so servers that start at the same time apply
   each file once.
 - If a file fails, start-up stops with an error that names the file. Earlier files stay

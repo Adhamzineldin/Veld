@@ -307,8 +307,11 @@ func TestEmbeddedMigrationsStartAtBaseline(t *testing.T) {
 	}
 }
 
-// legacySchema is the schema every database had before numbered migrations,
-// kept as the fixture for adopting an existing database. It must not change.
+// legacySchema is the exact inline schema of the registry on origin master at
+// 6e8b1214 (registry/internal/server/db/db.go, const schema), before numbered
+// migrations existed. It is the fixture for adopting an existing database and
+// must not change. It has no tokens.parent_token_id, no
+// package_versions.deleted_at and no lower() unique indexes.
 const legacySchema = `
 CREATE TABLE IF NOT EXISTS users (
   id                   TEXT PRIMARY KEY,
@@ -389,21 +392,6 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified      BOOLEAN NOT NULL 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled        BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret         TEXT NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS pending_totp_secret TEXT NOT NULL DEFAULT '';
-ALTER TABLE tokens ADD COLUMN IF NOT EXISTS parent_token_id TEXT REFERENCES tokens(id) ON DELETE CASCADE;
-CREATE INDEX IF NOT EXISTS tokens_parent_token_id ON tokens(parent_token_id);
-ALTER TABLE package_versions ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
-
--- Emails and usernames are unique regardless of case. The indexes are only
--- created when existing data has no case-duplicates, so an older database
--- with such accounts still starts (those accounts keep working).
-DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM users GROUP BY lower(email) HAVING count(*) > 1) THEN
-    CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower ON users (lower(email));
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM users GROUP BY lower(username) HAVING count(*) > 1) THEN
-    CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower ON users (lower(username));
-  END IF;
-END $$;
 `
 
 // embeddedLedger is the ledger a database holds once every embedded

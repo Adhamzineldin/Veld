@@ -178,11 +178,11 @@ the actor: `totp.enable`, `totp.disable`, `password.change` and `session.logout_
 The schema is created and migrated on start from numbered files in `internal/server/db/migrations`.
 Migrations are one-way, so back up first (`deploy/README.md`, Backup). A database that has
 tables but no migration ledger (one made by the last server before migrations) is adopted: the
-baseline `0001` is recorded as applied without being run, and only the newer files are applied. That
-is right for a database created by that last server. A database from an even older server that lacks
-`tokens.parent_token_id`, `package_versions.deleted_at` or the case-insensitive user indexes is not
-repaired by adoption; check those columns before upgrading such a database (a known gap that adoption
-does not close). After the upgrade:
+baseline `0001` is recorded as applied without being run, and `0002` then adds what that old schema
+lacks (`tokens.parent_token_id`, `package_versions.deleted_at` and the case-insensitive unique
+indexes on users), so an adopted database ends with the same schema as a fresh one. If two accounts
+differ only by letter case, `0002` stops start-up with a message and changes nothing; merge or
+rename them, then start again. After the upgrade:
 
 1. Start the server once so the schema is migrated, then run `veld-registry verify` (it never migrates).
 2. Registration is `closed` by default: an upgraded registry that let anyone sign up stops doing so
