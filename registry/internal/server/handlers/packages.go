@@ -228,7 +228,10 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		PublishedBy: u.ID,
 		PublishedAt: time.Now().UTC(),
 	}
-	if err := h.DB.CreatePackageVersion(pv); err != nil {
+	audit := db.AuditEntry{ActorID: u.ID, OrgID: org.ID, IP: clientIP(r),
+		Target: fmt.Sprintf("@%s/%s@%s", org.Name, pkg.Name, manifest.Version),
+		Detail: map[string]any{"size": size, "sha256": sha}}
+	if err := h.DB.CreatePackageVersion(pv, audit); err != nil {
 		if delErr := h.Storage.Delete(tarballKey); delErr != nil {
 			log.Printf("publish: could not remove unused upload %s: %v", tarballKey, delErr)
 		}
@@ -308,7 +311,8 @@ func (h *PackageHandler) DeprecateVersion(w http.ResponseWriter, r *http.Request
 		jsonError(w, "version not found", http.StatusNotFound)
 		return
 	}
-	if err := h.DB.DeprecatePackageVersion(pkg.ID, ver.Version, body.Message); err != nil {
+	if err := h.DB.DeprecatePackageVersion(pkg.ID, ver.Version, body.Message,
+		versionAudit(r, pkg, ver.Version, map[string]any{"message": body.Message})); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
@@ -372,7 +376,7 @@ func (h *PackageHandler) DeleteVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	// Tombstone first: once the row is marked, nothing serves the file, so a
 	// failed file removal only leaves an orphan on disk, never a broken version.
-	deleted, err := h.DB.DeletePackageVersion(pkg.ID, ver.Version)
+	deleted, err := h.DB.DeletePackageVersion(pkg.ID, ver.Version, versionAudit(r, pkg, ver.Version, nil))
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return

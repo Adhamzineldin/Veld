@@ -463,14 +463,21 @@ func (d *DB) CountPackages() (int, error) {
 
 // ── Package Versions ──────────────────────────────────────────────────────────
 
-func (d *DB) CreatePackageVersion(v *models.PackageVersion) error {
-	_, err := d.conn.Exec(`
-		INSERT INTO package_versions(id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,published_by,published_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		v.ID, v.PackageID, v.Version, v.TarballKey, v.TarballSHA,
-		v.TarballSize, v.Manifest, v.PublishedBy, v.PublishedAt,
-	)
-	return err
+// CreatePackageVersion inserts a published version and its audit row in one
+// transaction, so a version exists if and only if it is recorded.
+func (d *DB) CreatePackageVersion(v *models.PackageVersion, ev AuditEntry) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`
+			INSERT INTO package_versions(id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,published_by,published_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+			v.ID, v.PackageID, v.Version, v.TarballKey, v.TarballSHA,
+			v.TarballSize, v.Manifest, v.PublishedBy, v.PublishedAt,
+		); err != nil {
+			return err
+		}
+		ev.Action = ActionPackagePublish
+		return recordAudit(tx, ev)
+	})
 }
 
 const versionSelectCols = `
@@ -524,29 +531,47 @@ func (d *DB) ListPackageVersions(packageID string) ([]*models.PackageVersion, er
 	return out, rows.Err()
 }
 
-func (d *DB) DeprecatePackageVersion(packageID, version, message string) error {
-	_, err := d.conn.Exec(
-		`UPDATE package_versions SET deprecated=$1 WHERE package_id=$2 AND version=$3`,
-		message, packageID, version,
-	)
-	return err
+func (d *DB) DeprecatePackageVersion(packageID, version, message string, ev AuditEntry) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(
+			`UPDATE package_versions SET deprecated=$1 WHERE package_id=$2 AND version=$3`,
+			message, packageID, version,
+		)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		ev.Action = ActionVersionDeprecate
+		return recordAudit(tx, ev)
+	})
 }
 
 // DeletePackageVersion marks a version deleted. The row stays as a tombstone:
 // UNIQUE (package_id, version) then refuses any later publish of the same
 // number, so a lockfile's sha256 for it can never match different bytes.
 // It reports false when no live version matched (already deleted, for
-// example by a concurrent delete).
-func (d *DB) DeletePackageVersion(packageID, version string) (bool, error) {
-	res, err := d.conn.Exec(
-		`UPDATE package_versions SET deleted_at = NOW()
-		 WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL`, packageID, version,
-	)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n == 1, err
+// example by a concurrent delete); nothing is audited then.
+func (d *DB) DeletePackageVersion(packageID, version string, ev AuditEntry) (bool, error) {
+	deleted := false
+	err := d.inTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(
+			`UPDATE package_versions SET deleted_at = NOW()
+			 WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL`, packageID, version,
+		)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n != 1 {
+			return err
+		}
+		deleted = true
+		ev.Action = ActionVersionDelete
+		return recordAudit(tx, ev)
+	})
+	return deleted, err
 }
 
 // ── Tokens ────────────────────────────────────────────────────────────────────
