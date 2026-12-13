@@ -3,7 +3,6 @@ package handlers
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -24,11 +23,17 @@ type entry struct {
 	typ  byte
 }
 
-func makeTarball(t *testing.T, entries []entry) []byte {
+// makeTarball returns the gzip-compressed package archive holding entries.
+func makeTarball(t testing.TB, entries []entry) []byte {
+	t.Helper()
+	return gzipData(entriesTar(t, entries))
+}
+
+// entriesTar returns the uncompressed tar archive holding entries.
+func entriesTar(t testing.TB, entries []entry) []byte {
 	t.Helper()
 	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
+	tw := tar.NewWriter(&buf)
 	for _, e := range entries {
 		typ := e.typ
 		if typ == 0 {
@@ -48,8 +53,9 @@ func makeTarball(t *testing.T, entries []entry) []byte {
 			}
 		}
 	}
-	tw.Close()
-	gz.Close()
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
 	return buf.Bytes()
 }
 

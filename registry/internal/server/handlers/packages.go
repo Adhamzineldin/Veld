@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,16 +14,16 @@ import (
 	"time"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/blobs"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/db"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
-	"github.com/Adhamzineldin/Veld/registry/internal/server/storage"
 )
 
 // PackageHandler handles package and version endpoints.
 type PackageHandler struct {
-	DB      *db.DB
-	Storage storage.Backend
-	Limits  Limits // what one upload may be; see DefaultLimits
+	DB     *db.DB
+	Blobs  *blobs.Store
+	Limits Limits // what one upload may be; see DefaultLimits
 	// RequireVerifiedEmail refuses publishing by an unverified user. It is
 	// set only when email is configured: without email there is no way to verify.
 	RequireVerifiedEmail bool
@@ -30,6 +31,10 @@ type PackageHandler struct {
 	OrgQuotaBytes int64
 	Throttle      *Throttle
 }
+
+// errVersionExists means the version was published, or deleted, before this
+// upload could be recorded.
+var errVersionExists = errors.New("version already exists")
 
 // ListPackages handles GET /api/v1/packages
 func (h *PackageHandler) ListPackages(w http.ResponseWriter, r *http.Request) {
@@ -107,40 +112,19 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Every upload writes its own file (the version id is in the key), so a
-	// concurrent publish of the same version can never overwrite or delete
-	// the file of the one that wins the insert.
-	versionID := serverauth.GenerateID()
-	tarballKey := fmt.Sprintf("%s/%s/%s-%s.tar.gz", org.Name, manifest.PkgName, manifest.Version, versionID)
-	sha, size, ok := h.storeUpload(w, file, tarballKey)
-	if !ok {
-		return
-	}
-
-	manifestJSON, _ := json.Marshal(manifest)
-	pv := &models.PackageVersion{
-		ID:          versionID,
-		PackageID:   pkg.ID,
-		Version:     manifest.Version,
-		TarballKey:  tarballKey,
-		TarballSHA:  sha,
-		TarballSize: size,
-		Manifest:    string(manifestJSON),
-		PublishedBy: u.ID,
-		PublishedAt: time.Now().UTC(),
-	}
 	audit := db.AuditEntry{ActorID: u.ID, OrgID: org.ID, IP: clientIP(r),
-		Target: fmt.Sprintf("@%s/%s@%s", org.Name, pkg.Name, manifest.Version),
-		Detail: map[string]any{"size": size, "sha256": sha}}
-	if !h.recordVersion(w, pv, org.ID, audit) {
+		Target: fmt.Sprintf("@%s/%s@%s", org.Name, pkg.Name, manifest.Version)}
+	pv, err := h.commitVersion(file, org, pkg, manifest, u.ID, audit)
+	if err != nil {
+		h.writePublishError(w, org, pkg, manifest.Version, err)
 		return
 	}
 
 	jsonCreated(w, map[string]interface{}{
 		"package": fmt.Sprintf("@%s/%s", org.Name, pkg.Name),
 		"version": pv.Version,
-		"size":    size,
-		"sha256":  sha,
+		"size":    pv.TarballSize,
+		"sha256":  pv.TarballSHA,
 	})
 }
 
@@ -236,30 +220,6 @@ func (h *PackageHandler) preparePackage(w http.ResponseWriter, org *models.Org, 
 	return pkg, true
 }
 
-// recordVersion inserts the version within the organization's quota. On
-// failure it removes the uploaded tarball and writes the response; it reports
-// whether the version was recorded.
-func (h *PackageHandler) recordVersion(w http.ResponseWriter, pv *models.PackageVersion, orgID string, audit db.AuditEntry) bool {
-	err := h.DB.CreatePackageVersionWithinQuota(pv, orgID, h.OrgQuotaBytes, audit)
-	if err == nil {
-		return true
-	}
-	if delErr := h.Storage.Delete(pv.TarballKey); delErr != nil {
-		log.Printf("publish: could not remove unused upload %s: %v", pv.TarballKey, delErr)
-	}
-	if db.IsUniqueViolation(err) {
-		jsonError(w, fmt.Sprintf("version %s already published", pv.Version), http.StatusConflict)
-		return false
-	}
-	var quota *db.QuotaError
-	if errors.As(err, &quota) {
-		writeQuotaError(w, err)
-		return false
-	}
-	jsonError(w, "server error", http.StatusInternalServerError)
-	return false
-}
-
 // checkUpload measures the tarball against the upload limit, validates it, and
 // rewinds it for storing. It returns the uploaded size and the validated
 // manifest. On refusal it has written the response and ok is false.
@@ -317,35 +277,6 @@ func (h *PackageHandler) createPackage(w http.ResponseWriter, org *models.Org, u
 	return existing, true
 }
 
-// storeUpload streams the tarball to storage under key while hashing it. It
-// returns the sha256 in hex and the stored size. On failure it has written the response.
-func (h *PackageHandler) storeUpload(w http.ResponseWriter, file io.Reader, key string) (string, int64, bool) {
-	hasher := sha256.New()
-	pr, pw := io.Pipe()
-	errCh := make(chan error, 1)
-	var size int64
-
-	go func() {
-		n, err := h.Storage.Put(key, pr)
-		size = n
-		pr.CloseWithError(err)
-		errCh <- err
-	}()
-
-	mw := io.MultiWriter(pw, hasher)
-	if _, err := io.Copy(mw, file); err != nil {
-		pw.CloseWithError(err)
-		jsonError(w, "upload error", http.StatusInternalServerError)
-		return "", 0, false
-	}
-	pw.Close()
-	if err := <-errCh; err != nil {
-		jsonError(w, "storage error", http.StatusInternalServerError)
-		return "", 0, false
-	}
-	return hex.EncodeToString(hasher.Sum(nil)), size, true
-}
-
 // refuseExistingVersion answers 409 when the version is already published or
 // was published and deleted (version numbers are never reused). It reports
 // whether it wrote the response, which is also the case when the lookup fails.
@@ -364,6 +295,107 @@ func refuseExistingVersion(w http.ResponseWriter, database *db.DB, pkgID, versio
 	}
 	jsonError(w, msg, http.StatusConflict)
 	return true
+}
+
+// commitVersion stores the upload under its sha256 blob key and, in the same
+// transaction that holds the blob's lock, checks the organization quota,
+// inserts the version and writes the publish audit row. If any step fails, the
+// transaction rolls back (no version row, no audit row) and the blob is removed
+// again unless another live version uses it. Identical bytes share one blob.
+// The quota counts every live version's size, so two versions with identical
+// bytes count twice even though one file is stored.
+func (h *PackageHandler) commitVersion(file multipart.File, org *models.Org, pkg *models.Package, manifest *models.PublishRequest, publisherID string, audit db.AuditEntry) (*models.PackageVersion, error) {
+	sha, size, err := digestUpload(file)
+	if err != nil {
+		return nil, err
+	}
+	key, err := blobs.Key(sha)
+	if err != nil {
+		return nil, err
+	}
+	manifestJSON, err := json.Marshal(manifest)
+	if err != nil {
+		return nil, err
+	}
+	pv := &models.PackageVersion{
+		ID:          serverauth.GenerateID(),
+		PackageID:   pkg.ID,
+		Version:     manifest.Version,
+		TarballKey:  key,
+		TarballSHA:  sha,
+		TarballSize: size,
+		Manifest:    string(manifestJSON),
+		PublishedBy: publisherID,
+		PublishedAt: time.Now().UTC(),
+	}
+	audit.Detail = map[string]any{"size": size, "sha256": sha}
+	err = h.Blobs.Commit(key, sha, func() (io.ReadCloser, error) { return rewind(file) },
+		func(tx *sql.Tx) error {
+			return h.DB.CreatePackageVersionWithinQuotaTx(tx, pv, org.ID, h.OrgQuotaBytes, audit)
+		})
+	if db.IsUniqueViolation(err) {
+		return nil, errVersionExists
+	}
+	if err != nil {
+		return nil, err
+	}
+	return pv, nil
+}
+
+// writePublishError answers a failed commitVersion: 409 for a version that
+// appeared meanwhile, 403 for a quota refusal, 500 for anything else.
+func (h *PackageHandler) writePublishError(w http.ResponseWriter, org *models.Org, pkg *models.Package, version string, err error) {
+	var quota *db.QuotaError
+	switch {
+	case errors.Is(err, errVersionExists):
+		jsonError(w, fmt.Sprintf("version %s already published", version), http.StatusConflict)
+	case errors.As(err, &quota):
+		writeQuotaError(w, err)
+	default:
+		log.Printf("publish %s/%s@%s: %v", org.Name, pkg.Name, version, err)
+		jsonError(w, "storage error", http.StatusInternalServerError)
+	}
+}
+
+// digestUpload returns the sha256 hex digest and byte size of the upload.
+func digestUpload(file multipart.File) (string, int64, error) {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return "", 0, err
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, file)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// rewind returns the upload from its first byte.
+func rewind(file multipart.File) (io.ReadCloser, error) {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return io.NopCloser(file), nil
+}
+
+// readTarball returns the verified tarball of ver. A migration can move the
+// file after the row was read and before the file is read, so a file that is
+// missing is looked up once more under the key the row has now. refetch reads
+// the row again; the result is ErrNotFound when the key did not change or the
+// version was deleted meanwhile.
+func readTarball(ver *models.PackageVersion, refetch func() (*models.PackageVersion, error), store *blobs.Store) ([]byte, error) {
+	data, err := store.Read(ver.TarballKey, ver.TarballSHA, ver.TarballSize)
+	if !errors.Is(err, blobs.ErrNotFound) {
+		return data, err
+	}
+	fresh, err := refetch()
+	if err != nil {
+		return nil, err
+	}
+	if fresh == nil || fresh.DeletedAt != nil || fresh.TarballKey == ver.TarballKey {
+		return nil, blobs.ErrNotFound
+	}
+	return store.Read(fresh.TarballKey, fresh.TarballSHA, fresh.TarballSize)
 }
 
 // Download handles GET /api/v1/packages/{org}/{name}/{version}/download
@@ -387,19 +419,26 @@ func (h *PackageHandler) Download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rc, err := h.Storage.Get(ver.TarballKey)
-	if err != nil {
+	// The blob is verified against the recorded sha256 before any byte is
+	// sent: a corrupt file is a 500, never the corrupt bytes.
+	data, err := readTarball(ver, func() (*models.PackageVersion, error) {
+		return h.DB.GetPackageVersion(pkg.ID, ver.Version)
+	}, h.Blobs)
+	if errors.Is(err, blobs.ErrNotFound) {
 		jsonError(w, "file not found in storage", http.StatusNotFound)
 		return
 	}
-	defer rc.Close()
+	if err != nil {
+		log.Printf("download: %s@%s: %v", pkg.Name, ver.Version, err)
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-%s.tar.gz"`, pkg.Name, ver.Version))
 	w.Header().Set("X-Veld-SHA256", ver.TarballSHA)
 	w.Header().Set("X-Veld-Size", fmt.Sprintf("%d", ver.TarballSize))
-	if _, err := io.Copy(w, rc); err != nil {
-		// Headers are sent; the client sees a short body and its sha256 check fails.
+	if _, err := w.Write(data); err != nil {
 		log.Printf("download: %s@%s cut off: %v", pkg.Name, ver.Version, err)
 	}
 }
@@ -489,9 +528,18 @@ func (h *PackageHandler) DeleteVersion(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "version not found", http.StatusNotFound)
 		return
 	}
-	// Tombstone first: once the row is marked, nothing serves the file, so a
-	// failed file removal only leaves an orphan on disk, never a broken version.
-	deleted, err := h.DB.DeletePackageVersion(pkg.ID, ver.Version, versionAudit(r, pkg, ver.Version, nil))
+	// The tombstone and its audit row commit together. The blob it retired is
+	// then released under that blob's lock, which recounts live references
+	// before removing the file. A publish of the same bytes takes the same
+	// lock, so it cannot slip in between the count and the removal. A failed
+	// removal leaves an orphan, never a broken version.
+	var deleted bool
+	audit := versionAudit(r, pkg, ver.Version, nil)
+	err = h.Blobs.Retire(ver.TarballKey, func(tx *sql.Tx) (string, error) {
+		key, ok, merr := h.DB.TombstonePackageVersionTx(tx, pkg.ID, ver.Version, audit)
+		deleted = ok
+		return key, merr
+	})
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
@@ -499,9 +547,6 @@ func (h *PackageHandler) DeleteVersion(w http.ResponseWriter, r *http.Request) {
 	if !deleted { // a concurrent delete got there first
 		jsonError(w, "version not found", http.StatusNotFound)
 		return
-	}
-	if err := h.Storage.Delete(ver.TarballKey); err != nil {
-		log.Printf("delete: version %s is deleted but its file %s was not removed: %v", ver.Version, ver.TarballKey, err)
 	}
 	jsonNoContent(w)
 }

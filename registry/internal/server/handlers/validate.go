@@ -25,6 +25,7 @@ const (
 	maxDescriptionSize = 2000
 	maxDependencies    = 256
 	maxRangeLength     = 128
+	maxEntryNameBytes  = 4096 // longest entry path (PATH_MAX on Linux)
 )
 
 var (
@@ -107,6 +108,7 @@ func ValidatePackage(org, name, version string, tarball io.Reader, lim Limits) (
 
 	var manifest *PackageManifest
 	sums := map[string]string{}
+	seen := map[string]bool{}
 	entries := 0
 	var total int64
 	for {
@@ -122,6 +124,10 @@ func ValidatePackage(org, name, version string, tarball io.Reader, lim Limits) (
 			return nil, errors.New("tarball has too many entries")
 		}
 		if hdr.Typeflag == tar.TypeDir {
+			// Directories are not extracted, but their names get the same rule.
+			if err := checkEntryName(strings.TrimSuffix(hdr.Name, "/")); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		if hdr.Typeflag != tar.TypeReg {
@@ -130,6 +136,12 @@ func ValidatePackage(org, name, version string, tarball io.Reader, lim Limits) (
 		if err := checkEntryName(hdr.Name); err != nil {
 			return nil, err
 		}
+		// A repeated name is ambiguous: an extractor may keep either copy, so
+		// the digest checked here could differ from the bytes a client installs.
+		if seen[hdr.Name] {
+			return nil, fmt.Errorf("tarball lists %q more than once", hdr.Name)
+		}
+		seen[hdr.Name] = true
 		h := sha256.New()
 		isManifest := hdr.Name == manifestFileName
 		if isManifest {
@@ -170,6 +182,9 @@ func ValidatePackage(org, name, version string, tarball io.Reader, lim Limits) (
 }
 
 func checkEntryName(n string) error {
+	if len(n) > maxEntryNameBytes {
+		return fmt.Errorf("tarball entry name is longer than %d bytes", maxEntryNameBytes)
+	}
 	if n == "" || strings.HasPrefix(n, "/") || strings.Contains(n, "\\") ||
 		strings.Contains(n, ":") || strings.ContainsRune(n, 0) {
 		return fmt.Errorf("unsafe tarball entry name %q", n)

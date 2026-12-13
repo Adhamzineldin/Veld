@@ -12,6 +12,7 @@ import (
 	"time"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/blobs"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/clientip"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/db"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/email"
@@ -189,7 +190,7 @@ func (s *Server) registerRoutes() {
 	auditH := &handlers.AuditHandler{DB: s.db}
 	pkgH := &handlers.PackageHandler{
 		DB:                   s.db,
-		Storage:              s.store,
+		Blobs:                blobs.New(s.db, s.store),
 		Limits:               s.cfg.Limits,
 		RequireVerifiedEmail: s.cfg.Email.Enabled(),
 		OrgQuotaBytes:        s.cfg.OrgQuotaBytes,

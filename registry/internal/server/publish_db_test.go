@@ -4,8 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -71,12 +71,12 @@ func TestConcurrentPublishKeepsOnlyTheWinner(t *testing.T) {
 	if created != 1 || conflicts != n-1 {
 		t.Fatalf("got %d created and %d conflicts, want 1 and %d", created, conflicts, n-1)
 	}
-	// Each loser removed its own upload: only the winner's tarball is left. The
-	// server names tarballs "<version>-<id>.tar.gz"; on Windows a stray zero-byte
-	// entry with another name can show up for a moment, so only those names count.
-	stored := tarballNames(t, filepath.Join(e.StorageDir(), "acme", "lib"))
-	if len(stored) != 1 {
-		t.Fatalf("stored tarballs %v, want exactly the winner's", stored)
+	// Each loser removed its own upload: only the winner's blob is left. Blobs
+	// are named by digest ("<sha256>.tar.gz"); stray temporary files do not end
+	// in ".tar.gz", so only blob names count.
+	stored := tarballNames(t, e.StorageDir())
+	if len(stored) != 1 || stored[0] != winner+".tar.gz" {
+		t.Fatalf("stored tarballs %v, want exactly the winner's blob %s.tar.gz", stored, winner)
 	}
 
 	dl, err := e.Do(http.MethodGet, "/api/v1/packages/acme/lib/1.0.0/download", "", nil)
@@ -183,17 +183,21 @@ func TestConcurrentDeleteOfOneVersion(t *testing.T) {
 	}
 }
 
+// tarballNames lists every *.tar.gz file under dir, at any depth.
 func tarballNames(t *testing.T, dir string) []string {
 	t.Helper()
-	entries, err := os.ReadDir(dir)
+	var out []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(d.Name(), ".tar.gz") {
+			out = append(out, d.Name())
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	var out []string
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".tar.gz") {
-			out = append(out, e.Name())
-		}
 	}
 	return out
 }

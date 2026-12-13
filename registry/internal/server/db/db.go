@@ -584,32 +584,6 @@ func (d *DB) DeprecatePackageVersion(packageID, version, message string, ev Audi
 	})
 }
 
-// DeletePackageVersion marks a version deleted. The row stays as a tombstone:
-// UNIQUE (package_id, version) then refuses any later publish of the same
-// number, so a lockfile's sha256 for it can never match different bytes.
-// It reports false when no live version matched (already deleted, for
-// example by a concurrent delete); nothing is audited then.
-func (d *DB) DeletePackageVersion(packageID, version string, ev AuditEntry) (bool, error) {
-	deleted := false
-	err := d.inTx(func(tx *sql.Tx) error {
-		res, err := tx.Exec(
-			`UPDATE package_versions SET deleted_at = NOW()
-			 WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL`, packageID, version,
-		)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil || n != 1 {
-			return err
-		}
-		deleted = true
-		ev.Action = ActionVersionDelete
-		return recordAudit(tx, ev)
-	})
-	return deleted, err
-}
-
 // ── Tokens ────────────────────────────────────────────────────────────────────
 
 func (d *DB) CreateToken(t *models.Token, ev AuditEntry) error {

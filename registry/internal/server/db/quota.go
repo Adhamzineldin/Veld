@@ -37,39 +37,37 @@ func (d *DB) OrgStorageUsed(orgID string) (int64, error) {
 }
 
 // CreatePackageVersionWithinQuota inserts v unless that would take the
-// organization past limit bytes; a limit of 0 means no quota. The organization
-// row is locked for the check and the insert, so two publishes into the same
-// organization cannot both pass the check.
-func (d *DB) CreatePackageVersionWithinQuota(v *models.PackageVersion, orgID string, limit int64, ev AuditEntry) (err error) {
-	tx, err := d.conn.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback() // the error being returned is the one that matters
-		}
-	}()
-	if _, err = tx.Exec(`SELECT 1 FROM orgs WHERE id = $1 FOR UPDATE`, orgID); err != nil {
+// organization past limit bytes; a limit of 0 means no quota. The check, the
+// insert and the publish audit row run in one transaction.
+func (d *DB) CreatePackageVersionWithinQuota(v *models.PackageVersion, orgID string, limit int64, ev AuditEntry) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		return d.CreatePackageVersionWithinQuotaTx(tx, v, orgID, limit, ev)
+	})
+}
+
+// CreatePackageVersionWithinQuotaTx does the work of CreatePackageVersionWithinQuota
+// inside tx, which the caller commits or rolls back. The organization row is
+// locked for the check and the insert, so two publishes into the same
+// organization cannot both pass the check. The quota sums the size of every
+// live version, so two versions with identical bytes count twice.
+func (d *DB) CreatePackageVersionWithinQuotaTx(tx *sql.Tx, v *models.PackageVersion, orgID string, limit int64, ev AuditEntry) error {
+	if _, err := tx.Exec(`SELECT 1 FROM orgs WHERE id = $1 FOR UPDATE`, orgID); err != nil {
 		return err
 	}
 	if limit > 0 {
-		var used int64
-		if used, err = orgUsage(tx, orgID); err != nil {
+		used, err := orgUsage(tx, orgID)
+		if err != nil {
 			return err
 		}
 		if used+v.TarballSize > limit {
 			return &QuotaError{Used: used, Limit: limit, Needed: v.TarballSize}
 		}
 	}
-	if err = insertVersion(tx, v); err != nil {
+	if err := insertVersion(tx, v); err != nil {
 		return err
 	}
 	ev.Action = ActionPackagePublish
-	if err = recordAudit(tx, ev); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return recordAudit(tx, ev)
 }
 
 // insertVersion writes one package_versions row.
