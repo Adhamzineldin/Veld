@@ -98,7 +98,7 @@ func (d *DB) ListLegacyVersions(blobPrefix string) ([]*models.PackageVersion, er
 // concurrent migration leaves it alone.
 func (d *DB) RepointVersionTx(tx *sql.Tx, id, fromKey, toKey string) (bool, error) {
 	res, err := tx.Exec(
-		`UPDATE package_versions SET tarball_key=$3 WHERE id=$1 AND tarball_key=$2`, id, fromKey, toKey,
+		`UPDATE package_versions SET tarball_key=$3 WHERE id=$1 AND tarball_key=$2 AND deleted_at IS NULL`, id, fromKey, toKey,
 	)
 	if err != nil {
 		return false, fmt.Errorf("repoint version %s: %w", id, err)

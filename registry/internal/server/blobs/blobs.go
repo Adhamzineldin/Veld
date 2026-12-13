@@ -139,33 +139,42 @@ func (s *Store) Read(key, sha string, size int64) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// Release removes the blob at key if no live version references it.
+// Release removes the blob at key if no live version references it. The check
+// and the removal run under the key's lock.
 func (s *Store) Release(key string) error {
-	return s.Retire(key, func(*sql.Tx) error { return nil })
+	return s.db.WithKeyLock(key, func(tx *sql.Tx) error {
+		return s.removeIfUnused(tx, key)
+	})
 }
 
-// Retire runs mark inside a transaction that holds key's lock, then removes
-// the blob at key if no live version references it. The file is removed before
-// the commit, so a commit that fails afterwards can leave a live version whose
-// file is gone; that is logged by the database driver's error and is rare.
-// A failed file removal is logged and leaves an orphan, never a broken version.
+// Retire runs mark in a locked transaction that commits, then releases the
+// blob at key. The file goes only after the mark is committed, so a failure
+// can leave an orphan file, never a live version without its file. A failed
+// release is logged; the version is already deleted when Retire returns nil.
 func (s *Store) Retire(key string, mark func(tx *sql.Tx) error) error {
-	return s.db.WithKeyLock(key, func(tx *sql.Tx) error {
-		if err := mark(tx); err != nil {
-			return err
-		}
-		n, err := s.db.CountLiveVersionsWithKey(tx, key)
-		if err != nil {
-			return fmt.Errorf("count references to %s: %w", key, err)
-		}
-		if n > 0 {
-			return nil
-		}
-		if err := s.backend.Delete(key); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("blob %s is unreferenced but was not removed: %v", key, err)
-		}
+	if err := s.db.WithKeyLock(key, mark); err != nil {
+		return err
+	}
+	if err := s.Release(key); err != nil {
+		log.Printf("blob %s: left in place after its version was deleted: %v", key, err)
+	}
+	return nil
+}
+
+// removeIfUnused deletes the file under key when no live version references
+// it. It runs inside the locked transaction that decides.
+func (s *Store) removeIfUnused(tx *sql.Tx, key string) error {
+	n, err := s.db.CountLiveVersionsWithKey(tx, key)
+	if err != nil {
+		return fmt.Errorf("count references to %s: %w", key, err)
+	}
+	if n > 0 {
 		return nil
-	})
+	}
+	if err := s.backend.Delete(key); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Printf("blob %s is unreferenced but was not removed: %v", key, err)
+	}
+	return nil
 }
 
 // MigrateReport counts the outcome of MigrateLegacy.
@@ -202,6 +211,13 @@ func (s *Store) MigrateLegacy(ctx context.Context) (MigrateReport, error) {
 
 // migrateOne moves one legacy version. It returns an error when the version is
 // left where it was.
+// errVersionMoved means the row changed while it was being migrated, for
+// example because its version was deleted. Nothing is left behind: the blob
+// written for it is released when the commit fails.
+var errVersionMoved = errors.New("version changed during the migration")
+
+// migrateOne moves one legacy version. It returns an error when the version is
+// left where it was.
 func (s *Store) migrateOne(v *models.PackageVersion) error {
 	toKey, err := Key(v.TarballSHA)
 	if err != nil {
@@ -215,19 +231,21 @@ func (s *Store) migrateOne(v *models.PackageVersion) error {
 		return fmt.Errorf("legacy file does not match its sha256")
 	}
 	open := func() (io.ReadCloser, error) { return s.backend.Get(v.TarballKey) }
-	moved := false
 	err = s.Commit(toKey, v.TarballSHA, open, func(tx *sql.Tx) error {
-		var rerr error
-		moved, rerr = s.db.RepointVersionTx(tx, v.ID, v.TarballKey, toKey)
-		return rerr
+		moved, rerr := s.db.RepointVersionTx(tx, v.ID, v.TarballKey, toKey)
+		if rerr != nil {
+			return rerr
+		}
+		if !moved {
+			return errVersionMoved
+		}
+		return nil
 	})
 	if err != nil {
 		return err
 	}
-	if moved {
-		if err := s.backend.Delete(v.TarballKey); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("legacy file %s was migrated but not removed: %v", v.TarballKey, err)
-		}
+	if err := s.backend.Delete(v.TarballKey); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Printf("legacy file %s was migrated but not removed: %v", v.TarballKey, err)
 	}
 	return nil
 }
