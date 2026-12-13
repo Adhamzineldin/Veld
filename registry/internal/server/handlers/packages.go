@@ -227,17 +227,18 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 	manifestJSON, _ := json.Marshal(manifest)
 
 	pv := &models.PackageVersion{
-		ID:          versionID,
-		PackageID:   pkg.ID,
-		Version:     manifest.Version,
-		TarballKey:  tarballKey,
-		TarballSHA:  sha,
-		TarballSize: size,
-		Manifest:    string(manifestJSON),
-		PublishedBy: u.ID,
-		PublishedAt: time.Now().UTC(),
-		Kind:        kindOf(validated),
-		Consumes:    consumesOf(validated),
+		ID:           versionID,
+		PackageID:    pkg.ID,
+		Version:      manifest.Version,
+		TarballKey:   tarballKey,
+		TarballSHA:   sha,
+		TarballSize:  size,
+		Manifest:     string(manifestJSON),
+		PublishedBy:  u.ID,
+		PublishedAt:  time.Now().UTC(),
+		Kind:         kindOf(validated),
+		Consumes:     consumesOf(validated),
+		Dependencies: validated.Dependencies,
 	}
 	outcome.applyTo(pv)
 	if err := h.DB.CreatePackageVersion(pv); err != nil {

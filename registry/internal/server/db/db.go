@@ -440,8 +440,8 @@ func (d *DB) CountPackages() (int, error) {
 
 // ── Package Versions ──────────────────────────────────────────────────────────
 
-// CreatePackageVersion stores a new version with its service metadata and
-// its check result.
+// CreatePackageVersion stores a new version, its service metadata, its check
+// result and its dependency edges, in one transaction.
 func (d *DB) CreatePackageVersion(v *models.PackageVersion) error {
 	consumes := v.Consumes
 	if consumes == nil {
@@ -467,15 +467,30 @@ func (d *DB) CreatePackageVersion(v *models.PackageVersion) error {
 	if checkStatus == "" {
 		checkStatus = models.CheckNotChecked
 	}
-	_, err = d.conn.Exec(`
+	tx, err := d.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`
 		INSERT INTO package_versions(id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,published_by,published_at,
 			kind,consumes,check_status,check_breaking,check_previous,signatures)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		v.ID, v.PackageID, v.Version, v.TarballKey, v.TarballSHA,
 		v.TarballSize, v.Manifest, v.PublishedBy, v.PublishedAt,
 		kind, string(consumesJSON), checkStatus, v.CheckBreaking, v.CheckPrevious, string(signaturesJSON),
-	)
-	return err
+	); err != nil {
+		return err
+	}
+	for dep, rng := range v.Dependencies {
+		if _, err := tx.Exec(
+			`INSERT INTO package_dependencies(version_id, dependency, range) VALUES($1,$2,$3)`,
+			v.ID, dep, rng,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 const versionSelectCols = `

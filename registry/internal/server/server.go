@@ -160,6 +160,7 @@ func (s *Server) registerRoutes() {
 		{"POST /api/v1/packages", &writeScope, pkgH.Publish},
 		{"GET /api/v1/packages/{org}/{name}", &public, pkgH.GetPackage},
 		{"GET /api/v1/packages/{org}/{name}/versions", &public, pkgH.ListVersions},
+		{"GET /api/v1/packages/{org}/{name}/dependents", &public, pkgH.ListDependents},
 		{"GET /api/v1/packages/{org}/{name}/{version}/download", &public, pkgH.Download},
 		{"POST /api/v1/packages/{org}/{name}/deprecate", &writeScope, pkgH.DeprecateRange},
 		{"POST /api/v1/packages/{org}/{name}/{version}/deprecate", &writeScope, pkgH.DeprecateVersion},

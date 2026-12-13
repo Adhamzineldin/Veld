@@ -95,6 +95,13 @@ The registry stores the verdict and the signatures verbatim; it never computes t
   publish answers 422 and stores nothing.
 - Versions published before the check existed read as `not_checked`.
 
+## Dependents
+
+`GET /api/v1/packages/{org}/{name}/dependents` lists the live versions of other packages whose
+`[dependencies]` name this package: `{"package", "version", "range", "yanked"}`. The registry
+indexes each published version's dependencies when it is published. A dependent the caller
+cannot see (a private package) is left out, as if it did not exist.
+
 ## Running with PostgreSQL
 
 ```bash
