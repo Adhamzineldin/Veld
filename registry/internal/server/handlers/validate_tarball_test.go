@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -92,10 +93,78 @@ func hostileArchives() []hostileArchive {
 			}
 			return buf.Bytes()
 		}},
+		{"huge PAX path record", func(t testing.TB) []byte {
+			return paxArchive(t, "path", "contracts/"+strings.Repeat("a", 4<<20)+".veld")
+		}},
+		{"huge GNU long name", func(t testing.TB) []byte {
+			hdr := &tar.Header{Name: "contracts/" + strings.Repeat("a", 4<<20) + ".veld", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1, Format: tar.FormatGNU}
+			return tarWithHeader(t, hdr, "x")
+		}},
+		{"huge PAX extended record", func(t testing.TB) []byte {
+			return paxArchive(t, "comment", strings.Repeat("c", 4<<20))
+		}},
 		{"missing manifest", func(t testing.TB) []byte {
 			return entriesTar(t, []entry{{name: "contracts/a.veld", body: "model A { id: string }\n"}})
 		}},
 	}
+}
+
+// paxArchive is an archive whose first header is a PAX extended header with one
+// record of the given key and value, followed by a plain file entry. The Go
+// writer refuses records this large, so the record is written by hand.
+func paxArchive(t testing.TB, key, value string) []byte {
+	t.Helper()
+	body := " " + key + "=" + value + "\n"
+	n := len(body) + 1
+	for len(strconv.Itoa(n)+body) != n {
+		n++
+	}
+	rec := strconv.Itoa(n) + body
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "PaxHeaders/entry", Size: int64(len(rec))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(tw, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "contracts/a.veld", Mode: 0o644, Size: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(tw, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The Go writer refuses to encode 'x' headers, so the type byte is set after
+	// the first header is written and its checksum is recomputed.
+	b := buf.Bytes()
+	b[156] = tar.TypeXHeader
+	copy(b[148:156], "        ")
+	sum := 0
+	for _, c := range b[:512] {
+		sum += int(c)
+	}
+	copy(b[148:156], fmt.Sprintf("%06o\x00 ", sum))
+	return b
+}
+
+// tarWithHeader is an archive of one entry with the given header and body.
+func tarWithHeader(t testing.TB, hdr *tar.Header, body string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := tw.WriteHeader(hdr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(tw, body); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
 
 // Every hostile archive is refused, whether gzip-compressed or cut short.
