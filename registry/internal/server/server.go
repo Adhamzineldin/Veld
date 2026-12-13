@@ -247,4 +247,6 @@ func withLimits(l requestLimits, next http.Handler) http.Handler {
 
 // Handler returns the server's complete HTTP handler, with the same CORS and
 // logging wrapping Start uses. It lets tests serve the registry in-process.
-func (s *Server) Handler() http.Handler { return cors(logger(s.mux)) }
+func (s *Server) Handler() http.Handler {
+	return securityHeaders(isHTTPS(s.cfg.BaseURL), cors(logger(s.mux)))
+}
