@@ -44,19 +44,22 @@ type fileConfig struct {
 	} `json:"smtp"`
 }
 
-func loadFile(path string) fileConfig {
+// loadFile reads the config file at path. An empty path means no file, which
+// is fine. A file that cannot be read or parsed is an error naming the file:
+// the registry never starts on settings it silently skipped.
+func loadFile(path string) (fileConfig, error) {
 	var c fileConfig
 	if path == "" {
-		return c
+		return c, nil
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return c
+		return c, fmt.Errorf("cannot read the config file %s: %w", path, err)
 	}
 	if err := json.Unmarshal(data, &c); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: could not parse %s: %v\n", path, err)
+		return fileConfig{}, fmt.Errorf("cannot parse the config file %s: %w", path, err)
 	}
-	return c
+	return c, nil
 }
 
 func first(candidates ...string) string {
@@ -109,10 +112,14 @@ func (s *settings) flagsGiven() map[string]bool {
 	return set
 }
 
-// configPath returns the explicit config file, or the first default one that exists.
+// configPath returns the explicit config file (--config, then VELD_CONFIG), or
+// the first default one that exists.
 func (s *settings) configPath() string {
 	if s.configFile != "" {
 		return s.configFile
+	}
+	if env := os.Getenv("VELD_CONFIG"); env != "" {
+		return env
 	}
 	for _, c := range []string{"registry.config.json", "veld/registry.config.json"} {
 		if _, err := os.Stat(c); err == nil {
@@ -138,7 +145,10 @@ func (s *settings) resolveCore(fc fileConfig) server.Config {
 // resolve merges flags, environment and the config file into the full server
 // config. A setting that is not a valid value is an error, never a default.
 func (s *settings) resolve() (server.Config, error) {
-	fc := loadFile(s.configPath())
+	fc, err := loadFile(s.configPath())
+	if err != nil {
+		return server.Config{}, err
+	}
 	cfg := s.resolveCore(fc)
 	set := s.flagsGiven()
 	port, err := smtpPort(fc.SMTP.Port)
@@ -357,6 +367,10 @@ func boolSetting(env string, fromFile bool) bool {
 // resolveStore resolves only what the operator commands (admin, verify) use:
 // the database, storage, secret and addresses. Settings that only the running
 // server reads are not looked at, so a bad value there cannot stop an operator.
-func (s *settings) resolveStore() server.Config {
-	return s.resolveCore(loadFile(s.configPath()))
+func (s *settings) resolveStore() (server.Config, error) {
+	fc, err := loadFile(s.configPath())
+	if err != nil {
+		return server.Config{}, err
+	}
+	return s.resolveCore(fc), nil
 }

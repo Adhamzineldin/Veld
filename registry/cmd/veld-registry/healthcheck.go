@@ -23,7 +23,11 @@ func runHealthcheck(args []string, stdout, stderr io.Writer) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	cfg := s.resolveCore(loadFile(s.configPath()))
+	fc, err := loadFile(s.configPath())
+	if err != nil {
+		return err
+	}
+	cfg := s.resolveCore(fc)
 	url := probeURL(cfg.Addr)
 	ctx, cancel := context.WithTimeout(context.Background(), healthTimeout)
 	defer cancel()

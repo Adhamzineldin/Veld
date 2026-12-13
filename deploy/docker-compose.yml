@@ -34,6 +34,9 @@ services:
       VELD_SECRET: ${VELD_SECRET:?set VELD_SECRET in .env (openssl rand -hex 32)}
       VELD_BASE_URL: ${VELD_BASE_URL:?set VELD_BASE_URL in .env}
       VELD_STORAGE: /data/packages
+      # Optional path of a registry.config.json inside the container. Empty means none;
+      # a named file that cannot be read stops the registry at start.
+      VELD_CONFIG: ${VELD_CONFIG:-}
       # Closed by default: accounts are made with `admin create-user`. Opening
       # sign-up (open, or domain) is a deliberate change in .env (see README.md, upgrade).
       REGISTRATION_MODE: ${REGISTRATION_MODE:-closed}

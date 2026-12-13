@@ -27,6 +27,7 @@ See `registry.config.example.json`.
 | Setting | Flag | Env | Config key | Default |
 |---|---|---|---|---|
 | Listen address | `--addr` | `VELD_ADDR` | `addr` | `:8080` |
+| Config file (a named file that cannot be read or parsed stops start-up; none at all is fine) | `--config` | `VELD_CONFIG` | | `registry.config.json` or `veld/registry.config.json` if present |
 | PostgreSQL DSN (required) | `--dsn` | `VELD_DSN` | `dsn` | |
 | Tarball directory | `--storage` | `VELD_STORAGE` | `storage` | `./packages` |
 | JWT secret, 16+ chars (required) | `--secret` | `VELD_SECRET` | `secret` | |

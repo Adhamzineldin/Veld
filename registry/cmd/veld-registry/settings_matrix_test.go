@@ -14,7 +14,7 @@ import (
 // allEnv lists every environment variable the registry reads. The matrix test
 // clears them all first so the machine's own environment cannot leak in.
 var allEnv = []string{
-	"VELD_ADDR", "VELD_DSN", "VELD_STORAGE", "VELD_SECRET", "VELD_BASE_URL",
+	"VELD_CONFIG", "VELD_ADDR", "VELD_DSN", "VELD_STORAGE", "VELD_SECRET", "VELD_BASE_URL",
 	"CORS_ALLOWED_ORIGINS", "TRUSTED_PROXIES", "VERSION_CHECK_ENFORCE",
 	"REGISTRATION_MODE", "REGISTRATION_DOMAINS",
 	"MAX_UPLOAD_BYTES", "MAX_UNPACKED_BYTES", "MAX_PACKAGE_FILES", "ORG_QUOTA_BYTES",
@@ -201,7 +201,10 @@ func TestOperatorCommandsResolveCoreSettings(t *testing.T) {
 				if err := parseFlags(fs, args); err != nil {
 					t.Fatal(err)
 				}
-				cfg := s.resolveStore()
+				cfg, err := s.resolveStore()
+				if err != nil {
+					t.Fatal(err)
+				}
 				if cfg.DSN != "dd" || cfg.StoragePath != "ss" || cfg.JWTSecret != "kk" {
 					t.Fatalf("got dsn %q storage %q secret %q", cfg.DSN, cfg.StoragePath, cfg.JWTSecret)
 				}
