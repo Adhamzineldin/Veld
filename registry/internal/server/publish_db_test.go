@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -67,6 +69,11 @@ func TestConcurrentPublishKeepsOnlyTheWinner(t *testing.T) {
 	}
 	if created != 1 || conflicts != n-1 {
 		t.Fatalf("got %d created and %d conflicts, want 1 and %d", created, conflicts, n-1)
+	}
+	// Each loser removed its own upload: only the winner's file is left.
+	files, err := os.ReadDir(filepath.Join(e.StorageDir(), "acme", "lib"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("stored files %v (err %v), want exactly the winner's", names(files), err)
 	}
 
 	dl, err := e.Do(http.MethodGet, "/api/v1/packages/acme/lib/1.0.0/download", "", nil)
@@ -158,4 +165,12 @@ func TestConcurrentDeleteOfOneVersion(t *testing.T) {
 	if deleted != 1 || notFound != 1 {
 		t.Fatalf("delete statuses %v: want one 204 and one 404", statuses)
 	}
+}
+
+func names(entries []os.DirEntry) []string {
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.Name())
+	}
+	return out
 }

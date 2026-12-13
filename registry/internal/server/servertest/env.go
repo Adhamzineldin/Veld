@@ -40,6 +40,7 @@ type Env struct {
 	DBName   string
 	admin    *sql.DB // a connection to the test database, for direct inspection
 	ts       *httptest.Server
+	storage  string // the tarball directory of the running server
 	testDSN  string // connection string of the test database
 	adminDSN string // the DSN that can create and drop databases
 }
@@ -86,9 +87,10 @@ func Database(t *testing.T) *Env {
 // HTTP until the test ends.
 func (e *Env) Start() {
 	e.t.Helper()
+	e.storage = e.t.TempDir()
 	srv, err := server.New(server.Config{
 		DSN:         e.testDSN,
-		StoragePath: e.t.TempDir(),
+		StoragePath: e.storage,
 		JWTSecret:   JWTSecret,
 		BaseURL:     "http://registry.test",
 	})
@@ -106,6 +108,9 @@ func (e *Env) Start() {
 // DB returns a connection to the test's database, for checks the HTTP API
 // does not offer (row counts, forced visibility, legacy data).
 func (e *Env) DB() *sql.DB { return e.admin }
+
+// StorageDir returns the directory where the running server keeps tarballs.
+func (e *Env) StorageDir() string { return e.storage }
 
 // DSN returns the connection string of the test's database.
 func (e *Env) DSN() string { return e.testDSN }
