@@ -10,7 +10,7 @@ import (
 // only the public base URL set, so no database is needed.
 func serveWithBase(t *testing.T, baseURL string) *httptest.ResponseRecorder {
 	t.Helper()
-	s := &Server{cfg: Config{BaseURL: baseURL}, mux: http.NewServeMux()}
+	s := &Server{cfg: Config{BaseURL: baseURL}, mux: http.NewServeMux(), reqLog: discardRequests()}
 	s.mux.HandleFunc("GET /probe", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})

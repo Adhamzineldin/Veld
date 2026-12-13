@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"time"
@@ -29,11 +30,12 @@ type Config struct {
 
 // Server is the assembled registry HTTP server.
 type Server struct {
-	cfg   Config
-	db    *db.DB
-	store storage.Backend
-	mux   *http.ServeMux
-	cors  corsPolicy
+	cfg    Config
+	db     *db.DB
+	store  storage.Backend
+	mux    *http.ServeMux
+	cors   corsPolicy
+	reqLog *slog.Logger // one JSON line per request
 }
 
 // New creates and initialises a Server.
@@ -54,7 +56,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("open storage: %w", err)
 	}
 
-	s := &Server{cfg: cfg, db: database, store: store, mux: http.NewServeMux(), cors: policy}
+	s := &Server{cfg: cfg, db: database, store: store, mux: http.NewServeMux(), cors: policy, reqLog: newRequestLogger()}
 	s.registerRoutes()
 	handlers.WarmUp()
 	return s, nil
@@ -184,14 +186,6 @@ func (s *Server) registerRoutes() {
 
 // ── Middleware ─────────────────────────────────────────────────────────────────
 
-func logger(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		next.ServeHTTP(w, r)
-		log.Printf("%s %s %s", r.Method, r.URL.Path, time.Since(start))
-	})
-}
-
 // requestLimits bound one route: the largest request body and how long
 // reading the request and writing the response may take.
 type requestLimits struct {
@@ -241,5 +235,5 @@ func withLimits(l requestLimits, next http.Handler) http.Handler {
 // Handler returns the server's complete HTTP handler, with the same CORS and
 // logging wrapping Start uses. It lets tests serve the registry in-process.
 func (s *Server) Handler() http.Handler {
-	return securityHeaders(isHTTPS(s.cfg.BaseURL), s.cors.wrap(logger(s.mux)))
+	return requestLog(s.reqLog, securityHeaders(isHTTPS(s.cfg.BaseURL), s.cors.wrap(s.mux)))
 }
