@@ -41,10 +41,9 @@ See `registry.config.example.json`.
 | Most files in a package | `--max-package-files` | `MAX_PACKAGE_FILES` | `max_package_files` | 1000 |
 | Storage cap per organization, bytes | `--org-quota-bytes` | `ORG_QUOTA_BYTES` | `org_quota_bytes` | 1073741824 |
 | Refuse a breaking change without a major bump | | `VERSION_CHECK_ENFORCE` | `version_check_enforce` | `false` (warn only) |
-| Rate limits (per minute, hour or 15 minutes, see the example config) | | `RATE_LOGIN_PER_IP`, `RATE_LOGIN_FAILURES`, `RATE_REGISTER_PER_IP`, `RATE_2FA_FAILURES`, `RATE_TOKENS_PER_ACCOUNT`, `RATE_PUBLISH_PER_TOKEN` | `rate_limits.*` | 10, 5, 5, 5, 20, 30 |
+| Rate limits (per minute, hour or 15 minutes, see the example config) | | `RATE_LOGIN_PER_IP`, `RATE_LOGIN_FAILURES`, `RATE_REGISTER_PER_IP`, `RATE_2FA_FAILURES`, `RATE_TOKENS_PER_ACCOUNT`, `RATE_PUBLISH_PER_TOKEN`, `RATE_RESEND_VERIFICATION` | `rate_limits.*` | 10, 5, 5, 5, 20, 30, 5 |
 
 The schema is created automatically on first start. A rate limit must be a positive whole number in an environment variable, and zero (use the default) or positive in the config file; a negative file value stops start-up with an error.
-The schema is created automatically on first start.
 
 ## Running with PostgreSQL
 
@@ -91,10 +90,10 @@ or 404 (hidden or missing). Rate-limited routes answer 429 with `Retry-After`.
 | `POST /auth/change-password` | session | `current_password`, `new_password`, and `current_code` when 2FA is on. Ends every other session, keeps this one. Wrong passwords count under the login account rule, wrong codes under the 2FA rule (429). Audited. |
 | `GET /auth/me` | any | The current user. |
 | `POST /auth/verify-email` | none | Confirm an address with the emailed `token`. |
-| `POST /auth/resend-verification` | session | Email a new verification link (503 when SMTP is not set up). |
+| `POST /auth/resend-verification` | session | Email a new verification link (503 when SMTP is not set up). 5 per hour per account (429). |
 | `POST /auth/setup-totp` | session | Start 2FA: returns a secret and an otpauth URL. |
 | `POST /auth/confirm-totp` | session | Finish 2FA with a `code` (and the password and current code when replacing an existing 2FA). Audited. |
-| `DELETE /auth/totp` | session | Turn 2FA off with the account `password`. Audited. |
+| `DELETE /auth/totp` | session | Turn 2FA off with the account `password` and a current `current_code` (400 without it, 401 when either is wrong, counted under the login and 2FA rules; the password alone is enough when 2FA is already off). A code is accepted once across login, change-password, replace and disable. Audited. |
 | `GET /tokens` | admin | List the caller's API tokens (a token sees only the ones it created). |
 | `POST /tokens` | admin | Create an API token (`name`, `scopes`, optional `org_id`, optional `expires_days`). 20 per hour per account. The plain token is shown once. Audited. |
 | `DELETE /tokens/{id}` | admin | Delete a token. Audited. |
@@ -191,7 +190,8 @@ rename them, then start again. After the upgrade:
 3. Tarballs published before content-addressed storage keep their old keys and keep working. Move them
    with `veld-registry migrate-storage --dry-run`, then `veld-registry migrate-storage` (see Operator
    commands). It is optional, safe to repeat, and can run while the server is up.
-4. The Rust client and the `veld` CLI need no change: every new response field is optional and
+4. Migrations 0202 to 0204 run on this upgrade. 0202 deletes the outstanding e-mail verification links (tokens are now stored as a SHA-256 hash, so a user asks for a new one with `resend-verification`). 0203 adds `users.credentials_changed_at`: a pending 2FA sign-in started before a password change or logout-all is refused. 0204 adds an index for the sweep that deletes sessions that ended more than a week ago, run at login.
+5. The Rust client and the `veld` CLI need no change: every new response field is optional and
    `deprecated` stays a string.
 
 ## Operator commands
