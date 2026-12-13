@@ -36,8 +36,12 @@ See `registry.config.example.json`.
 | Largest upload | `--max-upload-bytes` | `MAX_UPLOAD_BYTES` | `max_upload_bytes` | `5242880` (5 MB) |
 | Largest unpacked package | `--max-unpacked-bytes` | `MAX_UNPACKED_BYTES` | `max_unpacked_bytes` | `20971520` (20 MB) |
 | Most files per package | `--max-package-files` | `MAX_PACKAGE_FILES` | `max_package_files` | `1000` |
+| Who may register | `--registration` | `REGISTRATION_MODE` | `registration` | `closed` (`open`, `domain` or `closed`) |
+| Email domains for `domain` registration | `--registration-domains` | `REGISTRATION_DOMAINS` | `registration_domains` | none (comma-separated; required in `domain` mode) |
 
 `--config path` selects a config file; otherwise `registry.config.json` in the working directory is used.
+Registration is closed by default: after an upgrade, sign-up stays closed until `registration` is set to `open` or `domain`.
+In `domain` mode only addresses at the listed domains (exact match, case-insensitive) can register.
 The schema is created automatically on first start.
 
 ## Running with PostgreSQL

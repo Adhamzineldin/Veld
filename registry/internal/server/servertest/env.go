@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/handlers"
 	_ "github.com/lib/pq" // the "postgres" driver used by the server and the helpers
 )
 
@@ -100,10 +101,11 @@ func (e *Env) StartWith(configure func(*server.Config)) {
 	e.storage = dir
 	e.t.Cleanup(func() { removeEventually(e.t, dir) })
 	cfg := server.Config{
-		DSN:         e.testDSN,
-		StoragePath: e.storage,
-		JWTSecret:   JWTSecret,
-		BaseURL:     "http://registry.test",
+		DSN:          e.testDSN,
+		StoragePath:  e.storage,
+		JWTSecret:    JWTSecret,
+		BaseURL:      "http://registry.test",
+		Registration: handlers.Registration{Mode: handlers.RegistrationOpen},
 	}
 	if configure != nil {
 		configure(&cfg)

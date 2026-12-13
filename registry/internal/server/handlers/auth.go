@@ -22,6 +22,8 @@ type AuthHandler struct {
 	JWTSecret string
 	Email     email.Config
 	BaseURL   string // e.g. "http://localhost:8080" — used for verification links
+	// Registration says who may create an account. Its zero value is closed.
+	Registration Registration
 }
 
 type registerBody struct {
@@ -37,6 +39,10 @@ type loginBody struct {
 
 // Register handles POST /api/v1/auth/register
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
+	if err := h.Registration.CheckMode(); err != nil {
+		jsonError(w, err.Error(), http.StatusForbidden)
+		return
+	}
 	var body registerBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		jsonError(w, "invalid request body", http.StatusBadRequest)
@@ -45,6 +51,10 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	emailAddr, username, err := normalizeRegistration(body.Email, body.Username, body.Password)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := h.Registration.CheckEmail(emailAddr); err != nil {
+		jsonError(w, err.Error(), http.StatusForbidden)
 		return
 	}
 	// A friendly answer for a taken name; the case-insensitive unique indexes

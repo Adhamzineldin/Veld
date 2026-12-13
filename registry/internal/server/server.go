@@ -26,6 +26,8 @@ type Config struct {
 	Email       email.Config // optional SMTP settings
 	// Limits bound one package upload. Zero fields take handlers.DefaultLimits.
 	Limits handlers.Limits
+	// Registration is who may create an account. The zero value is closed.
+	Registration handlers.Registration
 }
 
 // withDefaultLimits fills the unset fields of l from handlers.DefaultLimits
@@ -65,6 +67,11 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	cfg.Limits = lim
+	reg, err := handlers.NewRegistration(cfg.Registration.Mode, cfg.Registration.Domains)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Registration = reg
 	database, err := db.Open(cfg.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("open db: %w", err)
@@ -126,7 +133,13 @@ func (s *Server) Close() { s.db.Close() }
 // ── Route registration ─────────────────────────────────────────────────────────
 
 func (s *Server) registerRoutes() {
-	authH := &handlers.AuthHandler{DB: s.db, JWTSecret: s.cfg.JWTSecret, Email: s.cfg.Email, BaseURL: s.cfg.BaseURL}
+	authH := &handlers.AuthHandler{
+		DB:           s.db,
+		JWTSecret:    s.cfg.JWTSecret,
+		Email:        s.cfg.Email,
+		BaseURL:      s.cfg.BaseURL,
+		Registration: s.cfg.Registration,
+	}
 	orgH := &handlers.OrgHandler{DB: s.db}
 	pkgH := &handlers.PackageHandler{
 		DB:                   s.db,

@@ -15,6 +15,7 @@ import (
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/email"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/handlers"
 )
 
 type fileConfig struct {
@@ -27,7 +28,10 @@ type fileConfig struct {
 	MaxUploadBytes   *int64 `json:"max_upload_bytes"`
 	MaxUnpackedBytes *int64 `json:"max_unpacked_bytes"`
 	MaxPackageFiles  *int64 `json:"max_package_files"`
-	SMTP             struct {
+	// Registration mode (open, domain or closed) and, for domain, its domains.
+	Registration        string   `json:"registration"`
+	RegistrationDomains []string `json:"registration_domains"`
+	SMTP                struct {
 		Host     string `json:"host"`
 		Port     int    `json:"port"`
 		Username string `json:"username"`
@@ -72,6 +76,7 @@ func run() error {
 	flag.StringVar(&flagStorage, "storage", "", "tarball storage directory (default ./packages)")
 	flag.StringVar(&flagSecret, "secret", "", "JWT signing secret (min 16 chars)")
 	limitFlags := defineLimitFlags()
+	regFlags := defineRegistrationFlags()
 	flag.Parse()
 
 	cfgPath := configFile
@@ -84,18 +89,20 @@ func run() error {
 		}
 	}
 	fc := loadFile(cfgPath)
+	regMode, regDomains := registrationSettings(flagsSet(), *regFlags, fc)
 	limits, err := packageLimits(flagsSet(), *limitFlags, fc)
 	if err != nil {
 		return err
 	}
 
 	cfg := server.Config{
-		Limits:      limits,
-		Addr:        first(flagAddr, os.Getenv("VELD_ADDR"), fc.Addr, ":8080"),
-		DSN:         first(flagDSN, os.Getenv("VELD_DSN"), fc.DSN),
-		StoragePath: first(flagStorage, os.Getenv("VELD_STORAGE"), fc.StoragePath, "./packages"),
-		JWTSecret:   first(flagSecret, os.Getenv("VELD_SECRET"), fc.JWTSecret),
-		BaseURL:     first(os.Getenv("VELD_BASE_URL"), fc.BaseURL),
+		Limits:       limits,
+		Registration: handlers.Registration{Mode: regMode, Domains: regDomains},
+		Addr:         first(flagAddr, os.Getenv("VELD_ADDR"), fc.Addr, ":8080"),
+		DSN:          first(flagDSN, os.Getenv("VELD_DSN"), fc.DSN),
+		StoragePath:  first(flagStorage, os.Getenv("VELD_STORAGE"), fc.StoragePath, "./packages"),
+		JWTSecret:    first(flagSecret, os.Getenv("VELD_SECRET"), fc.JWTSecret),
+		BaseURL:      first(os.Getenv("VELD_BASE_URL"), fc.BaseURL),
 		Email: email.Config{
 			Host:     first(os.Getenv("SMTP_HOST"), fc.SMTP.Host),
 			Port:     fc.SMTP.Port,
