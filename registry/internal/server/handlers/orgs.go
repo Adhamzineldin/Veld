@@ -222,7 +222,7 @@ func (h *OrgHandler) changeMember(w http.ResponseWriter, r *http.Request, userna
 		}
 		refused = change.Check()
 		return refused
-	}, db.AuditEntry{Target: username, IP: clientIP(r)})
+	}, db.AuditEntry{Target: target.Username, IP: clientIP(r)})
 	switch {
 	case refused != nil && errors.Is(refused, serverauth.ErrLastOwner):
 		jsonError(w, refused.Error(), http.StatusConflict)
@@ -290,7 +290,7 @@ func (h *OrgHandler) Transfer(w http.ResponseWriter, r *http.Request) {
 	err := h.DB.TransferOwnership(org.ID, u.ID, target.ID, func(actor, current string, self bool) error {
 		refused = serverauth.CheckTransfer(serverauth.Role(actor), serverauth.Role(current), self)
 		return refused
-	}, db.AuditEntry{Target: body.Username, IP: clientIP(r)})
+	}, db.AuditEntry{Target: target.Username, IP: clientIP(r)})
 	switch {
 	case errors.Is(refused, serverauth.ErrTransferForbidden):
 		jsonError(w, refused.Error(), http.StatusForbidden)

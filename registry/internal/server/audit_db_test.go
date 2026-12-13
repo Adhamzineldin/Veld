@@ -117,3 +117,26 @@ func TestRefusedMemberChangesAreNotAudited(t *testing.T) {
 		t.Fatalf("%d audit rows after refused changes, want %d", after, before)
 	}
 }
+
+// The audit target is the account as stored, not the spelling in the request.
+func TestAuditTargetIsTheStoredUsername(t *testing.T) {
+	e, s := setupAcme(t)
+	e.AddMember(s["alice"], "acme", "BOB", "member")
+	e.AddMember(s["alice"], "acme", "Carol", "admin")
+	if status := transferTo(t, e, s["alice"].Token, "CAROL"); status != http.StatusOK {
+		t.Fatalf("transfer status %d, want 200", status)
+	}
+	rows := orgAudit(t, e, "acme")
+	wantRow(t, rows[len(rows)-1], "org.transfer", "alice", "carol")
+	var roleRows []auditRow
+	for _, r := range rows {
+		if r.Action == "member.role" {
+			roleRows = append(roleRows, r)
+		}
+	}
+	if len(roleRows) != 2 {
+		t.Fatalf("%d member.role rows, want 2", len(roleRows))
+	}
+	wantRow(t, roleRows[0], "member.role", "alice", "bob")
+	wantRow(t, roleRows[1], "member.role", "alice", "carol")
+}
