@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/smtp"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -248,13 +249,22 @@ func WelcomeEmail(username string) string {
 </html>`, html.EscapeString(username))
 }
 
-// redactRecipient returns err with the recipient's address replaced. A server's
-// reply often echoes the address it refused, and logs must not carry it.
+// redactRecipient returns err with the recipient's address replaced, ignoring
+// case: a server's reply often echoes the address it refused, possibly lowercased
+// (rows stored before registration lowercased addresses), and logs must not carry it.
 func redactRecipient(err error, to string) error {
-	if err == nil || to == "" || !strings.Contains(err.Error(), to) {
+	if err == nil || to == "" {
 		return err
 	}
-	return errors.New(strings.ReplaceAll(err.Error(), to, "<recipient>"))
+	re, cerr := regexp.Compile("(?i)" + regexp.QuoteMeta(to))
+	if cerr != nil {
+		return errors.New("smtp error (details withheld)")
+	}
+	msg := err.Error()
+	if !re.MatchString(msg) {
+		return err
+	}
+	return errors.New(re.ReplaceAllLiteralString(msg, "<recipient>"))
 }
 
 // smtpFailure logs one failed SMTP step without the recipient address.
