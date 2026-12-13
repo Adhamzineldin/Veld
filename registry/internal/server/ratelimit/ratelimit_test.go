@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -121,5 +122,76 @@ func TestLimitsDefaultsAndWindows(t *testing.T) {
 	custom := Limits{LoginPerIP: 3}.WithDefaults()
 	if custom.LoginPerIP != 3 || custom.PublishPerToken != DefaultPublishPerToken {
 		t.Fatalf("WithDefaults = %+v; set counts must stay and zero counts take defaults", custom)
+	}
+}
+
+func TestReserveCountsTheAttemptAtOnce(t *testing.T) {
+	_, l := newClock()
+	r := Rule{Limit: 2, Window: time.Minute}
+	if _, ok, _ := l.Reserve("k", r); !ok {
+		t.Fatal("first reservation refused")
+	}
+	if _, ok, _ := l.Reserve("k", r); !ok {
+		t.Fatal("second reservation refused")
+	}
+	if _, ok, wait := l.Reserve("k", r); ok || wait <= 0 {
+		t.Fatalf("third reservation ok=%v wait=%v, want refused with a wait", ok, wait)
+	}
+	if blocked, _ := l.Blocked("k", r); !blocked {
+		t.Fatal("two reserved attempts do not block the key")
+	}
+}
+
+func TestRefundGivesBackOnlyTheNamedReservation(t *testing.T) {
+	c, l := newClock()
+	r := Rule{Limit: 2, Window: time.Minute}
+	first, _, _ := l.Reserve("k", r)
+	c.advance(10 * time.Second)
+	l.Reserve("k", r)
+	l.Refund("k", first)
+	if _, ok, _ := l.Reserve("k", r); !ok {
+		t.Fatal("no slot after a refund")
+	}
+	if _, ok, _ := l.Reserve("k", r); ok {
+		t.Fatal("a refund freed more than one slot")
+	}
+	l.Refund("k", first) // a second refund of the same id changes nothing
+	if _, ok, _ := l.Reserve("k", r); ok {
+		t.Fatal("refunding twice freed another slot")
+	}
+}
+
+func TestRefundOfAnExpiredOrUnknownReservationIsHarmless(t *testing.T) {
+	c, l := newClock()
+	r := Rule{Limit: 1, Window: time.Minute}
+	id, _, _ := l.Reserve("k", r)
+	c.advance(2 * time.Minute)
+	l.Refund("k", id)
+	l.Refund("never-seen", 99)
+	if _, ok, _ := l.Reserve("k", r); !ok {
+		t.Fatal("key refused after its reservation expired")
+	}
+}
+
+func TestValidateRejectsNegativeCounts(t *testing.T) {
+	if err := (Limits{}).Validate(); err != nil {
+		t.Fatalf("zero limits (defaults) rejected: %v", err)
+	}
+	if err := (Limits{LoginFailures: 3}).Validate(); err != nil {
+		t.Fatalf("positive limits rejected: %v", err)
+	}
+	cases := map[string]Limits{
+		"login_per_ip_per_minute":         {LoginPerIP: -1},
+		"login_failures_per_account":      {LoginFailures: -1},
+		"register_per_ip_per_hour":        {RegisterPerIP: -1},
+		"two_factor_failures_per_account": {TwoFactorFailures: -1},
+		"tokens_per_account_per_hour":     {TokensPerAccount: -1},
+		"publish_per_token_per_hour":      {PublishPerToken: -1},
+	}
+	for key, l := range cases {
+		err := l.Validate()
+		if err == nil || !strings.Contains(err.Error(), key) {
+			t.Fatalf("Validate(%s=-1) = %v, want an error naming the key", key, err)
+		}
 	}
 }

@@ -37,16 +37,35 @@ func TestTakeRefusesWithRetryAfter(t *testing.T) {
 	}
 }
 
-func TestLockedAndFailCountFailuresOnly(t *testing.T) {
+func TestAttemptsCountUntilSettledOK(t *testing.T) {
 	th := testThrottle()
 	rule := ratelimit.Rule{Limit: 2, Window: time.Minute}
-	if th.locked(httptest.NewRecorder(), "acct", rule) {
-		t.Fatal("locked before any failure")
+	failed := true
+	for i := 0; i < 2; i++ {
+		a := th.begin(httptest.NewRecorder(), "acct", rule)
+		if a == nil {
+			t.Fatalf("attempt %d refused before the limit", i+1)
+		}
+		a.settle(&failed) // a failed attempt stays counted
 	}
-	th.fail("acct", rule)
-	th.fail("acct", rule)
 	w := httptest.NewRecorder()
-	if !th.locked(w, "acct", rule) || w.Code != http.StatusTooManyRequests {
-		t.Fatalf("not locked after two failures (status %d)", w.Code)
+	if th.begin(w, "acct", rule) != nil || w.Code != http.StatusTooManyRequests {
+		t.Fatalf("not refused after two failures (status %d)", w.Code)
+	}
+	if w.Header().Get("Retry-After") == "" {
+		t.Fatal("429 without Retry-After")
+	}
+}
+
+func TestSettledOKAttemptIsGivenBack(t *testing.T) {
+	th := testThrottle()
+	rule := ratelimit.Rule{Limit: 1, Window: time.Minute}
+	for i := 0; i < 3; i++ {
+		a := th.begin(httptest.NewRecorder(), "acct", rule)
+		if a == nil {
+			t.Fatalf("attempt %d refused although the earlier ones succeeded", i+1)
+		}
+		failed := false
+		a.settle(&failed)
 	}
 }

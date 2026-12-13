@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/servertest"
@@ -27,8 +28,13 @@ func TestTOTPEnableAndDisableAreAudited(t *testing.T) {
 		t.Fatal(err)
 	}
 	doOK(t, e, http.MethodPost, "/api/v1/auth/confirm-totp", alice.Token, map[string]string{"code": code})
-	doOK(t, e, http.MethodDelete, "/api/v1/auth/totp", alice.Token, map[string]string{"password": password})
-	// Disabling again changes nothing, so it records nothing.
+	// The confirming code is spent; the next step's code is also valid now.
+	next, err := serverauth.CodeAt(setup.Secret, time.Now().Add(30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doOK(t, e, http.MethodDelete, "/api/v1/auth/totp", alice.Token, map[string]string{"password": password, "current_code": next})
+	// Disabling again changes nothing, so it records nothing (no code is needed once 2FA is off).
 	doOK(t, e, http.MethodDelete, "/api/v1/auth/totp", alice.Token, map[string]string{"password": password})
 
 	rows, err := e.DB().Query(`SELECT action, actor_id, org_id IS NULL, detail::text FROM audit_events

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -145,6 +146,11 @@ func TestEmailLogsNeverCarryAddressPasswordOrToken(t *testing.T) {
 		if strings.Contains(out, secret) {
 			t.Errorf("log contains %q:\n%s", secret, out)
 		}
+	}
+	// The table holds hashes, so also refuse any 64-digit hex value: that is the
+	// shape of the emailed token and of its stored hash.
+	if m := regexp.MustCompile(`[0-9a-f]{64}`).FindString(out); m != "" {
+		t.Errorf("log contains a token-shaped value %q:\n%s", m, out)
 	}
 	for _, token := range verificationTokens(t, e) {
 		if strings.Contains(out, token) {

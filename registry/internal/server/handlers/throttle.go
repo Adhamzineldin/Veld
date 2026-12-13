@@ -33,19 +33,35 @@ func (t *Throttle) take(w http.ResponseWriter, key string, rule ratelimit.Rule) 
 	return ok
 }
 
-// locked writes the 429 response and returns true when key has used up rule
-// on failures. It records nothing.
-func (t *Throttle) locked(w http.ResponseWriter, key string, rule ratelimit.Rule) bool {
-	blocked, wait := t.Limiter.Blocked(key, rule)
-	if blocked {
-		refuse(w, wait)
-	}
-	return blocked
+// attempt is one try at a credential, counted before the credential is checked.
+// Counting first is what makes the failure limits hold under parallel
+// requests: N requests at once cannot all pass a check that none has counted.
+// The count stays only for a wrong credential; every other outcome gives the
+// reservation back through settle.
+type attempt struct {
+	t   *Throttle
+	key string
+	id  uint64
 }
 
-// fail records one failed credential under key.
-func (t *Throttle) fail(key string, rule ratelimit.Rule) {
-	t.Limiter.Fail(key, rule)
+// begin counts one attempt under key. When rule is already used up it writes
+// the 429 response and returns nil.
+func (t *Throttle) begin(w http.ResponseWriter, key string, rule ratelimit.Rule) *attempt {
+	id, ok, wait := t.Limiter.Reserve(key, rule)
+	if !ok {
+		refuse(w, wait)
+		return nil
+	}
+	return &attempt{t: t, key: key, id: id}
+}
+
+// settle gives the reservation back unless failed is true. Handlers defer
+// `defer a.settle(&failed)` and set failed just before they answer 401, so no
+// early return (a 400, a 500, a success) can leak a counted attempt.
+func (a *attempt) settle(failed *bool) {
+	if !*failed {
+		a.t.Limiter.Refund(a.key, a.id)
+	}
 }
 
 // refuse answers 429 with Retry-After in whole seconds, at least one.

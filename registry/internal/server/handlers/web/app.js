@@ -587,12 +587,15 @@ async function confirmTOTP() {
 
 async function disableTOTP() {
   const pw = document.getElementById('disable-totp-pw').value;
+  const code = document.getElementById('disable-totp-code').value.replace(/\s/g, '');
   if (!pw) return toast('Password is required', 'error');
+  if (code.length !== 6) return toast('Enter the 6-digit code from your app', 'error');
   try {
-    await api('DELETE', '/auth/totp', { password: pw });
+    await api('DELETE', '/auth/totp', { password: pw, current_code: code });
     closeModal('modal-disable-totp');
     toast('Two-factor authentication disabled', 'success');
     document.getElementById('disable-totp-pw').value = '';
+    document.getElementById('disable-totp-code').value = '';
     S.user.totp_enabled = false;
     updateTOTPUI();
   } catch (e) { toast(e.message, 'error'); }
