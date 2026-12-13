@@ -144,8 +144,10 @@ func (v *PackageVersion) FillDependencies() {
 func (v *PackageVersion) Present(now time.Time) {
 	v.FillDependencies()
 	v.Yanked = v.YankedAt != nil
-	v.SunsetPassed = v.SunsetAt != nil && now.After(*v.SunsetAt)
-	if v.Yanked && v.Deprecated == "" {
+	// A sunset only means something on a version that is deprecated as stored.
+	deprecated := v.Deprecated != ""
+	v.SunsetPassed = deprecated && v.SunsetAt != nil && now.After(*v.SunsetAt)
+	if v.Yanked && !deprecated {
 		v.Deprecated = "yanked: " + v.YankReason
 	}
 }

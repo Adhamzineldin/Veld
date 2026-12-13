@@ -166,3 +166,30 @@ func TestSunsetPassedIsReportedNotEnforced(t *testing.T) {
 		t.Fatalf("a passed sunset must never block a download: status %d, err %v", r.Status, err)
 	}
 }
+
+// Clearing a deprecation with the per-version route also clears its sunset, so
+// a live version never reports a passed sunset.
+func TestClearingDeprecationDropsTheSunset(t *testing.T) {
+	f := newDeprecateFixture(t)
+	past := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
+	f.deprecate(t, f.owner.Token, map[string]string{"range": "<2.0.0", "message": "gone", "sunset": past})
+	r, err := f.e.Do(http.MethodPost, "/api/v1/packages/acme/lib/1.0.0/deprecate", f.owner.Token, map[string]string{"message": ""})
+	if err != nil || r.Status != http.StatusOK {
+		t.Fatalf("clear deprecation: status %d, err %v", r.Status, err)
+	}
+	var vs []struct {
+		Version      string     `json:"version"`
+		SunsetAt     *time.Time `json:"sunset_at"`
+		SunsetPassed bool       `json:"sunset_passed"`
+	}
+	lr, err := f.e.Do(http.MethodGet, "/api/v1/packages/acme/lib/versions", "", nil)
+	if err != nil || lr.Status != http.StatusOK {
+		t.Fatalf("list: status %d, err %v", lr.Status, err)
+	}
+	lr.JSON(t, &vs)
+	for _, v := range vs {
+		if v.Version == "1.0.0" && (v.SunsetPassed || v.SunsetAt != nil) {
+			t.Fatalf("live 1.0.0 kept its sunset: %+v", v)
+		}
+	}
+}

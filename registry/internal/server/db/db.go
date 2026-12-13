@@ -582,7 +582,9 @@ func (d *DB) SetVersionYank(packageID, version string, yank bool, reason string)
 
 func (d *DB) DeprecatePackageVersion(packageID, version, message string) error {
 	_, err := d.conn.Exec(
-		`UPDATE package_versions SET deprecated=$1 WHERE package_id=$2 AND version=$3`,
+		`UPDATE package_versions SET deprecated=$1,
+		    sunset_at = CASE WHEN $1 = '' THEN NULL ELSE sunset_at END
+		 WHERE package_id=$2 AND version=$3`,
 		message, packageID, version,
 	)
 	return err
