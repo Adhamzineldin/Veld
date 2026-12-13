@@ -3,6 +3,7 @@
 //
 //	veld-registry [serve] [flags]          run the server (the default)
 //	veld-registry admin create-user ...    create an account from the shell
+//	veld-registry healthcheck [--addr ...] probe /readyz (the container health check)
 //	veld-registry verify ...               check stored tarballs against the database
 //	veld-registry migrate-storage ...      move tarballs to content-addressed keys (--dry-run to preview)
 //
@@ -74,10 +75,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return runMigrateStorage(args[1:], stdout, stderr)
 	case "verify":
 		return runVerify(args[1:], stdout, stderr)
+	case "healthcheck":
+		return runHealthcheck(args[1:], stdout, stderr)
 	case "admin":
 		return runAdmin(args[1:], stdin, stdout, stderr)
 	default:
-		return fmt.Errorf("unknown command %q: use serve, admin create-user, verify or migrate-storage", args[0])
+		return fmt.Errorf("unknown command %q: use serve, admin create-user, healthcheck, verify or migrate-storage", args[0])
 	}
 }
 

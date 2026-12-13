@@ -38,8 +38,9 @@ The scripts need bash, curl, tar and sha256sum (Git Bash on Windows works).
 
 Probes: `GET /healthz` says the process is up. `GET /readyz` checks the database and
 answers 503 when it cannot reach it. Both need no login and are not rate limited.
-The image's healthcheck probes the port in `VELD_ADDR` only. Set the listen address with
-`VELD_ADDR`; a `--addr` flag on the container is not supported and leaves it unhealthy.
+The image's healthcheck runs `veld-registry healthcheck`, which resolves the listen address from
+`VELD_ADDR` or the config file (a wildcard host is probed on 127.0.0.1). A `--addr` flag on the
+container command is not seen by the probe, so set the address with `VELD_ADDR` or the file.
 
 ## Upgrade
 
