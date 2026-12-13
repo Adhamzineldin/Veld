@@ -47,7 +47,18 @@ func normaliseOrigin(raw string) (string, error) {
 	if strings.Contains(u.Host, "*") {
 		return "", fmt.Errorf("wildcards are not supported: list each origin exactly")
 	}
-	return scheme + "://" + strings.ToLower(u.Host), nil
+	return scheme + "://" + canonicalHost(scheme, strings.ToLower(u.Host)), nil
+}
+
+// canonicalHost drops the port when it is the default for the scheme, and a
+// bare trailing colon. Browsers send neither in the Origin header, so an entry
+// that kept them would never match. Trimming the suffix leaves IPv6 brackets alone.
+func canonicalHost(scheme, host string) string {
+	defaultPort := ":443"
+	if scheme == "http" {
+		defaultPort = ":80"
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(host, defaultPort), ":")
 }
 
 // wrap adds the CORS headers for an allowed origin and answers preflight

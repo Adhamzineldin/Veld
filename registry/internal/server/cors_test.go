@@ -110,3 +110,35 @@ func TestNewRejectsAWildcardBeforeTouchingTheDatabase(t *testing.T) {
 		t.Fatal("New accepted a wildcard CORS origin")
 	}
 }
+
+// Browsers leave the default port out of the Origin header, so an entry that
+// spells it out must be stored without it or it would never match.
+func TestDefaultPortIsDroppedFromOrigin(t *testing.T) {
+	h := corsServer(t, "https://ui.example.com:443", "http://ui.example.com:80")
+	for _, origin := range []string{"https://ui.example.com", "http://ui.example.com"} {
+		if got := doCORS(h, http.MethodGet, origin).Header().Get("Access-Control-Allow-Origin"); got != origin {
+			t.Errorf("origin %q: ACAO = %q, want it allowed", origin, got)
+		}
+	}
+}
+
+func TestNonDefaultPortIsKept(t *testing.T) {
+	h := corsServer(t, "https://ui.example.com:80", "http://ui.example.com:443")
+	for _, origin := range []string{"https://ui.example.com", "http://ui.example.com"} {
+		if got := doCORS(h, http.MethodGet, origin).Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Errorf("origin %q: ACAO = %q, want none", origin, got)
+		}
+	}
+	for _, origin := range []string{"https://ui.example.com:80", "http://ui.example.com:443"} {
+		if got := doCORS(h, http.MethodGet, origin).Header().Get("Access-Control-Allow-Origin"); got != origin {
+			t.Errorf("origin %q: ACAO = %q, want it allowed", origin, got)
+		}
+	}
+}
+
+func TestIPv6DefaultPortKeepsBrackets(t *testing.T) {
+	h := corsServer(t, "https://[::1]:443")
+	if got := doCORS(h, http.MethodGet, "https://[::1]").Header().Get("Access-Control-Allow-Origin"); got != "https://[::1]" {
+		t.Errorf("IPv6 origin: ACAO = %q, want https://[::1]", got)
+	}
+}
