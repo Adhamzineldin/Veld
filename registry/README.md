@@ -125,6 +125,22 @@ or 404 (hidden or missing). Rate-limited routes answer 429 with `Retry-After`.
 
 Every other path serves the web UI (`GET`) or is refused.
 
+## Request log, headers and CORS
+
+Every request writes one JSON line to stderr: `request_id`, `method`, `path` (never the query
+string), `status`, `bytes` and `duration_ms`. A safe incoming `X-Request-ID` header (letters, digits,
+`.`, `_`, `-`; up to 64 characters) is kept, otherwise a new ID is made, and the response always
+carries `X-Request-ID`. Tokens, passwords and email addresses are never logged. A rate-limit lockout
+is one such line with status 429; it is logged, not audited.
+
+Every response carries `Content-Security-Policy` (scripts from the registry itself only, styles from
+itself and inline, images from itself and `data:`, no framing), `X-Content-Type-Options: nosniff` and
+`Referrer-Policy: no-referrer`. `Strict-Transport-Security` is added only when `base_url` is an
+`https://` URL, so a plain-HTTP development server is not pinned to HTTPS.
+
+CORS: only the registry's own origin is allowed by default. `CORS_ALLOWED_ORIGINS` adds exact
+origins (`https://host[:port]`; wildcards are rejected at start-up).
+
 ## Sessions and accounts
 
 A login creates a session row; logging out, `logout-all` and a password change end sessions on the
@@ -137,7 +153,7 @@ with 429 and shows in the request log as a 429 line (it is logged, not audited).
 An org owner reads the org's audit log at `GET /orgs/{org}/audit`. A row is written in the same
 transaction as the change it records, so a failed or refused change leaves no row, and a change that
 does not alter anything (setting a visibility to the value it has) records nothing. Rows are never
-updated or deleted and never hold a password, a token, a hash or an email address.
+updated or deleted and never hold a password, a password hash, a token or an email address.
 
 | Action | When | Target | Detail |
 |---|---|---|---|
@@ -160,9 +176,13 @@ the actor: `totp.enable`, `totp.disable`, `password.change` and `session.logout_
 ## Upgrading
 
 The schema is created and migrated on start from numbered files in `internal/server/db/migrations`.
-Migrations are one-way, so back up first (`deploy/README.md`, Backup). An older database that has no
-migration ledger is adopted: the baseline is applied idempotently, then the newer files. After the
-upgrade:
+Migrations are one-way, so back up first (`deploy/README.md`, Backup). A database that has
+tables but no migration ledger (one made by the last server before migrations) is adopted: the
+baseline `0001` is recorded as applied without being run, and only the newer files are applied. That
+is right for a database created by that last server. A database from an even older server that lacks
+`tokens.parent_token_id`, `package_versions.deleted_at` or the case-insensitive user indexes is not
+repaired by adoption; check those columns before upgrading such a database (a known gap that adoption
+does not close). After the upgrade:
 
 1. Start the server once so the schema is migrated, then run `veld-registry verify` (it never migrates).
 2. Registration is `closed` by default: an upgraded registry that let anyone sign up stops doing so
