@@ -178,7 +178,12 @@ func (h *AuthHandler) TOTPLogin(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if !u.TOTPEnabled || !serverauth.VerifyTOTP(u.TOTPSecret, body.Code) {
+	accepted, err := h.acceptLoginCode(u, body.Code)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
+	if !u.TOTPEnabled || !accepted {
 		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
 		jsonError(w, "invalid authenticator code", http.StatusUnauthorized)
 		return
@@ -273,12 +278,13 @@ func (h *AuthHandler) ConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, err.Error(), http.StatusUnauthorized)
 		return
 	}
-	if !serverauth.VerifyTOTP(fresh.PendingTOTPSecret, body.Code) {
+	pendingStep, ok := serverauth.MatchTOTP(fresh.PendingTOTPSecret, body.Code, time.Now())
+	if !ok {
 		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
 		jsonError(w, "invalid code", http.StatusUnauthorized)
 		return
 	}
-	if err := h.DB.ConfirmTOTP(u.ID); err != nil {
+	if err := h.DB.ConfirmTOTP(u.ID, pendingStep); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
