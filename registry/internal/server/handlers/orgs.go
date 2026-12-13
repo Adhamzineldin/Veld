@@ -45,7 +45,7 @@ func (h *OrgHandler) CreateOrg(w http.ResponseWriter, r *http.Request) {
 		Description: body.Description,
 		CreatedAt:   time.Now().UTC(),
 	}
-	if err := h.DB.CreateOrgWithOwner(org, u.ID); err != nil {
+	if err := h.DB.CreateOrgWithOwner(org, u.ID, db.AuditEntry{IP: clientIP(r)}); err != nil {
 		if db.IsUniqueViolation(err) {
 			jsonError(w, "org name already taken", http.StatusConflict)
 			return
@@ -176,7 +176,7 @@ func (h *OrgHandler) changeMember(w http.ResponseWriter, r *http.Request, userna
 		}
 		refused = change.Check()
 		return refused
-	})
+	}, db.AuditEntry{Target: username, IP: clientIP(r)})
 	switch {
 	case refused != nil && errors.Is(refused, serverauth.ErrLastOwner):
 		jsonError(w, refused.Error(), http.StatusConflict)

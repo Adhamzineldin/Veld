@@ -108,3 +108,19 @@ func (d *DB) ListAuditEvents(orgID string, before int64, limit int) ([]*models.A
 	}
 	return out, rows.Err()
 }
+
+// memberEntry completes the audit entry of a membership change from the role
+// before and after it ("" = not a member).
+func memberEntry(ev AuditEntry, orgID, actorID, before, after string) AuditEntry {
+	ev.ActorID, ev.OrgID = actorID, orgID
+	ev.Detail = map[string]any{"role": after, "previous_role": before}
+	switch {
+	case after == "":
+		ev.Action = ActionMemberRemove
+	case before == "":
+		ev.Action = ActionMemberAdd
+	default:
+		ev.Action = ActionMemberRole
+	}
+	return ev
+}

@@ -281,7 +281,9 @@ func roleOf(tx *sql.Tx, orgID, userID string) (string, error) {
 // ChangeMember reads the roles and the owner count, runs check, and applies
 // the change (nextRole "" removes the member) in one locked transaction.
 // Two owners removing each other at once can never leave the org without one.
-func (d *DB) ChangeMember(orgID, actorID, targetID, nextRole string, check MemberCheck) error {
+// A change that moves a member to another role, adds or removes one, is
+// audited in the same transaction; a no-op is not.
+func (d *DB) ChangeMember(orgID, actorID, targetID, nextRole string, check MemberCheck, ev AuditEntry) error {
 	return d.withLockedOrg(orgID, func(tx *sql.Tx) error {
 		actorRole, err := roleOf(tx, orgID, actorID)
 		if err != nil {
@@ -298,20 +300,31 @@ func (d *DB) ChangeMember(orgID, actorID, targetID, nextRole string, check Membe
 		if err := check(actorRole, targetRole, owners); err != nil {
 			return err
 		}
-		if nextRole == "" {
-			_, err = tx.Exec(`DELETE FROM org_members WHERE org_id=$1 AND user_id=$2`, orgID, targetID)
+		if err := writeMemberRole(tx, orgID, targetID, nextRole); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`
-			INSERT INTO org_members(org_id,user_id,role) VALUES($1,$2,$3)
-			ON CONFLICT(org_id,user_id) DO UPDATE SET role=EXCLUDED.role`, orgID, targetID, nextRole)
-		return err
+		if targetRole == nextRole {
+			return nil
+		}
+		return recordAudit(tx, memberEntry(ev, orgID, actorID, targetRole, nextRole))
 	})
 }
 
+// writeMemberRole sets the user's role in the org; "" removes the membership.
+func writeMemberRole(tx *sql.Tx, orgID, userID, role string) error {
+	if role == "" {
+		_, err := tx.Exec(`DELETE FROM org_members WHERE org_id=$1 AND user_id=$2`, orgID, userID)
+		return err
+	}
+	_, err := tx.Exec(`
+		INSERT INTO org_members(org_id,user_id,role) VALUES($1,$2,$3)
+		ON CONFLICT(org_id,user_id) DO UPDATE SET role=EXCLUDED.role`, orgID, userID, role)
+	return err
+}
+
 // CreateOrgWithOwner creates the org and makes ownerID its owner in one
-// transaction: either both rows exist or neither does.
-func (d *DB) CreateOrgWithOwner(o *models.Org, ownerID string) error {
+// transaction, with its audit row: either all of them exist or none does.
+func (d *DB) CreateOrgWithOwner(o *models.Org, ownerID string, ev AuditEntry) error {
 	return d.inTx(func(tx *sql.Tx) error {
 		if _, err := tx.Exec(
 			`INSERT INTO orgs(id,name,display_name,description,created_at) VALUES($1,$2,$3,$4,$5)`,
@@ -319,8 +332,11 @@ func (d *DB) CreateOrgWithOwner(o *models.Org, ownerID string) error {
 		); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO org_members(org_id,user_id,role) VALUES($1,$2,'owner')`, o.ID, ownerID)
-		return err
+		if _, err := tx.Exec(`INSERT INTO org_members(org_id,user_id,role) VALUES($1,$2,'owner')`, o.ID, ownerID); err != nil {
+			return err
+		}
+		ev.ActorID, ev.OrgID, ev.Action, ev.Target = ownerID, o.ID, ActionOrgCreate, o.Name
+		return recordAudit(tx, ev)
 	})
 }
 
