@@ -19,11 +19,11 @@ Evidence paths are relative to `registry/`. Test names are in
 - Met: 58 controls, partly: 8, n/a: 2, not verified: 1 (see the tables).
 - Open gaps: CSRF relies on `SameSite=Lax` with no token (V3); the JWT secret
   is checked for length only (V3); TLS is terminated outside the process, so
-  the service cannot enforce it alone (V9); a dependency scan currently fails
-  on Go standard library findings (V14, see below).
-- Dependency scan (govulncheck): **17 standard library vulnerabilities fail
-  the scan**, all fixed in newer Go toolchains (go1.27.2 to go1.27.5). Details
-  in section 4.
+  the service cannot enforce it alone (V9); a dependency scan reports
+  Go standard library findings (V14, see below).
+- Dependency scan (govulncheck): **17 standard library vulnerabilities are
+  reported**, all fixed in newer Go toolchains (go1.27.2 to go1.27.5). Details
+  in section 4. The CI step is advisory: it reports findings but does not fail the job.
 
 ## 1. Architecture, design and threat modelling (V1)
 
@@ -76,8 +76,9 @@ from `registry/`, on local toolchain go1.27.1.
 | Vulnerabilities in required modules (not called) | 23 | Reported, not reached |
 
 Status: **partly**. The scan is in CI (`.github/workflows/ci.yml`, step
-"Registry vulnerability scan (govulncheck)"). It fails until the Go toolchain is
-moved to a release that includes the fixes. CI uses the Go version from
+"Registry vulnerability scan (govulncheck)"). It is advisory (`continue-on-error`): it lists the findings
+but does not fail the job, so the Rust client tests and the end-to-end test still run. The
+findings go away when the Go toolchain is moved to a release that includes the fixes. CI uses the Go version from
 `registry/go.mod` (1.26), so the findings there may differ from the local run.
 The fix is a toolchain bump, not a code change in this review.
 
@@ -167,7 +168,7 @@ The fix is a toolchain bump, not a code change in this review.
 | HTTP timeouts are set | met | `server.go:155-157` (`ReadHeaderTimeout`, `IdleTimeout`); per-route read and write deadlines at `server.go:293-302` |
 | Shutdown drains open requests | met | `TestServeDrainsOpenRequestsOnShutdown` |
 | Secrets come from environment or config, not from the repo | partly | `cmd/veld-registry/settings.go:88-102` reads env and file. No secret scanning in CI was checked. |
-| Dependency vulnerabilities are scanned in CI | partly | govulncheck step added; currently failing on standard library findings (section 4) |
+| Dependency vulnerabilities are scanned in CI | partly | govulncheck step added; advisory, reports standard library findings without failing the job (section 4) |
 
 ## 14. Not applicable
 
@@ -222,7 +223,7 @@ a thin margin, and not yet stable across cold starts**.
 
 ## 17. Open items
 
-1. Fix the Go toolchain so govulncheck passes (section 4).
+1. Decide the Go toolchain bump so govulncheck reports no findings (section 4).
 2. CSRF token or a stricter cookie policy (section 3).
 3. Session idle timeout and a stronger JWT secret check (section 3).
 4. Investigate the cold-start publish latency (section 16).
