@@ -19,6 +19,7 @@ import (
 	"github.com/Adhamzineldin/Veld/registry/internal/server/email"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/handlers"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/ratelimit"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/secretbox"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/storage"
 )
 
@@ -47,6 +48,9 @@ type Config struct {
 	// EnforceVersionCheck refuses a service publish whose breaking change has no
 	// major version bump. Off (the default), it is stored and reported as a warning.
 	EnforceVersionCheck bool
+	// TOTPKey encrypts two-factor secrets at rest (AES-256-GCM): 32 bytes as
+	// base64 or hex. Empty stores them plain and warns at start-up.
+	TOTPKey string
 }
 
 // withDefaultLimits fills the unset fields of l from handlers.DefaultLimits
@@ -103,6 +107,10 @@ func New(cfg Config) (*Server, error) {
 	if reg.Mode == handlers.RegistrationDomain && !cfg.Email.Enabled() {
 		return nil, errors.New("registration mode domain needs email: set SMTP_HOST and SMTP_FROM (or the smtp section of the config file), so addresses can be verified")
 	}
+	totpBox, err := secretbox.New(cfg.TOTPKey)
+	if err != nil {
+		return nil, err
+	}
 	throttle, err := newThrottle(cfg)
 	if err != nil {
 		return nil, err
@@ -114,6 +122,10 @@ func New(cfg Config) (*Server, error) {
 	database, err := db.Open(cfg.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("open db: %w", err)
+	}
+	if err := protectTOTP(database, totpBox); err != nil {
+		database.Close()
+		return nil, err
 	}
 	store, err := storage.NewLocal(cfg.StoragePath)
 	if err != nil {

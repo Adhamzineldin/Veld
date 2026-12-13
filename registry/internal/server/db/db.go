@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/secretbox"
 	"github.com/lib/pq"
 )
 
@@ -27,7 +28,8 @@ func IsUniqueViolation(err error) bool {
 // DB wraps *sql.DB with all registry query methods.
 type DB struct {
 	conn         *sql.DB
-	sessionSweep atomic.Int64 // UnixNano of the last sweep of ended sessions
+	sessionSweep atomic.Int64   // UnixNano of the last sweep of ended sessions
+	totpBox      *secretbox.Box // seals two-factor secrets at rest; nil: stored plain
 }
 
 // Open connects to PostgreSQL at dsn and applies the embedded schema migrations.
@@ -138,6 +140,9 @@ func (d *DB) scanUser(row *sql.Row) (*models.User, error) {
 		}
 		return nil, err
 	}
+	if err := d.openTOTPSecrets(u); err != nil {
+		return nil, err
+	}
 	return u, nil
 }
 
@@ -149,7 +154,11 @@ func (d *DB) SetEmailVerified(userID string) error {
 
 // SetPendingTOTPSecret stores a provisional TOTP secret pending user confirmation.
 func (d *DB) SetPendingTOTPSecret(userID, secret string) error {
-	_, err := d.conn.Exec(`UPDATE users SET pending_totp_secret=$1 WHERE id=$2`, secret, userID)
+	sealed, err := d.totpBox.Seal(userID, secret)
+	if err != nil {
+		return err
+	}
+	_, err = d.conn.Exec(`UPDATE users SET pending_totp_secret=$1 WHERE id=$2`, sealed, userID)
 	return err
 }
 
