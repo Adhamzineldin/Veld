@@ -39,10 +39,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	switch args[0] {
 	case "serve":
 		return serve(args[1:], stdout, stderr)
+	case "verify":
+		return runVerify(args[1:], stdout, stderr)
 	case "admin":
 		return runAdmin(args[1:], stdin, stdout, stderr)
 	default:
-		return fmt.Errorf("unknown command %q: use serve or admin create-user", args[0])
+		return fmt.Errorf("unknown command %q: use serve, admin create-user or verify", args[0])
 	}
 }
 
