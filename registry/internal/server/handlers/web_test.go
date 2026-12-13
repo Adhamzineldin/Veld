@@ -84,7 +84,23 @@ func TestUnknownAssetIsNotFound(t *testing.T) {
 
 // The CSP forbids inline handlers, so neither the page nor the script may
 // carry one; the script generates attributes that must not be handlers either.
-var inlineHandler = regexp.MustCompile(`\son[a-z]+\s*=\s*\?["']`)
+var inlineHandler = regexp.MustCompile(`(?i)\son[a-z]+\s*=\s*\\?["']`)
+
+// The guard must catch real handlers, or it proves nothing about the files.
+func TestInlineHandlerGuardMatchesHandlers(t *testing.T) {
+	for _, sample := range []string{
+		`<button onclick="x">`,
+		`<a onclick='x'>`,
+		`b.innerHTML = "<i onerror=\"x\">"`,
+	} {
+		if !inlineHandler.MatchString(sample) {
+			t.Errorf("guard missed %q", sample)
+		}
+	}
+	if inlineHandler.MatchString(`<p class="online">x</p>`) {
+		t.Error("guard flagged a plain attribute value")
+	}
+}
 
 func TestNoInlineEventHandlers(t *testing.T) {
 	_, page := get(t, webMux(), "/")
