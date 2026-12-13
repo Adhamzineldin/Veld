@@ -113,3 +113,19 @@ func TestLimitsFor(t *testing.T) {
 		}
 	}
 }
+
+// A short secret is refused with a message that names the real settings.
+func TestNewNamesTheSecretSettingsOnAShortSecret(t *testing.T) {
+	_, err := New(Config{JWTSecret: "short"})
+	if err == nil {
+		t.Fatal("accepted a short secret")
+	}
+	for _, want := range []string{"--secret", "VELD_SECRET", `"secret"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("message %q does not name %s", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "JWT_SECRET") {
+		t.Fatalf("message still names JWT_SECRET: %q", err)
+	}
+}

@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -84,7 +85,7 @@ type Server struct {
 // New creates and initialises a Server.
 func New(cfg Config) (*Server, error) {
 	if cfg.JWTSecret == "" || len(cfg.JWTSecret) < 16 {
-		return nil, fmt.Errorf("JWT_SECRET must be at least 16 characters")
+		return nil, errors.New("the secret must be at least 16 characters (--secret, VELD_SECRET or \"secret\" in registry.config.json)")
 	}
 	lim, err := withDefaultLimits(cfg.Limits)
 	if err != nil {
