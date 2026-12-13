@@ -38,3 +38,11 @@ func TestWithDefaultLimitsRefusesValuesAboveTheCap(t *testing.T) {
 		t.Fatalf("limits at the cap must be kept: got %+v, %v", got, err)
 	}
 }
+
+// A negative organization quota is refused before the database is opened.
+func TestNewRefusesANegativeOrgQuota(t *testing.T) {
+	_, err := New(Config{JWTSecret: "0123456789abcdef", OrgQuotaBytes: -1})
+	if err == nil {
+		t.Fatal("a negative organization quota must be refused")
+	}
+}
