@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server"
@@ -220,5 +221,30 @@ func TestServeConfigRejectsBadValues(t *testing.T) {
 				t.Fatalf("%s=%q accepted", env, bad)
 			}
 		})
+	}
+}
+
+// The Compose stack passes every environment variable the registry reads
+// (VELD_ADDR is set by the image), and no longer claims the registration mode
+// is not enforced.
+func TestComposePassesEveryRegistrySetting(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose := string(raw)
+	for _, name := range allEnv {
+		if name == "VELD_ADDR" {
+			continue
+		}
+		if !strings.Contains(compose, "      "+name+": ") {
+			t.Errorf("deploy/docker-compose.yml does not pass %s to the registry", name)
+		}
+	}
+	if !strings.Contains(compose, "TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.30.10.10/32}") {
+		t.Error("Compose does not mark the Caddy container as the trusted proxy")
+	}
+	if strings.Contains(strings.ToLower(compose), "not enforced") {
+		t.Error("Compose still says a setting is not enforced")
 	}
 }

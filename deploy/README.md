@@ -27,14 +27,13 @@ The scripts need bash, curl, tar and sha256sum (Git Bash on Windows works).
    docker compose ps          # registry should show "healthy" after about 30 s
    ```
 4. Create the first account. The operator command is the way in, and it works whatever
-   `REGISTRATION_MODE` says. The password is read from stdin, never from the command line.
-   **Caveat:** the server does not read `REGISTRATION_MODE` yet (see Open items). Until the
-   registration release, the sign-up API accepts new accounts from anyone who can reach the site.
+   `REGISTRATION_MODE` says (closed is the default, so sign-up is refused until you change it). The
+   password is read from stdin, never from the command line.
    ```bash
    printf '%s' "$ADMIN_PASSWORD" | docker compose exec -T registry \
      veld-registry admin create-user --email you@example.com --username admin
    ```
-   The new account is not email-verified. (The command does not verify it.)
+   The new account is created as email-verified.
 5. Check the site: `curl -s https://registry.example.com/readyz` prints `{"status":"ready"}`.
 
 Probes: `GET /healthz` says the process is up. `GET /readyz` checks the database and
@@ -52,11 +51,10 @@ The image's healthcheck probes the port in `VELD_ADDR` only. Set the listen addr
    docker compose exec -T registry veld-registry verify
    ```
    `verify` never migrates: if the schema is not up to date it fails, so run it after the start.
-3. **Registration: the intended default is closed, but this release does not enforce it.**
-   `.env.example` and Compose set `REGISTRATION_MODE=closed`, which is the target: new accounts
-   would then come from `admin create-user`, not from sign-up. The server does not read the
-   setting yet, so sign-up stays open after this upgrade. Do not announce a closed registry until
-   the registration release lands (see Open items).
+3. **Registration is closed by default.** `REGISTRATION_MODE` is read by the registry: `closed`
+   (the default) refuses sign-up and accounts come from `admin create-user`, `open` lets anyone
+   sign up, `domain` lets only addresses at `REGISTRATION_DOMAINS` sign up. An existing registry
+   that was open closes sign-up on this upgrade unless `.env` sets `REGISTRATION_MODE=open`.
 4. A registry upgrade does not change the stored tarballs; `verify` should report zero problems.
 
 ## Backup
@@ -162,13 +160,9 @@ table with the output of a logged drill before relying on it.
 Restore time grows with the size of the dump and of `packages.tar`. Re-measure on the real host
 and update this table after the first real restore.
 
-## Open items
+## Settings in .env
 
-- `REGISTRATION_MODE` (values `closed` (default), `open`, `domain`) and `REGISTRATION_DOMAINS`
-  (required in `domain` mode: the email domains allowed to sign up) are written into the stack
-  now. The registry does not read them yet, so the sign-up API accepts any sign-up whatever `.env`
-  says. Until the registration release, treat `closed` as the target, not the enforced state.
-- `TRUSTED_PROXIES` is passed to the registry now. The registry reads it once the proxy-aware
-  rate limiting lands; until then the registry ignores `X-Forwarded-For`.
-- Admin-created accounts start unverified, as `CreateUser` has always done. Whether they count as
-  verified is an open default; see the team decision list.
+Every setting of the registry is passed through `docker-compose.yml`; the names, defaults and
+meaning are in `.env.example` and in `registry/README.md`. `TRUSTED_PROXIES` defaults to the Caddy
+container's fixed address, so the registry reads the client address from the `X-Forwarded-For`
+header that Caddy sets and from nobody else.
