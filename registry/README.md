@@ -17,7 +17,8 @@ description = "optional"
 ```
 
 It also enforces size limits (5 MB upload, 20 MB unpacked, 1,000 files; see the table below), rejects non-regular
-entries and unsafe paths, and checks the publisher is an owner or admin of the org.
+entries and unsafe paths, and checks the publisher is an owner or admin of the org. When SMTP is
+configured, publishing also needs a verified email address (403 until verified).
 
 ## Configuration
 

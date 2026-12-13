@@ -21,6 +21,9 @@ type PackageHandler struct {
 	DB      *db.DB
 	Storage storage.Backend
 	Limits  Limits // what one upload may be; see DefaultLimits
+	// RequireVerifiedEmail refuses publishing by an unverified user. It is
+	// set only when email is configured: without email there is no way to verify.
+	RequireVerifiedEmail bool
 }
 
 // ListPackages handles GET /api/v1/packages
@@ -86,6 +89,10 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 	}
 	if !serverauth.TokenHasScope(r, serverauth.ScopeWrite) {
 		jsonError(w, "token missing 'write' scope", http.StatusForbidden)
+		return
+	}
+	if h.RequireVerifiedEmail && !u.EmailVerified {
+		jsonError(w, "verify your email before publishing", http.StatusForbidden)
 		return
 	}
 

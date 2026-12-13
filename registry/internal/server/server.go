@@ -128,7 +128,12 @@ func (s *Server) Close() { s.db.Close() }
 func (s *Server) registerRoutes() {
 	authH := &handlers.AuthHandler{DB: s.db, JWTSecret: s.cfg.JWTSecret, Email: s.cfg.Email, BaseURL: s.cfg.BaseURL}
 	orgH := &handlers.OrgHandler{DB: s.db}
-	pkgH := &handlers.PackageHandler{DB: s.db, Storage: s.store, Limits: s.cfg.Limits}
+	pkgH := &handlers.PackageHandler{
+		DB:                   s.db,
+		Storage:              s.store,
+		Limits:               s.cfg.Limits,
+		RequireVerifiedEmail: s.cfg.Email.Enabled(),
+	}
 	webH := &handlers.WebHandler{}
 
 	// ── Authorization matrix ────────────────────────────────────────────────
