@@ -80,6 +80,7 @@ func ValidatePackage(org, name, version string, tarball io.Reader) (*PackageMani
 
 	var manifest *PackageManifest
 	sums := map[string]string{}
+	seen := map[string]bool{}
 	entries := 0
 	var total int64
 	for {
@@ -103,6 +104,12 @@ func ValidatePackage(org, name, version string, tarball io.Reader) (*PackageMani
 		if err := checkEntryName(hdr.Name); err != nil {
 			return nil, err
 		}
+		// A repeated name is ambiguous: an extractor may keep either copy, so
+		// the digest checked here could differ from the bytes a client installs.
+		if seen[hdr.Name] {
+			return nil, fmt.Errorf("tarball lists %q more than once", hdr.Name)
+		}
+		seen[hdr.Name] = true
 		h := sha256.New()
 		isManifest := hdr.Name == manifestFileName
 		if isManifest {
