@@ -17,7 +17,7 @@ func (h *PackageHandler) YankVersion(w http.ResponseWriter, r *http.Request) {
 	h.changeYank(w, r, true)
 }
 
-// UnyankVersion handles POST /api/v1/packages/{org}/{name}/{version}/unyank.
+// UnyankVersion handles DELETE /api/v1/packages/{org}/{name}/{version}/yank.
 func (h *PackageHandler) UnyankVersion(w http.ResponseWriter, r *http.Request) {
 	h.changeYank(w, r, false)
 }

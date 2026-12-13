@@ -530,13 +530,19 @@ func (h *PackageHandler) managedPackage(w http.ResponseWriter, r *http.Request, 
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return nil, false
 	}
-	if m == nil || !serverauth.Role(m.Role).AtLeast(minRole) {
-		jsonError(w, forbidden, http.StatusForbidden)
-		return nil, false
-	}
 	pkg, err := h.DB.GetPackage(org.ID, r.PathValue("name"))
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
+		return nil, false
+	}
+	// A private package is invisible to someone outside its organization:
+	// 404, never the 403 that would confirm it exists.
+	if m == nil && pkg != nil && pkg.Visibility == "private" {
+		jsonError(w, "not found", http.StatusNotFound)
+		return nil, false
+	}
+	if m == nil || !serverauth.Role(m.Role).AtLeast(minRole) {
+		jsonError(w, forbidden, http.StatusForbidden)
 		return nil, false
 	}
 	if pkg == nil {
