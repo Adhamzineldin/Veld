@@ -53,17 +53,12 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 	// A friendly answer for a taken name; the case-insensitive unique indexes
 	// decide a race between two registrations.
-	if taken, err := h.DB.GetUserByEmail(emailAddr); err != nil {
+	taken, err := h.nameTaken(emailAddr, username)
+	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
-		return
-	} else if taken != nil {
-		jsonError(w, "email or username already taken", http.StatusConflict)
 		return
 	}
-	if taken, err := h.DB.GetUserByUsername(username); err != nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
-		return
-	} else if taken != nil {
+	if taken {
 		jsonError(w, "email or username already taken", http.StatusConflict)
 		return
 	}
@@ -90,13 +85,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Send verification email asynchronously (non-blocking)
-	if h.Email.Enabled() {
-		log.Printf("[email] register: dispatching verification email for new user %s (%s)", u.Username, u.Email)
-		go h.sendVerificationEmail(u)
-	} else {
-		log.Printf("[email] register: SMTP not configured — skipping verification email for %s", u.Email)
-	}
+	h.sendVerificationIfConfigured(u)
 
 	jwt, err := h.startSession(w, r, u)
 	if err != nil {
@@ -649,4 +638,30 @@ func passwordMatches(u *models.User, password string) bool {
 		return false
 	}
 	return bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) == nil
+}
+
+// nameTaken reports whether the email address or the username already belongs
+// to an account. The unique indexes still decide a race between two sign-ups.
+func (h *AuthHandler) nameTaken(emailAddr, username string) (bool, error) {
+	byEmail, err := h.DB.GetUserByEmail(emailAddr)
+	if err != nil {
+		return false, err
+	}
+	if byEmail != nil {
+		return true, nil
+	}
+	byName, err := h.DB.GetUserByUsername(username)
+	return byName != nil, err
+}
+
+// sendVerificationIfConfigured emails the verification link to a new account
+// when SMTP is set up, without blocking the sign-up. The log names the account
+// by ID, never by address.
+func (h *AuthHandler) sendVerificationIfConfigured(u *models.User) {
+	if !h.Email.Enabled() {
+		log.Printf("[email] register: SMTP not configured, no verification email for user %s", u.ID)
+		return
+	}
+	log.Printf("[email] register: dispatching verification email for user %s", u.ID)
+	go h.sendVerificationEmail(u)
 }
