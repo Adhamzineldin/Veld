@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
-	"strings"
 	"time"
 )
 
@@ -113,7 +112,7 @@ func writePanicResponse(w http.ResponseWriter, id string, r *http.Request) {
 		h.Del(k)
 	}
 	h.Set("Content-Type", "application/json")
-	if strings.HasPrefix(r.URL.Path, "/api/") {
+	if isAPIPath(r.URL.Path) {
 		h.Set("Cache-Control", "no-store")
 	}
 	w.WriteHeader(http.StatusInternalServerError)

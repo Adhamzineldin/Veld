@@ -5,12 +5,13 @@ import (
 	"strings"
 )
 
-// apiNoStore marks every /api/ answer "Cache-Control: no-store", so no cache
-// keeps a session-bound or permission-bound answer. A successful package
-// download keeps the headers its handler sets; its errors are still no-store.
+// apiNoStore marks every API answer ("/api" and "/api/...") "Cache-Control:
+// no-store", so no cache keeps a session-bound or permission-bound answer. A
+// successful package download keeps the headers its handler sets; its errors
+// are still no-store.
 func apiNoStore(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, apiPrefix) {
+		if !isAPIPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}

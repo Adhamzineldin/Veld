@@ -81,7 +81,7 @@ only (API tokens get 403); **read/write/delete/admin** is an API token with that
 holds every scope). Org routes also check the caller's role in the org, and an org-bound token only
 works on its own org. A refused request is 401 (no or bad credential), 403 (role or scope too low)
 or 404 (hidden or missing). Rate-limited routes answer 429 with `Retry-After`.
-An unknown path under `/api/` answers JSON 404, and a known path with the wrong method answers JSON 405
+`/api` itself and an unknown path under `/api/` answer JSON 404, and a known path with the wrong method answers JSON 405
 with an `Allow` header. A request that crashes inside the server answers JSON 500 with `error` and
 `request_id` (the same ID is in the log line). Every `/api/` answer carries `Cache-Control: no-store`
 except a successful package download, which keeps its own caching. `GET /stats` counts public packages

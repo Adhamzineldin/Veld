@@ -23,7 +23,7 @@ func testAPIServer() *Server {
 		w.Header().Set("Cache-Control", "public, max-age=60")
 		_, _ = w.Write([]byte("tarball"))
 	})
-	s.registerAPIFallback(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<html>ui</html>")) })
+	s.registerAPIFallback()
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte("<html>ui</html>"))
@@ -65,7 +65,7 @@ func TestWrongMethodOnAPIPathAnswersJSON405WithAllow(t *testing.T) {
 
 func TestNonAPIPathsStillServeTheWebUI(t *testing.T) {
 	s := testAPIServer()
-	for _, p := range []string{"/", "/packages/acme/lib", "/api", "/apix/v1"} {
+	for _, p := range []string{"/", "/packages/acme/lib", "/apix/v1", "/apifoo"} {
 		rec := doReq(s, http.MethodGet, p)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "ui") {
 			t.Errorf("%s: %d %q", p, rec.Code, rec.Body.String())
@@ -73,5 +73,24 @@ func TestNonAPIPathsStillServeTheWebUI(t *testing.T) {
 		if rec.Header().Get("Cache-Control") == "no-store" {
 			t.Errorf("%s: web page got no-store", p)
 		}
+	}
+}
+
+func TestBareAPIPathAnswersJSON404NoStore(t *testing.T) {
+	s := testAPIServer()
+	for _, m := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
+		rec := doReq(s, m, "/api")
+		if rec.Code != http.StatusNotFound || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
+			t.Errorf("%s /api: %d %q, want JSON 404", m, rec.Code, rec.Header().Get("Content-Type"))
+		}
+		if rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s /api: Cache-Control %q, want no-store", m, rec.Header().Get("Cache-Control"))
+		}
+		if loc := rec.Header().Get("Location"); loc != "" {
+			t.Errorf("%s /api: redirected to %q", m, loc)
+		}
+	}
+	if rec := doReq(s, http.MethodGet, "/api?x=1"); rec.Code != http.StatusNotFound {
+		t.Errorf("/api?x=1: %d, want 404", rec.Code)
 	}
 }
