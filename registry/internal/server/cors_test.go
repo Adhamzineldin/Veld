@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -140,5 +141,29 @@ func TestIPv6DefaultPortKeepsBrackets(t *testing.T) {
 	h := corsServer(t, "https://[::1]:443")
 	if got := doCORS(h, http.MethodGet, "https://[::1]").Header().Get("Access-Control-Allow-Origin"); got != "https://[::1]" {
 		t.Errorf("IPv6 origin: ACAO = %q, want https://[::1]", got)
+	}
+}
+
+// The browser UI changes organizations and packages with PATCH, so an allowed
+// origin's preflight must list it, and a cross-origin page must be allowed to
+// read Retry-After (on a 429) and X-Request-ID.
+func TestAllowedOriginMayUsePatchAndReadRetryAfterAndRequestID(t *testing.T) {
+	h := corsServer(t, "https://ui.example.com")
+	rec := doCORS(h, http.MethodOptions, "https://ui.example.com")
+	methods := rec.Header().Get("Access-Control-Allow-Methods")
+	for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
+		if !strings.Contains(","+methods+",", ","+m+",") {
+			t.Errorf("Allow-Methods %q lacks %s", methods, m)
+		}
+	}
+	exposed := rec.Header().Get("Access-Control-Expose-Headers")
+	for _, name := range []string{"Retry-After", "X-Request-ID"} {
+		if !strings.Contains(exposed, name) {
+			t.Errorf("Expose-Headers %q lacks %s", exposed, name)
+		}
+	}
+	other := doCORS(h, http.MethodOptions, "https://evil.example")
+	if got := other.Header().Get("Access-Control-Expose-Headers"); got != "" {
+		t.Errorf("a disallowed origin got Expose-Headers %q", got)
 	}
 }

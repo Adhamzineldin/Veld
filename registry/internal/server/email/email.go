@@ -271,3 +271,35 @@ func redactRecipient(err error, to string) error {
 func smtpFailure(step string, err error, to string) {
 	log.Printf("[smtp] ERROR %s: %v", step, redactRecipient(err, to))
 }
+
+// DeprecationEmail tells the owner of an organization that a version one of
+// its packages depends on was deprecated. dependents names the owner's own
+// packages that are affected; more counts the ones left out of the list.
+func DeprecationEmail(username, pkg string, versions []string, message, sunset string, dependents []string, more int) string {
+	var deps strings.Builder
+	for _, d := range dependents {
+		fmt.Fprintf(&deps, "<li>%s</li>", html.EscapeString(d))
+	}
+	if more > 0 {
+		fmt.Fprintf(&deps, "<li>and %d more</li>", more)
+	}
+	sunsetLine := ""
+	if sunset != "" {
+		sunsetLine = fmt.Sprintf(`<p style="color:#8b949e;margin:0 0 16px">Planned end date: %s</p>`, html.EscapeString(sunset))
+	}
+	return fmt.Sprintf(`<!DOCTYPE html>
+<html>
+<body style="font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;padding:40px 20px;margin:0">
+  <div style="max-width:480px;margin:0 auto;background:#161b22;border:1px solid #30363d;border-radius:12px;padding:32px">
+    <div style="font-size:24px;font-weight:800;color:#6366f1;margin-bottom:8px">⬡ Veld Registry</div>
+    <h2 style="margin:0 0 16px;font-size:18px">%s was deprecated</h2>
+    <p style="color:#8b949e;margin:0 0 16px">Hi %s, version(s) %s of %s, which your organization depends on, were deprecated.</p>
+    <p style="color:#e6edf3;margin:0 0 16px">%s</p>
+    %s
+    <p style="color:#8b949e;margin:0 0 8px">Affected packages of yours:</p>
+    <ul style="color:#8b949e;margin:0">%s</ul>
+  </div>
+</body>
+</html>`, html.EscapeString(pkg), html.EscapeString(username), html.EscapeString(strings.Join(versions, ", ")),
+		html.EscapeString(pkg), html.EscapeString(message), sunsetLine, deps.String())
+}

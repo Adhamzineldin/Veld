@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server/servertest"
@@ -141,5 +142,45 @@ func TestChildTokensDieWithTheirParent(t *testing.T) {
 	r, err = f.env.Do(http.MethodGet, "/api/v1/auth/me", f.child, nil)
 	if err != nil || r.Status != http.StatusUnauthorized {
 		t.Fatalf("child token after its parent was deleted: status %d, err %v, want 401", r.Status, err)
+	}
+}
+
+// The lifetime rule is exact: a child that expires no later than its parent is
+// made, one that asks for no expiry is given the parent's, and only a later one
+// is refused, with the lifetime named as the reason (not scope or org).
+func TestAdminTokenChildLifetimeRuleHasBothSides(t *testing.T) {
+	f := newTokenFixture(t)
+	short, shortID := f.env.CreateAPIToken(f.session.Token, map[string]any{
+		"name": "short-admin", "scopes": []string{"admin"}, "expires_days": 2,
+	})
+
+	_, withinID := f.env.CreateAPIToken(short, map[string]any{"name": "within", "scopes": []string{"read"}, "expires_days": 1})
+	_, noExpiryID := f.env.CreateAPIToken(short, map[string]any{"name": "no-expiry", "scopes": []string{"read"}})
+	var parentExp, withinExp, noExpiryExp *string
+	for id, dst := range map[string]**string{shortID: nil, withinID: &withinExp, noExpiryID: &noExpiryExp} {
+		var s *string
+		if err := f.env.DB().QueryRow(`SELECT to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') FROM tokens WHERE id=$1`, id).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		if dst == nil {
+			parentExp = s
+		} else {
+			*dst = s
+		}
+	}
+	if withinExp == nil || parentExp == nil || *withinExp >= *parentExp {
+		t.Fatalf("child within the parent's lifetime: expires %v, parent %v", withinExp, parentExp)
+	}
+	if noExpiryExp == nil || *noExpiryExp != *parentExp {
+		t.Fatalf("child with no expiry: expires %v, want the parent's %v", noExpiryExp, parentExp)
+	}
+
+	r, err := f.env.Do(http.MethodPost, "/api/v1/tokens", short,
+		map[string]any{"name": "too-long", "scopes": []string{"read"}, "expires_days": 30})
+	if err != nil || r.Status != http.StatusForbidden {
+		t.Fatalf("child outliving its parent: status %d, err %v, want 403", r.Status, err)
+	}
+	if !strings.Contains(string(r.Body), "expires after") {
+		t.Fatalf("403 body %s does not name the lifetime as the reason", r.Body)
 	}
 }

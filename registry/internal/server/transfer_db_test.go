@@ -71,8 +71,10 @@ func TestOwnerTransfersToAMember(t *testing.T) {
 	rows := orgAudit(t, e, "acme")
 	last := rows[len(rows)-1]
 	wantRow(t, last, "org.transfer", "alice", "carol")
-	if last.Detail["previous_role"] != "member" {
-		t.Fatalf("transfer detail = %v", last.Detail)
+	for key, want := range map[string]string{"previous_role": "member", "actor_previous_role": "owner", "actor_new_role": "admin", "target_new_role": "owner"} {
+		if last.Detail[key] != want {
+			t.Fatalf("transfer detail %s = %v, want %q (detail %v)", key, last.Detail[key], want, last.Detail)
+		}
 	}
 }
 

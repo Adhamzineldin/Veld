@@ -11,11 +11,13 @@ import (
 	"log"
 	"mime/multipart"
 	"net/http"
+	"strings"
 	"time"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/blobs"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/db"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/email"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
 )
 
@@ -30,6 +32,9 @@ type PackageHandler struct {
 	// OrgQuotaBytes caps the tarball bytes one organization may hold; 0 means no quota.
 	OrgQuotaBytes int64
 	Throttle      *Throttle
+	// Email is the SMTP setting used for deprecation notices to dependents' owners;
+	// when it is not enabled no notice is sent.
+	Email email.Config
 	// EnforceVersionCheck refuses a publish whose breaking change has no major
 	// version bump. Off, such a publish is stored and reported with a warning.
 	EnforceVersionCheck bool
@@ -111,7 +116,7 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	pkg, ok := h.preparePackage(w, org, u, manifest, uploaded)
+	pkg, isNew, ok := h.preparePackage(w, org, u, manifest, uploaded)
 	if !ok {
 		return
 	}
@@ -125,7 +130,7 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 	audit := db.AuditEntry{ActorID: u.ID, OrgID: org.ID, IP: clientIP(r),
 		Target: fmt.Sprintf("@%s/%s@%s", org.Name, pkg.Name, manifest.Version)}
 	pv, err := h.commitVersion(file, publishCommit{
-		Org: org, Pkg: pkg, Manifest: manifest, Validated: validated,
+		Org: org, Pkg: pkg, NewPackage: isNew, Manifest: manifest, Validated: validated,
 		Outcome: outcome, PublisherID: u.ID, Audit: audit,
 	})
 	if err != nil {
@@ -203,29 +208,30 @@ func publishOrg(w http.ResponseWriter, r *http.Request, database *db.DB, u *mode
 	return org, true
 }
 
-// preparePackage returns the package the version goes into, creating it on the
-// first publish. It refuses a version that already exists (409) before the
-// quota check (403), and the quota before anything is created.
-func (h *PackageHandler) preparePackage(w http.ResponseWriter, org *models.Org, u *models.User, manifest *models.PublishRequest, uploaded int64) (*models.Package, bool) {
+// preparePackage returns the package the version goes into. On a first publish
+// it returns a package that is not stored yet (isNew): the row is written in the
+// publish transaction, so a failed publish leaves no empty package. It refuses a
+// version that already exists (409) before the quota check (403).
+func (h *PackageHandler) preparePackage(w http.ResponseWriter, org *models.Org, u *models.User, manifest *models.PublishRequest, uploaded int64) (*models.Package, bool, bool) {
 	pkg, err := h.DB.GetPackage(org.ID, manifest.PkgName)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
-		return nil, false
+		return nil, false, false
 	}
 	if pkg != nil && refuseExistingVersion(w, h.DB, pkg.ID, manifest.Version) {
-		return nil, false
+		return nil, false, false
 	}
 
 	// Refuse before anything is stored when the upload cannot fit; the insert
 	// below repeats the check under a lock, which is the one that decides.
 	if err := h.checkQuota(org.ID, uploaded); err != nil {
 		writeQuotaError(w, err)
-		return nil, false
+		return nil, false, false
 	}
 	if pkg == nil {
-		return h.createPackage(w, org, u, manifest.PkgName)
+		return newPackage(org, u, manifest.PkgName), true, true
 	}
-	return pkg, true
+	return pkg, false, true
 }
 
 // checkUpload measures the tarball against the upload limit, validates it, and
@@ -257,10 +263,11 @@ func (h *PackageHandler) checkUpload(w http.ResponseWriter, file io.ReadSeeker, 
 	return uploaded, validated, true
 }
 
-// createPackage creates the package record on its first publish. A concurrent
-// first publish may have created it already, in which case that row is used.
-func (h *PackageHandler) createPackage(w http.ResponseWriter, org *models.Org, u *models.User, name string) (*models.Package, bool) {
-	pkg := &models.Package{
+// newPackage builds the record of a package on its first publish. It is stored by
+// the publish transaction (CreatePackageAndVersionWithinQuotaTx), which uses an
+// existing row instead when a concurrent first publish committed it already.
+func newPackage(org *models.Org, u *models.User, name string) *models.Package {
+	return &models.Package{
 		ID:         serverauth.GenerateID(),
 		OrgID:      org.ID,
 		OrgName:    org.Name,
@@ -269,20 +276,6 @@ func (h *PackageHandler) createPackage(w http.ResponseWriter, org *models.Org, u
 		CreatedBy:  u.ID,
 		CreatedAt:  time.Now().UTC(),
 	}
-	err := h.DB.CreatePackage(pkg)
-	if err == nil {
-		return pkg, true
-	}
-	if !db.IsUniqueViolation(err) {
-		jsonError(w, "server error", http.StatusInternalServerError)
-		return nil, false
-	}
-	existing, err := h.DB.GetPackage(org.ID, name)
-	if err != nil || existing == nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
-		return nil, false
-	}
-	return existing, true
 }
 
 // refuseExistingVersion answers 409 when the version is already published or
@@ -311,6 +304,7 @@ func refuseExistingVersion(w http.ResponseWriter, database *db.DB, pkgID, versio
 type publishCommit struct {
 	Org         *models.Org
 	Pkg         *models.Package
+	NewPackage  bool // Pkg is not stored yet: the transaction creates it
 	Manifest    *models.PublishRequest
 	Validated   *PackageManifest
 	Outcome     checkOutcome
@@ -336,6 +330,9 @@ func (h *PackageHandler) commitVersion(file multipart.File, c publishCommit) (*m
 	if err != nil {
 		return nil, err
 	}
+	// The client's free-form manifest text is never stored or served: the version
+	// keeps only what the registry validated (the dependencies, set above).
+	manifest.Manifest = ""
 	manifestJSON, err := json.Marshal(manifest)
 	if err != nil {
 		return nil, err
@@ -358,6 +355,9 @@ func (h *PackageHandler) commitVersion(file multipart.File, c publishCommit) (*m
 	audit.Detail = map[string]any{"size": size, "sha256": sha}
 	err = h.Blobs.Commit(key, sha, func() (io.ReadCloser, error) { return rewind(file) },
 		func(tx *sql.Tx) error {
+			if c.NewPackage {
+				return h.DB.CreatePackageAndVersionWithinQuotaTx(tx, pkg, pv, org.ID, h.OrgQuotaBytes, audit)
+			}
 			return h.DB.CreatePackageVersionWithinQuotaTx(tx, pv, org.ID, h.OrgQuotaBytes, audit)
 		})
 	if db.IsUniqueViolation(err) {
@@ -476,7 +476,12 @@ func (h *PackageHandler) Download(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// DeprecateVersion handles POST /api/v1/packages/{org}/{name}/{version}/deprecate
+// DeprecateVersion handles POST /api/v1/packages/{org}/{name}/{version}/deprecate.
+// The message is trimmed and at most 500 characters. A message sets the
+// deprecation; an empty (or blank) message clears it, together with its sunset.
+// Clearing a version that is not deprecated changes and records nothing, and the
+// answer says so. This is the only way to undo a deprecation: the range route
+// refuses an empty message.
 func (h *PackageHandler) DeprecateVersion(w http.ResponseWriter, r *http.Request) {
 	pkg, ok := h.managedPackage(w, r, serverauth.RoleAdmin, "forbidden")
 	if !ok {
@@ -489,6 +494,11 @@ func (h *PackageHandler) DeprecateVersion(w http.ResponseWriter, r *http.Request
 		jsonError(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
+	message := strings.TrimSpace(body.Message)
+	if len(message) > maxDeprecationMessage {
+		jsonError(w, "a deprecation message is at most 500 characters", http.StatusBadRequest)
+		return
+	}
 	ver, err := h.DB.GetPackageVersion(pkg.ID, r.PathValue("version"))
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
@@ -498,11 +508,20 @@ func (h *PackageHandler) DeprecateVersion(w http.ResponseWriter, r *http.Request
 		jsonError(w, "version not found", http.StatusNotFound)
 		return
 	}
-	if err := h.DB.DeprecatePackageVersion(pkg.ID, ver.Version, body.Message,
-		versionAudit(r, pkg, ver.Version, map[string]any{"message": body.Message})); err != nil {
+	if message == "" && ver.Deprecated == "" {
+		jsonOK(w, map[string]string{"message": "version is not deprecated; nothing to clear"})
+		return
+	}
+	if err := h.DB.DeprecatePackageVersion(pkg.ID, ver.Version, message,
+		versionAudit(r, pkg, ver.Version, map[string]any{"message": message})); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
+	if message == "" {
+		jsonOK(w, map[string]string{"message": "deprecation cleared"})
+		return
+	}
+	h.notifyDeprecation(pkg, []string{ver.Version}, message, ver.SunsetAt)
 	jsonOK(w, map[string]string{"message": "deprecated"})
 }
 

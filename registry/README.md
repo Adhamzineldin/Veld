@@ -43,7 +43,7 @@ See `registry.config.example.json`.
 | Refuse a breaking change without a major bump | | `VERSION_CHECK_ENFORCE` | `version_check_enforce` | `false` (warn only) |
 | Rate limits (per minute, hour or 15 minutes, see the example config) | | `RATE_LOGIN_PER_IP`, `RATE_LOGIN_FAILURES`, `RATE_REGISTER_PER_IP`, `RATE_2FA_FAILURES`, `RATE_TOKENS_PER_ACCOUNT`, `RATE_PUBLISH_PER_TOKEN` | `rate_limits.*` | 10, 5, 5, 5, 20, 30 |
 
-`--config path` selects a config file; otherwise `registry.config.json` in the working directory is used.
+The schema is created automatically on first start. A rate limit must be a positive whole number in an environment variable, and zero (use the default) or positive in the config file; a negative file value stops start-up with an error.
 The schema is created automatically on first start.
 
 ## Running with PostgreSQL
@@ -117,7 +117,7 @@ or 404 (hidden or missing). Rate-limited routes answer 429 with `Retry-After`.
 | `POST /packages/{org}/{name}/deployments` | write, owner or admin | Record `environment` and `version`. Audited. |
 | `GET /packages/{org}/{name}/{version}/download` | public | The tarball. Sends `Deprecation`, `Sunset`, `Link` and `X-Veld-Latest` headers where they apply. A yanked version still downloads. |
 | `POST /packages/{org}/{name}/deprecate` | write, owner or admin | Deprecate every live version in a `range` (`message`, optional `sunset`). One audit row per changed version. |
-| `POST /packages/{org}/{name}/{version}/deprecate` | write, owner or admin | Deprecate one version; an empty `message` clears it. Audited. |
+| `POST /packages/{org}/{name}/{version}/deprecate` | write, owner or admin | Deprecate one version; an empty or blank `message` clears it (answer says so; clearing nothing is not audited). Audited. |
 | `POST /packages/{org}/{name}/{version}/yank` | write, owner or admin | Yank with a required `reason`. 409 when already yanked. Audited. |
 | `DELETE /packages/{org}/{name}/{version}/yank` | write, owner or admin | Restore a yanked version. 409 when not yanked. Audited. |
 | `DELETE /packages/{org}/{name}/{version}` | delete, owner | Unpublish a version (the number is never reused: a later publish of it answers 409; its download answers 410). Audited. |
@@ -139,7 +139,8 @@ itself and inline, images from itself and `data:`, no framing), `X-Content-Type-
 `https://` URL, so a plain-HTTP development server is not pinned to HTTPS.
 
 CORS: only the registry's own origin is allowed by default. `CORS_ALLOWED_ORIGINS` adds exact
-origins (`https://host[:port]`; wildcards are rejected at start-up).
+origins (`https://host[:port]`; wildcards are rejected at start-up). An allowed origin may use GET, POST,
+PUT, PATCH, DELETE and OPTIONS and may read the `Retry-After` and `X-Request-ID` response headers.
 
 ## Sessions and accounts
 
@@ -159,7 +160,7 @@ updated or deleted and never hold a password, a password hash, a token or an ema
 |---|---|---|---|
 | `org.create` | org created | org name | |
 | `member.add`, `member.role`, `member.remove` | membership changes | username | `role`, `previous_role` |
-| `org.transfer` | ownership transferred | new owner's username | `previous_role` |
+| `org.transfer` | ownership transferred | new owner's username | `previous_role` (the new owner's), `actor_previous_role`, `actor_new_role`, `target_new_role` |
 | `org.default_visibility` | org default visibility changed | org name | `visibility`, `previous` |
 | `package.publish` | version published | `@org/name@version` | `size`, `sha256` |
 | `package.visibility` | package visibility changed | `@org/name` | `visibility`, `previous` |
@@ -178,11 +179,11 @@ the actor: `totp.enable`, `totp.disable`, `password.change` and `session.logout_
 The schema is created and migrated on start from numbered files in `internal/server/db/migrations`.
 Migrations are one-way, so back up first (`deploy/README.md`, Backup). A database that has
 tables but no migration ledger (one made by the last server before migrations) is adopted: the
-baseline `0001` is recorded as applied without being run, and only the newer files are applied. That
-is right for a database created by that last server. A database from an even older server that lacks
-`tokens.parent_token_id`, `package_versions.deleted_at` or the case-insensitive user indexes is not
-repaired by adoption; check those columns before upgrading such a database (a known gap that adoption
-does not close). After the upgrade:
+baseline `0001` is recorded as applied without being run, and `0002` then adds what that old schema
+lacks (`tokens.parent_token_id`, `package_versions.deleted_at` and the case-insensitive unique
+indexes on users), so an adopted database ends with the same schema as a fresh one. If two accounts
+differ only by letter case, `0002` stops start-up with a message and changes nothing; merge or
+rename them, then start again. After the upgrade:
 
 1. Start the server once so the schema is migrated, then run `veld-registry verify` (it never migrates).
 2. Registration is `closed` by default: an upgraded registry that let anyone sign up stops doing so
@@ -203,6 +204,7 @@ veld-registry admin create-user --email you@example.com --username admin < passw
 veld-registry verify --dsn "$VELD_DSN" --storage /data/packages
 veld-registry migrate-storage --dry-run --dsn "$VELD_DSN" --storage /data/packages
 veld-registry migrate-storage --dsn "$VELD_DSN" --storage /data/packages
+veld-registry admin seed-demo --yes-load-demo-data --dsn "$VELD_DSN" --storage /data/packages
 ```
 
 - `admin create-user` makes an account without the HTTP API, so it works while registration is
@@ -219,6 +221,17 @@ veld-registry migrate-storage --dsn "$VELD_DSN" --storage /data/packages
   real run applies pending schema migrations first, like the server. It is safe to run again (it
   finds only what is left) and exits 1 when any version is left. In the container:
   `docker compose exec -T registry veld-registry migrate-storage --dry-run`.
+- `admin seed-demo` loads demo data for the graduation demo, only when given `--yes-load-demo-data`;
+  without the flag it refuses and does nothing. The server never runs it at start-up. It creates three
+  accounts (`demo-owner`, `demo-dev`, `demo-partner`, e-mails `owner@demo.invalid`, `dev@demo.invalid`,
+  `partner@demo.invalid`, all with the password `demo-password-2024`), the organizations `demo-platform`
+  and `demo-partner`, the library `@demo-platform/common-types` (1.0.0, 1.1.0, 2.0.0), the services
+  `orders-service` and `payments-service` (1.0.0 and 1.1.0) and the partner's `storefront-service`,
+  with their dependencies and `consumes`. It deprecates `common-types` below 2.0.0, yanks
+  `payments-service` 1.0.0 and records deployments in `staging` and `production`. It works through
+  the registry's own HTTP API (on a loopback port, for the length of the command), so every rule
+  applies. Running it again keeps what exists and prints `already there` for it. The shared password
+  is public: use a throw-away registry, never a real one. It sends no e-mail.
 - Exit status: 0 on success and for `-h`, 2 for a bad command-line flag (as before), 1 for any other error.
 
 In the container: `docker compose exec -T registry veld-registry verify`.
@@ -269,11 +282,32 @@ the reason is required) yanks a version. `DELETE .../{version}/yank` (owner or a
 `POST /api/v1/packages/{org}/{name}/deprecate` (owner or admin) deprecates every live version
 in a range: `{"range": "<2.0.0", "message": "use 2.x", "sunset": "2027-06-01T00:00:00Z"}`.
 The range uses Cargo's syntax (`^1.2`, `~1.2.3`, `1.*`, `>=1, <2`). `message` is required;
-`sunset` is an optional RFC 3339 date. The response lists the versions it changed.
-`POST .../{version}/deprecate` still deprecates one version.
+`sunset` is an optional RFC 3339 date. An empty message is refused with 400: the range route only
+deprecates. The response lists the versions it changed.
+
+`POST .../{version}/deprecate` sets or clears one version: `{"message": "use 2.x"}` deprecates it
+(trimmed, at most 500 characters), and an empty or blank message clears the deprecation and its
+sunset. That is the only way to undo a deprecation. The answer says `deprecation cleared`, or
+`version is not deprecated; nothing to clear` (200, no audit row) when there was nothing to clear.
 
 Nothing is deprecated automatically. Publishing a new major version answers with a
 `suggestion` that gives the one command to deprecate the older majors.
+
+### Notice to dependents
+
+When e-mail is configured, a deprecation (one version or a range) sends one e-mail to the owners
+of each organization that has a live package version depending on a deprecated version, found
+through the dependents index. A dependency range that does not accept the deprecated version
+(`^2.0` against a deprecated 1.0.0) is not told; a range the registry cannot read is.
+
+- The deprecating organization itself is never mailed.
+- Only owners with a verified e-mail address are mailed.
+- A person who owns several affected organizations gets one e-mail for the deprecation.
+- The same versions with the same message are never mailed to a person twice (the table
+  `deprecation_notices` remembers them); a changed message is a new deprecation. A mail that
+  fails to send gives its claim back, so a repeat of the deprecation mails again.
+- Without SMTP settings nothing is sent and nothing is recorded. Clearing a deprecation sends nothing.
+- Mail goes out in the background; it never changes the answer to the deprecation request.
 
 - A deprecated version's download carries `Deprecation: true`, `Sunset` (when a sunset is set)
   and `Link: <...>; rel="successor-version"` (the newest stable version).

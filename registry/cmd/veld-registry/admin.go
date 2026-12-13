@@ -10,14 +10,21 @@ import (
 	"github.com/Adhamzineldin/Veld/registry/internal/server"
 )
 
-const adminUsage = "usage: veld-registry admin create-user --email ADDRESS --username NAME < password-file"
+const adminUsage = "usage: veld-registry admin create-user --email ADDRESS --username NAME < password-file, or: veld-registry admin seed-demo --yes-load-demo-data"
 
 // runAdmin dispatches the operator subcommands.
 func runAdmin(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	if len(args) == 0 || args[0] != "create-user" {
+	if len(args) == 0 {
 		return errors.New(adminUsage)
 	}
-	return createUser(args[1:], stdin, stdout, stderr)
+	switch args[0] {
+	case "create-user":
+		return createUser(args[1:], stdin, stdout, stderr)
+	case "seed-demo":
+		return seedDemo(args[1:], stdout, stderr)
+	default:
+		return errors.New(adminUsage)
+	}
 }
 
 // createUser makes an account without the HTTP API, so it works when

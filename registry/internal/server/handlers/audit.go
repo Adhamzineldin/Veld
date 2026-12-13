@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -9,14 +10,31 @@ import (
 	"strconv"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/clientip"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/db"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
 )
 
-// clientIP is the address a request came from, without the port. It is the
-// connection's peer address; forwarded headers are not trusted here, so an
-// audit row never records a client-supplied address.
+type clientAddrKey struct{}
+
+// WithClientAddress resolves each request's client address with res and keeps it
+// on the request context for clientIP, so audit rows record the same address the
+// rate limits use: the peer, or X-Forwarded-For when the peer is a trusted proxy.
+func WithClientAddress(res *clientip.Resolver, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), clientAddrKey{}, res.Client(r))
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// clientIP is the address a request came from, without the port: the address
+// WithClientAddress resolved, or the connection's peer when the request did not
+// pass through it. A forwarded header is never trusted on its own, so an audit
+// row never records a client-supplied address.
 func clientIP(r *http.Request) string {
+	if addr, ok := r.Context().Value(clientAddrKey{}).(string); ok && addr != "" {
+		return addr
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr

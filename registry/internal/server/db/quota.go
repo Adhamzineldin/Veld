@@ -52,8 +52,28 @@ func (d *DB) CreatePackageVersionWithinQuota(v *models.PackageVersion, orgID str
 // organization cannot both pass the check. The quota sums the size of every
 // live version, so two versions with identical bytes count twice.
 func (d *DB) CreatePackageVersionWithinQuotaTx(tx *sql.Tx, v *models.PackageVersion, orgID string, limit int64, ev AuditEntry) error {
+	return d.createVersionTx(tx, nil, v, orgID, limit, ev)
+}
+
+// CreatePackageAndVersionWithinQuotaTx is CreatePackageVersionWithinQuotaTx for a
+// first publish: the package row is created in the same transaction, after the
+// organization lock is held, so a publish that fails leaves no empty package and
+// a concurrent first publish of the same name never sees one that is about to
+// vanish. When the package already exists (another publish committed it first)
+// that row is used, and p.ID and v.PackageID are set to it.
+func (d *DB) CreatePackageAndVersionWithinQuotaTx(tx *sql.Tx, p *models.Package, v *models.PackageVersion, orgID string, limit int64, ev AuditEntry) error {
+	return d.createVersionTx(tx, p, v, orgID, limit, ev)
+}
+
+func (d *DB) createVersionTx(tx *sql.Tx, p *models.Package, v *models.PackageVersion, orgID string, limit int64, ev AuditEntry) error {
 	if _, err := tx.Exec(`SELECT 1 FROM orgs WHERE id = $1 FOR UPDATE`, orgID); err != nil {
 		return err
+	}
+	if p != nil {
+		if err := ensurePackage(tx, p); err != nil {
+			return err
+		}
+		v.PackageID = p.ID
 	}
 	if limit > 0 {
 		used, err := orgUsage(tx, orgID)
@@ -123,4 +143,20 @@ func orEmptyMap(m map[string]string) map[string]string {
 		return map[string]string{}
 	}
 	return m
+}
+
+// ensurePackage inserts p unless a package of that name already exists in its
+// organization, in which case p.ID becomes the existing row's id.
+func ensurePackage(tx *sql.Tx, p *models.Package) error {
+	res, err := tx.Exec(
+		`INSERT INTO packages(id,org_id,name,description,visibility,created_by,created_at)
+		 VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (org_id, name) DO NOTHING`,
+		p.ID, p.OrgID, p.Name, p.Description, p.Visibility, p.CreatedBy, p.CreatedAt)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 1 {
+		return err
+	}
+	return tx.QueryRow(`SELECT id FROM packages WHERE org_id = $1 AND name = $2`, p.OrgID, p.Name).Scan(&p.ID)
 }

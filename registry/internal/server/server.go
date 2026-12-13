@@ -201,6 +201,7 @@ func (s *Server) registerRoutes() {
 		Limits:               s.cfg.Limits,
 		RequireVerifiedEmail: s.cfg.Email.Enabled(),
 		OrgQuotaBytes:        s.cfg.OrgQuotaBytes,
+		Email:                s.cfg.Email,
 		Throttle:             s.throttle,
 		EnforceVersionCheck:  s.cfg.EnforceVersionCheck,
 	}
@@ -341,5 +342,9 @@ func withLimits(l requestLimits, next http.Handler) http.Handler {
 // Handler returns the server's complete HTTP handler, with the same CORS and
 // logging wrapping Start uses. It lets tests serve the registry in-process.
 func (s *Server) Handler() http.Handler {
-	return requestLog(s.reqLog, securityHeaders(isHTTPS(s.cfg.BaseURL), s.cors.wrap(s.mux)))
+	var inner http.Handler = s.mux
+	if s.throttle != nil {
+		inner = handlers.WithClientAddress(s.throttle.Clients, inner)
+	}
+	return requestLog(s.reqLog, securityHeaders(isHTTPS(s.cfg.BaseURL), s.cors.wrap(inner)))
 }

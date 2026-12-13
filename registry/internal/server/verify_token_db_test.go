@@ -19,26 +19,26 @@ import (
 	"github.com/Adhamzineldin/Veld/registry/internal/server/servertest"
 )
 
-// mailbox is a fake SMTP server that accepts every message and keeps its text.
-type mailbox struct {
+// tokenMailbox is a fake SMTP server that accepts every message and keeps its text.
+type tokenMailbox struct {
 	mu   sync.Mutex
 	mail []string
 }
 
-func (m *mailbox) messages() []string {
+func (m *tokenMailbox) messages() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]string(nil), m.mail...)
 }
 
-func startMailbox(t *testing.T) (*mailbox, email.Config) {
+func startMailbox(t *testing.T) (*tokenMailbox, email.Config) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	box := &mailbox{}
+	box := &tokenMailbox{}
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -52,7 +52,7 @@ func startMailbox(t *testing.T) (*mailbox, email.Config) {
 	return box, email.Config{Host: addr.IP.String(), Port: addr.Port, From: "noreply@veld.test"}
 }
 
-func (m *mailbox) serve(c net.Conn) {
+func (m *tokenMailbox) serve(c net.Conn) {
 	defer c.Close()
 	r := bufio.NewReader(c)
 	reply := func(line string) { _, _ = io.WriteString(c, line+"\r\n") }
@@ -81,7 +81,7 @@ func (m *mailbox) serve(c net.Conn) {
 	}
 }
 
-func (m *mailbox) readData(r *bufio.Reader) {
+func (m *tokenMailbox) readData(r *bufio.Reader) {
 	var sb strings.Builder
 	for {
 		line, err := r.ReadString('\n')
@@ -98,7 +98,7 @@ func (m *mailbox) readData(r *bufio.Reader) {
 var verifyLink = regexp.MustCompile(`token=([0-9a-f]{64})`)
 
 // lastToken waits for the n-th mail and returns the verification token in its link.
-func (m *mailbox) lastToken(t *testing.T, n int) string {
+func (m *tokenMailbox) lastToken(t *testing.T, n int) string {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -115,7 +115,7 @@ func (m *mailbox) lastToken(t *testing.T, n int) string {
 	return ""
 }
 
-func mailEnv(t *testing.T) (*servertest.Env, *mailbox) {
+func mailEnv(t *testing.T) (*servertest.Env, *tokenMailbox) {
 	t.Helper()
 	box, cfg := startMailbox(t)
 	e := servertest.Database(t)
