@@ -152,10 +152,20 @@ Registration answers reveal whether an email address or username is already take
 conflict). This is a known trade-off: the sign-up limit per address bounds probing, and the
 answer is what lets a person pick a free name.
 
-Registration mode `domain` checks only the address the person types. It does not prove ownership of
-that address. Without SMTP nothing verifies it, so anyone can register as `x@company.com`. With
-SMTP configured, an unverified account can still sign in and do everything except publish.
-Use `closed` (accounts created by an admin) when the sign-up must be trusted.
+Registration mode `domain` needs email set up (`SMTP_HOST` and `SMTP_FROM`); without it the
+server refuses to start, because the address must be proven. The sign-up checks the domain of the
+address the person types, and the account is **read-only until the address is verified**: it can sign
+in, read, resend the verification email, change its password and log out (also everywhere), but
+every other write (create an organization or a token, publish, change visibility, yank, add a
+member, set up two-factor, accept an invitation) answers 403 with "verify your email address first".
+The rule covers API tokens too. Modes `open` and `closed` are unchanged; an account made by an
+administrator (`admin create-user`) is verified already. Switching an existing registry to `domain`
+makes its unverified accounts read-only until they verify.
+
+A session cookie that has ended (expired, or ended by logout, `logout-all` or a password change) on a
+route where a login is optional is treated as a visitor who is not signed in, and the response clears
+the cookie (`Set-Cookie` with `Max-Age=0`, same attributes as logout). Routes that need a login still
+answer 401, and API tokens are not affected.
 
 ## Audit log
 

@@ -100,6 +100,9 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	cfg.Registration = reg
+	if reg.Mode == handlers.RegistrationDomain && !cfg.Email.Enabled() {
+		return nil, errors.New("registration mode domain needs email: set SMTP_HOST and SMTP_FROM (or the smtp section of the config file), so addresses can be verified")
+	}
 	throttle, err := newThrottle(cfg)
 	if err != nil {
 		return nil, err
@@ -280,6 +283,7 @@ func (s *Server) registerRoutes() {
 	for _, rt := range routes {
 		var h http.Handler = rt.handler
 		if rt.need != nil {
+			h = s.gateUnverified(rt.pattern, h)
 			h = authn.Require(*rt.need)(h)
 		}
 		s.mux.Handle(rt.pattern, withLimits(limitsFor(rt.pattern), h))
