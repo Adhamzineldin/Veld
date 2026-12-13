@@ -39,11 +39,12 @@ func (h *OrgHandler) CreateOrg(w http.ResponseWriter, r *http.Request) {
 	}
 
 	org := &models.Org{
-		ID:          serverauth.GenerateID(),
-		Name:        body.Name,
-		DisplayName: body.DisplayName,
-		Description: body.Description,
-		CreatedAt:   time.Now().UTC(),
+		ID:                serverauth.GenerateID(),
+		Name:              body.Name,
+		DisplayName:       body.DisplayName,
+		Description:       body.Description,
+		CreatedAt:         time.Now().UTC(),
+		DefaultVisibility: "public",
 	}
 	if err := h.DB.CreateOrgWithOwner(org, u.ID); err != nil {
 		if db.IsUniqueViolation(err) {

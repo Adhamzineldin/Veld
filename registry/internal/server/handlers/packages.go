@@ -185,7 +185,7 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 			OrgID:      org.ID,
 			OrgName:    org.Name,
 			Name:       manifest.PkgName,
-			Visibility: "public",
+			Visibility: org.DefaultVisibility,
 			CreatedBy:  u.ID,
 			CreatedAt:  time.Now().UTC(),
 		}

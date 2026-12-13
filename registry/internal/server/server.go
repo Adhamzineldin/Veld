@@ -199,6 +199,7 @@ func (s *Server) registerRoutes() {
 		{"GET /api/v1/orgs", &public, orgH.ListOrgs},
 		{"POST /api/v1/orgs", &adminScope, orgH.CreateOrg},
 		{"GET /api/v1/orgs/{org}", &public, orgH.GetOrg},
+		{"PATCH /api/v1/orgs/{org}", &adminScope, orgH.UpdateOrg},
 		{"POST /api/v1/orgs/{org}/members", &adminScope, orgH.AddMember},
 		{"DELETE /api/v1/orgs/{org}/members/{username}", &adminScope, orgH.RemoveMember},
 
@@ -206,6 +207,7 @@ func (s *Server) registerRoutes() {
 		{"GET /api/v1/packages", &public, pkgH.ListPackages},
 		{"POST /api/v1/packages", &writeScope, pkgH.Publish},
 		{"GET /api/v1/packages/{org}/{name}", &public, pkgH.GetPackage},
+		{"PATCH /api/v1/packages/{org}/{name}", &writeScope, pkgH.SetVisibility},
 		{"GET /api/v1/packages/{org}/{name}/versions", &public, pkgH.ListVersions},
 		{"GET /api/v1/packages/{org}/{name}/{version}/download", &public, pkgH.Download},
 		{"POST /api/v1/packages/{org}/{name}/{version}/deprecate", &writeScope, pkgH.DeprecateVersion},

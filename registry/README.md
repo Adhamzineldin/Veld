@@ -58,6 +58,11 @@ Terminate TLS in front of the registry (the CLI requires `https` except for loca
 Create a user with `POST /api/v1/auth/register`, an org with `POST /api/v1/orgs`, and an API token
 (`vtk_...`, scope `write` to publish) with `POST /api/v1/tokens`.
 
+Visibility: a package is `public` or `private`. A private package is shown only to members of its
+org (others get 404). An org owner or admin sets it with `PATCH /api/v1/packages/{org}/{name}`
+(`{"visibility": "public"}`), and sets the default for new packages of the org with
+`PATCH /api/v1/orgs/{org}` (`{"default_visibility": "private"}`). New organizations default to `public`.
+
 ## Docker
 
 ```bash
