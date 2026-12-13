@@ -1,6 +1,10 @@
 package server
 
-import "net/http"
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+)
 
 // loadDemo runs the demo story through the API: organizations and members,
 // publishes, a range deprecation, a yank and deployment records.
@@ -37,7 +41,7 @@ func (c *seedClient) loadOrgs(owner, partnerTok string) error {
 	}{
 		{"create organization demo-platform", "/api/v1/orgs", owner, map[string]string{"name": platform}},
 		{"create organization demo-partner", "/api/v1/orgs", partnerTok, map[string]string{"name": partner}},
-		{"add demo-dev to demo-platform as admin", "/api/v1/orgs/" + platform + "/members", owner,
+		{"invite demo-dev to demo-platform as admin", "/api/v1/orgs/" + platform + "/members", owner,
 			map[string]string{"username": demoUsers[1].Username, "role": "admin"}},
 	}
 	for _, s := range steps {
@@ -45,7 +49,7 @@ func (c *seedClient) loadOrgs(owner, partnerTok string) error {
 			return err
 		}
 	}
-	return nil
+	return c.acceptInvitations(demoUsers[1].Email)
 }
 
 // loadLifecycle deprecates the old library versions, yanks one service version
@@ -73,4 +77,30 @@ func (c *seedClient) loadLifecycle(owner, partnerTok string) error {
 	return c.step("record storefront-service 1.0.0 in staging", http.MethodPost,
 		"/api/v1/packages/"+partner+"/"+storefr+"/deployments", partnerTok,
 		map[string]string{"environment": "staging", "version": "1.0.0"})
+}
+
+// acceptInvitations lets the demo user accept every invitation addressed to
+// it, so the demo members join through the same API a person would use.
+func (c *seedClient) acceptInvitations(email string) error {
+	token, err := c.login(email)
+	if err != nil {
+		return err
+	}
+	status, data, err := c.call(http.MethodGet, "/api/v1/invitations", token, nil)
+	if err != nil || status != http.StatusOK {
+		return fmt.Errorf("list invitations of %s: status %d: %v %s", email, status, err, data)
+	}
+	var open []struct {
+		ID, Org string
+	}
+	if err := json.Unmarshal(data, &open); err != nil {
+		return fmt.Errorf("list invitations of %s: %w", email, err)
+	}
+	for _, inv := range open {
+		if err := c.step("accept the invitation to "+inv.Org, http.MethodPost,
+			"/api/v1/invitations/"+inv.ID+"/accept", token, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
