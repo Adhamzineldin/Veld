@@ -173,8 +173,12 @@ func (d *DB) AcceptInvitation(id, userID string, check InviteCheck, ev AuditEntr
 			return err
 		}
 		org = orgName
-		if _, err := tx.Exec(`DELETE FROM org_invitations WHERE id=$1`, id); err != nil {
+		// A cancel or decline may have removed the row since the read above.
+		if res, err := tx.Exec(`DELETE FROM org_invitations WHERE id=$1`, id); err != nil {
 			return err
+		} else if n, _ := res.RowsAffected(); n != 1 {
+			outcome = ErrNoInvitation
+			return nil
 		}
 		if expired {
 			outcome = ErrInviteExpired
