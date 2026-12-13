@@ -194,7 +194,7 @@ func (s *Server) registerRoutes() {
 		Registration: s.cfg.Registration,
 		Throttle:     s.throttle,
 	}
-	orgH := &handlers.OrgHandler{DB: s.db}
+	orgH := &handlers.OrgHandler{DB: s.db, Email: s.cfg.Email, BaseURL: s.cfg.BaseURL, Throttle: s.throttle}
 	auditH := &handlers.AuditHandler{DB: s.db}
 	pkgH := &handlers.PackageHandler{
 		DB:                   s.db,
@@ -257,6 +257,12 @@ func (s *Server) registerRoutes() {
 		{"PATCH /api/v1/orgs/{org}", &adminScope, orgH.UpdateOrg},
 		{"GET /api/v1/orgs/{org}/audit", &adminScope, auditH.List},
 		{"POST /api/v1/orgs/{org}/members", &adminScope, orgH.AddMember},
+		{"GET /api/v1/orgs/{org}/invitations", &adminScope, orgH.ListOrgInvitations},
+		{"POST /api/v1/orgs/{org}/invitations", &adminScope, orgH.CreateInvitation},
+		{"DELETE /api/v1/orgs/{org}/invitations/{id}", &adminScope, orgH.CancelInvitation},
+		{"GET /api/v1/invitations", &sessionOnly, orgH.MyInvitations},
+		{"POST /api/v1/invitations/{id}/accept", &sessionOnly, orgH.AcceptInvitation},
+		{"POST /api/v1/invitations/{id}/decline", &sessionOnly, orgH.DeclineInvitation},
 		{"DELETE /api/v1/orgs/{org}/members/{username}", &adminScope, orgH.RemoveMember},
 		{"POST /api/v1/orgs/{org}/transfer", &adminScope, orgH.Transfer},
 
