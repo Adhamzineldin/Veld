@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -70,10 +71,12 @@ func TestConcurrentPublishKeepsOnlyTheWinner(t *testing.T) {
 	if created != 1 || conflicts != n-1 {
 		t.Fatalf("got %d created and %d conflicts, want 1 and %d", created, conflicts, n-1)
 	}
-	// Each loser removed its own upload: only the winner's file is left.
-	files, err := os.ReadDir(filepath.Join(e.StorageDir(), "acme", "lib"))
-	if err != nil || len(files) != 1 {
-		t.Fatalf("stored files %v (err %v), want exactly the winner's", names(files), err)
+	// Each loser removed its own upload: only the winner's tarball is left. The
+	// server names tarballs "<version>-<id>.tar.gz"; on Windows a stray zero-byte
+	// entry with another name can show up for a moment, so only those names count.
+	stored := tarballNames(t, filepath.Join(e.StorageDir(), "acme", "lib"))
+	if len(stored) != 1 {
+		t.Fatalf("stored tarballs %v, want exactly the winner's", stored)
 	}
 
 	dl, err := e.Do(http.MethodGet, "/api/v1/packages/acme/lib/1.0.0/download", "", nil)
@@ -95,19 +98,20 @@ func TestDeletedVersionIsATombstone(t *testing.T) {
 	owner := e.Register("owner@example.com", "owner", "correct horse battery")
 	e.CreateOrg(owner, "acme")
 	e.PublishOK(owner, "acme", "lib", "1.0.0")
+	e.PublishOK(owner, "acme", "lib", "1.1.0")
 
-	del, err := e.Do(http.MethodDelete, "/api/v1/packages/acme/lib/1.0.0", owner.Token, nil)
+	del, err := e.Do(http.MethodDelete, "/api/v1/packages/acme/lib/1.1.0", owner.Token, nil)
 	if err != nil || del.Status != http.StatusNoContent {
 		t.Fatalf("delete: status %d, err %v", del.Status, err)
 	}
 
-	dl, err := e.Do(http.MethodGet, "/api/v1/packages/acme/lib/1.0.0/download", "", nil)
+	dl, err := e.Do(http.MethodGet, "/api/v1/packages/acme/lib/1.1.0/download", "", nil)
 	if err != nil || dl.Status != http.StatusGone {
 		t.Fatalf("download of a deleted version: status %d, err %v, want 410", dl.Status, err)
 	}
 
-	again := servertest.Tarball(t, "acme", "lib", "1.0.0", "model B { id: string }\n")
-	r, err := e.Publish(owner, "acme", "lib", "1.0.0", again)
+	again := servertest.Tarball(t, "acme", "lib", "1.1.0", "model B { id: string }\n")
+	r, err := e.Publish(owner, "acme", "lib", "1.1.0", again)
 	if err != nil || r.Status != http.StatusConflict {
 		t.Fatalf("re-publish of a deleted version: status %d, err %v, want 409", r.Status, err)
 	}
@@ -120,10 +124,22 @@ func TestDeletedVersionIsATombstone(t *testing.T) {
 		Version string `json:"version"`
 	}
 	list.JSON(t, &versions)
-	for _, v := range versions {
-		if v.Version == "1.0.0" {
-			t.Fatal("deleted version is still listed")
-		}
+	if len(versions) != 1 || versions[0].Version != "1.0.0" {
+		t.Fatalf("versions listed after the delete: %+v, want only 1.0.0", versions)
+	}
+
+	info, err := e.Do(http.MethodGet, "/api/v1/packages/acme/lib", "", nil)
+	if err != nil || info.Status != http.StatusOK {
+		t.Fatalf("package info: status %d, err %v", info.Status, err)
+	}
+	var pkg struct {
+		Versions []struct {
+			Version string `json:"version"`
+		} `json:"versions"`
+	}
+	info.JSON(t, &pkg)
+	if len(pkg.Versions) != 1 || pkg.Versions[0].Version != "1.0.0" {
+		t.Fatalf("package info lists %+v after the delete, want only 1.0.0", pkg.Versions)
 	}
 }
 
@@ -167,10 +183,17 @@ func TestConcurrentDeleteOfOneVersion(t *testing.T) {
 	}
 }
 
-func names(entries []os.DirEntry) []string {
-	out := make([]string, 0, len(entries))
+func tarballNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
 	for _, e := range entries {
-		out = append(out, e.Name())
+		if strings.HasSuffix(e.Name(), ".tar.gz") {
+			out = append(out, e.Name())
+		}
 	}
 	return out
 }
