@@ -102,6 +102,14 @@ The registry stores the verdict and the signatures verbatim; it never computes t
 indexes each published version's dependencies when it is published. A dependent the caller
 cannot see (a private package) is left out, as if it did not exist.
 
+## Deployments
+
+CI records the version of a package that runs in an environment:
+`POST /api/v1/packages/{org}/{name}/deployments` with `{"environment": "prod", "version": "1.2.0"}`
+(owner or admin). Recording an environment again replaces its version. The version must exist and not
+be deleted; a yanked version may be recorded. `GET` on the same path lists `{environment, version,
+recorded_at}` for each environment, and follows the package's visibility.
+
 ## Running with PostgreSQL
 
 ```bash
