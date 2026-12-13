@@ -3,6 +3,7 @@
 //
 //	veld-registry [serve] [flags]          run the server (the default)
 //	veld-registry admin create-user ...    create an account from the shell
+//	veld-registry verify ...               check stored tarballs against the database
 //
 // Configuration precedence (highest first): flags, environment variables,
 // registry.config.json, defaults.
