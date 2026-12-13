@@ -149,3 +149,17 @@ func TestPanickingHandlerStillLogsOneLine(t *testing.T) {
 		t.Errorf("panic value or query reached the log: %s", logs.String())
 	}
 }
+
+// The server's own handler chain must write its request line to the logger the
+// server was given, as JSON.
+func TestServerHandlerWritesRequestLinesToItsLogger(t *testing.T) {
+	var logs bytes.Buffer
+	s := &Server{cfg: Config{BaseURL: "http://localhost:8080"}, mux: http.NewServeMux(), reqLog: newRequestLogger(&logs)}
+	s.mux.HandleFunc("GET /ping", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "pong") })
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ping?x=1", nil))
+	entry := lastLogLine(t, &logs)
+	if entry["path"] != "/ping" || entry["status"] != float64(http.StatusOK) || entry["request_id"] != rec.Header().Get(requestIDHeader) {
+		t.Errorf("request line = %v", entry)
+	}
+}

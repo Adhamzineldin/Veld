@@ -4,9 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 
+	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"regexp"
 	"time"
 )
@@ -20,9 +20,9 @@ const requestIDHeader = "X-Request-ID"
 // so a caller cannot write arbitrary text into the logs.
 var safeRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
-// newRequestLogger writes one JSON object per request to stderr.
-func newRequestLogger() *slog.Logger {
-	return slog.New(slog.NewJSONHandler(os.Stderr, nil))
+// newRequestLogger writes one JSON object per request to w.
+func newRequestLogger(w io.Writer) *slog.Logger {
+	return slog.New(slog.NewJSONHandler(w, nil))
 }
 
 // requestLog is the outermost middleware. It gives every request an ID, echoes

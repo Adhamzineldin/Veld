@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"time"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
@@ -56,7 +57,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("open storage: %w", err)
 	}
 
-	s := &Server{cfg: cfg, db: database, store: store, mux: http.NewServeMux(), cors: policy, reqLog: newRequestLogger()}
+	s := &Server{cfg: cfg, db: database, store: store, mux: http.NewServeMux(), cors: policy, reqLog: newRequestLogger(os.Stderr)}
 	s.registerRoutes()
 	handlers.WarmUp()
 	return s, nil
