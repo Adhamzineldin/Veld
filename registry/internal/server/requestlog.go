@@ -34,16 +34,31 @@ func requestLog(logger *slog.Logger, next http.Handler) http.Handler {
 		w.Header().Set(requestIDHeader, id)
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		start := time.Now()
+		defer func() {
+			// A panic is logged as a 500 and then re-raised, so net/http still
+			// recovers it and drops the connection. Its value is not logged.
+			p := recover()
+			if p != nil && !rec.wrote {
+				rec.status = http.StatusInternalServerError
+			}
+			logRequest(logger, id, r, rec, start)
+			if p != nil {
+				panic(p)
+			}
+		}()
 		next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id)))
-		logger.Info("request",
-			"request_id", id,
-			"method", r.Method,
-			"path", r.URL.Path,
-			"status", rec.status,
-			"bytes", rec.bytes,
-			"duration_ms", time.Since(start).Milliseconds(),
-		)
 	})
+}
+
+func logRequest(logger *slog.Logger, id string, r *http.Request, rec *statusRecorder, start time.Time) {
+	logger.Info("request",
+		"request_id", id,
+		"method", r.Method,
+		"path", r.URL.Path,
+		"status", rec.status,
+		"bytes", rec.bytes,
+		"duration_ms", time.Since(start).Milliseconds(),
+	)
 }
 
 type requestIDKey struct{}
