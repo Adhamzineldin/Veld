@@ -24,7 +24,7 @@ func expectStatus(t *testing.T, e *servertest.Env, method, path, token string, b
 func TestOrgDefaultVisibilityAppliesToNewPackages(t *testing.T) {
 	e := servertest.New(t)
 	owner := e.Register("owner@example.com", "owner", "correct horse battery")
-	e.CreateOrg(owner, "acme")
+	acme := e.CreateOrg(owner, "acme")
 	other := e.CreateOrg(owner, "other")
 	member := e.Register("member@example.com", "member", "correct horse battery")
 	e.AddMember(owner, "acme", "member", "member")
@@ -39,6 +39,8 @@ func TestOrgDefaultVisibilityAppliesToNewPackages(t *testing.T) {
 	readOnly, _ := e.CreateAPIToken(owner.Token, map[string]any{"name": "ro", "scopes": []string{"read"}})
 	expectStatus(t, e, http.MethodPatch, orgPath, readOnly, map[string]string{"default_visibility": "private"}, http.StatusForbidden)
 
+	adminTok, _ := e.CreateAPIToken(owner.Token, map[string]any{"name": "adm", "scopes": []string{"admin", "write"}, "org_id": acme})
+	expectStatus(t, e, http.MethodPatch, orgPath, adminTok, map[string]string{"default_visibility": "private"}, http.StatusOK)
 	expectStatus(t, e, http.MethodPatch, orgPath, owner.Token, map[string]string{"default_visibility": "private"}, http.StatusOK)
 	e.PublishOK(owner, "acme", "new", "1.0.0")
 
@@ -51,7 +53,7 @@ func TestOrgDefaultVisibilityAppliesToNewPackages(t *testing.T) {
 func TestPackageVisibilityPatchRules(t *testing.T) {
 	e := servertest.New(t)
 	owner := e.Register("owner@example.com", "owner", "correct horse battery")
-	e.CreateOrg(owner, "acme")
+	acme := e.CreateOrg(owner, "acme")
 	otherOrg := e.CreateOrg(owner, "other")
 	member := e.Register("member@example.com", "member", "correct horse battery")
 	e.AddMember(owner, "acme", "member", "member")
@@ -70,6 +72,8 @@ func TestPackageVisibilityPatchRules(t *testing.T) {
 	readOnly, _ := e.CreateAPIToken(owner.Token, map[string]any{"name": "ro", "scopes": []string{"read"}})
 	expectStatus(t, e, http.MethodPatch, path, readOnly, setVis("private"), http.StatusForbidden)
 
+	writeTok, _ := e.CreateAPIToken(owner.Token, map[string]any{"name": "w", "scopes": []string{"write"}, "org_id": acme})
+	expectStatus(t, e, http.MethodPatch, path, writeTok, setVis("private"), http.StatusOK)
 	expectStatus(t, e, http.MethodPatch, path, owner.Token, setVis("private"), http.StatusOK)
 	expectStatus(t, e, http.MethodGet, path, "", nil, http.StatusNotFound)
 	expectStatus(t, e, http.MethodPatch, path, stranger.Token, setVis("public"), http.StatusNotFound)
