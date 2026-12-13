@@ -19,7 +19,10 @@ echo "restore: checking the manifest"
 (cd "$src" && sha256sum -c manifest.sha256) || die "manifest check failed; nothing was changed"
 
 echo "restore: stopping the registry"
-dc stop registry >/dev/null 2>&1 || true
+dc stop registry >/dev/null || die "could not stop the registry; nothing was replaced"
+if service_running registry; then
+  die "the registry is still running; nothing was replaced"
+fi
 
 echo "restore: starting PostgreSQL"
 dc up -d postgres
