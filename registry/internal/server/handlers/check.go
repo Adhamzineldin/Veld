@@ -30,6 +30,7 @@ type checkOutcome struct {
 	previous   string
 	signatures map[string]string
 	warning    string
+	suggestion *deprecationSuggestion
 }
 
 // readCheck parses the optional "check" form field. An empty field means no
@@ -130,6 +131,7 @@ func (h *PackageHandler) checkPublish(w http.ResponseWriter, r *http.Request, pk
 		return checkOutcome{}, false
 	}
 	out := evaluateCheck(kindOf(m), check, version, live)
+	out.suggestion = suggestDeprecation(pkg, version, live)
 	if out.status == models.CheckBumpRequired && h.EnforceVersionCheck {
 		jsonError(w, out.warning, http.StatusUnprocessableEntity)
 		return out, false
@@ -147,6 +149,9 @@ func publishResponse(orgName, pkgName string, pv *models.PackageVersion, size in
 		"size":         size,
 		"sha256":       sha,
 		"check_status": outcome.status,
+	}
+	if outcome.suggestion != nil {
+		resp["suggestion"] = outcome.suggestion
 	}
 	if outcome.warning != "" {
 		resp["warnings"] = []string{outcome.warning}
