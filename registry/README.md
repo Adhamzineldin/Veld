@@ -72,6 +72,9 @@ its own database (name prefix `VELD_TEST_DB_PREFIX`, default `veld_test_`) and d
 VELD_TEST_DSN='postgres://veld:veld@127.0.0.1:45432/veld?sslmode=disable' go test ./...
 ```
 
+The schema is applied from numbered files in `internal/server/db/migrations` (see the README
+there for the file rules and the number ranges reserved per workstream).
+
 The end-to-end test (`apps/veld/tests/registry_e2e.rs`, the tests named `*_against_the_real_registry`)
 builds this server and drives the real `veld` binary against it. It needs `go` and PostgreSQL, in
 one of two ways:
