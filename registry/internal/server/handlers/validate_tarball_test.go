@@ -49,6 +49,10 @@ func hostileArchives() []hostileArchive {
 		{"drive letter", oneEntry("C:/escape.veld", tar.TypeReg)},
 		{"unclean path", oneEntry("contracts//a.veld", tar.TypeReg)},
 		{"dot prefix", oneEntry("./contracts/a.veld", tar.TypeReg)},
+		{"directory with parent segment", oneEntry("../evil/", tar.TypeDir)},
+		{"directory with absolute path", oneEntry("/abs/", tar.TypeDir)},
+		{"directory with drive letter", oneEntry("C:/x/", tar.TypeDir)},
+		{"directory with backslash", oneEntry(`contracts\dir\`, tar.TypeDir)},
 		{"symlink", oneEntry("contracts/link.veld", tar.TypeSymlink)},
 		{"hard link", oneEntry("contracts/link.veld", tar.TypeLink)},
 		{"character device", oneEntry("contracts/dev.veld", tar.TypeChar)},
@@ -160,5 +164,14 @@ func TestCheckEntryNameRefusesUnsafeNames(t *testing.T) {
 		if err := checkEntryName(n); err != nil {
 			t.Errorf("checkEntryName(%q) refused a safe name: %v", n, err)
 		}
+	}
+}
+
+// Directory entries are not extracted, but a clean contracts/ directory is still
+// accepted, as the Rust client's packer lays out its archives.
+func TestValidatePackageAcceptsDirectoryEntries(t *testing.T) {
+	entries := append([]entry{{name: "contracts/", typ: tar.TypeDir}}, goodEntries()...)
+	if _, err := ValidatePackage("acme", "lib", "1.0.0", bytes.NewReader(gzipData(entriesTar(t, entries)))); err != nil {
+		t.Fatalf("refused a clean directory entry: %v", err)
 	}
 }

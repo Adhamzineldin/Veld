@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -50,7 +51,7 @@ func checkArchive(t *testing.T, data []byte) {
 	if m == nil {
 		t.Fatal("accepted an archive without a manifest")
 	}
-	names, err := regularEntries(data)
+	names, err := archiveEntries(data)
 	if err != nil {
 		t.Fatalf("accepted an archive that cannot be read again: %v", err)
 	}
@@ -66,9 +67,9 @@ func checkArchive(t *testing.T, data []byte) {
 	}
 }
 
-// regularEntries lists the names of the entries in a gzip-compressed tar
-// archive. It fails on any entry that is not a regular file or a directory.
-func regularEntries(data []byte) ([]string, error) {
+// archiveEntries lists the names of the entries in a gzip-compressed tar
+// archive (directories without their trailing slash). It fails on any other entry type.
+func archiveEntries(data []byte) ([]string, error) {
 	gz, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
@@ -87,8 +88,6 @@ func regularEntries(data []byte) ([]string, error) {
 		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeDir {
 			return nil, fmt.Errorf("entry %q has type %q", hdr.Name, hdr.Typeflag)
 		}
-		if hdr.Typeflag == tar.TypeReg {
-			names = append(names, hdr.Name)
-		}
+		names = append(names, strings.TrimSuffix(hdr.Name, "/"))
 	}
 }

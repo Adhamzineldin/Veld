@@ -96,6 +96,10 @@ func ValidatePackage(org, name, version string, tarball io.Reader) (*PackageMani
 			return nil, errors.New("tarball has too many entries")
 		}
 		if hdr.Typeflag == tar.TypeDir {
+			// Directories are not extracted, but their names get the same rule.
+			if err := checkEntryName(strings.TrimSuffix(hdr.Name, "/")); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		if hdr.Typeflag != tar.TypeReg {
