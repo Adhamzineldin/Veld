@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -111,6 +112,8 @@ func (e *Env) must(r Response, err error, want int, what string) Response {
 type Session struct {
 	Token  string
 	UserID string
+	// Username is filled by Register and Login.
+	Username string
 }
 
 // Register creates a user and returns its session. It fails the test unless
@@ -120,7 +123,7 @@ func (e *Env) Register(email, username, password string) Session {
 	r, err := e.Do(http.MethodPost, "/api/v1/auth/register", "", map[string]string{
 		"email": email, "username": username, "password": password,
 	})
-	return e.must(r, err, http.StatusCreated, "register "+username).session(e.t)
+	return e.remember(e.must(r, err, http.StatusCreated, "register "+username).session(e.t))
 }
 
 // Login logs a user in and returns the session token. It fails the test
@@ -130,17 +133,37 @@ func (e *Env) Login(email, password string) Session {
 	r, err := e.Do(http.MethodPost, "/api/v1/auth/login", "", map[string]string{
 		"email": email, "password": password,
 	})
-	return e.must(r, err, http.StatusOK, "login "+email).session(e.t)
+	return e.remember(e.must(r, err, http.StatusOK, "login "+email).session(e.t))
 }
 
 func (r Response) session(t *testing.T) Session {
 	t.Helper()
 	var body struct {
 		User struct {
-			ID string `json:"id"`
+			ID       string `json:"id"`
+			Username string `json:"username"`
 		} `json:"user"`
 		Token string `json:"token"`
 	}
 	r.JSON(t, &body)
-	return Session{Token: body.Token, UserID: body.User.ID}
+	return Session{Token: body.Token, UserID: body.User.ID, Username: body.User.Username}
+}
+
+// remember keeps the session of a registered or logged-in user, so that
+// AddMember can accept an invitation on the invitee's behalf.
+func (e *Env) remember(s Session) Session {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.sessions == nil {
+		e.sessions = map[string]Session{}
+	}
+	e.sessions[strings.ToLower(s.Username)] = s
+	return s
+}
+
+func (e *Env) sessionOf(username string) (Session, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s, ok := e.sessions[strings.ToLower(username)]
+	return s, ok
 }

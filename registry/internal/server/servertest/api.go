@@ -22,12 +22,27 @@ func (e *Env) CreateOrg(s Session, name string) string {
 	return org.ID
 }
 
-// AddMember adds username to org with role (owner, admin or member).
+// AddMember makes username a member of org with role (owner, admin or member).
+// A new member is invited and accepts with the session Register or Login
+// returned for that user; an existing member just gets the new role.
 func (e *Env) AddMember(s Session, org, username, role string) {
 	e.t.Helper()
 	r, err := e.Do(http.MethodPost, "/api/v1/orgs/"+org+"/members", s.Token,
 		map[string]string{"username": username, "role": role})
-	e.must(r, err, http.StatusOK, "add "+username+" to "+org)
+	if err == nil && r.Status == http.StatusOK {
+		return
+	}
+	r = e.must(r, err, http.StatusAccepted, "invite "+username+" to "+org)
+	var inv struct {
+		ID string `json:"id"`
+	}
+	r.JSON(e.t, &inv)
+	invitee, ok := e.sessionOf(username)
+	if !ok {
+		e.t.Fatalf("add %s to %s: no session for the invitee: Register or Login the user first", username, org)
+	}
+	r, err = e.Do(http.MethodPost, "/api/v1/invitations/"+inv.ID+"/accept", invitee.Token, nil)
+	e.must(r, err, http.StatusOK, "accept the invitation of "+username+" to "+org)
 }
 
 // CreateAPIToken makes an API token with the given body (name, scopes,
