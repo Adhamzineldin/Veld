@@ -3,12 +3,14 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/db"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
 )
 
@@ -55,7 +57,7 @@ func (h *PackageHandler) DeprecateRange(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	matched := matchingVersions(versions, rng)
-	if err := h.DB.DeprecateVersions(pkg.ID, matched, message, sunset); err != nil {
+	if err := h.DB.DeprecateVersions(pkg.ID, matched, message, sunset, rangeAudit(r, pkg, body.Range)); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
@@ -85,4 +87,12 @@ func matchingVersions(versions []*models.PackageVersion, rng models.Range) []str
 	}
 	sort.Slice(out, func(i, j int) bool { return models.CompareSemver(out[i], out[j]) < 0 })
 	return out
+}
+
+// rangeAudit is the audit entry of a range deprecation: the target is the
+// package, and the range the caller asked for goes into each row's detail.
+func rangeAudit(r *http.Request, pkg *models.Package, rng string) db.AuditEntry {
+	ev := versionAudit(r, pkg, "", map[string]any{"range": rng})
+	ev.Target = fmt.Sprintf("@%s/%s", r.PathValue("org"), pkg.Name)
+	return ev
 }
