@@ -813,3 +813,21 @@ func nullStr(s string) interface{} {
 	}
 	return s
 }
+
+// CreateUserAudited stores u and records the creation in the same transaction.
+// It is for accounts made by an operator, who is not a user, so the audit row
+// has no actor. The row names the account by its username and never holds the
+// email address or the password.
+func (d *DB) CreateUserAudited(u *models.User, ev AuditEntry) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(
+			`INSERT INTO users(id,email,username,password_hash,email_verified,created_at) VALUES($1,$2,$3,$4,$5,$6)`,
+			u.ID, u.Email, u.Username, u.PasswordHash, u.EmailVerified, u.CreatedAt,
+		); err != nil {
+			return err
+		}
+		ev.Action, ev.Target = ActionUserCreate, u.Username
+		ev.Detail = map[string]any{"user_id": u.ID, "email_verified": u.EmailVerified}
+		return recordAudit(tx, ev)
+	})
+}

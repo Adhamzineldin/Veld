@@ -28,7 +28,7 @@ func CreateAccount(dsn, email, username, password string) (*models.User, error) 
 	defer database.Close()
 	// No mailbox to confirm: the operator vouches for the account.
 	u.EmailVerified = true
-	if err := database.CreateUser(u); err != nil {
+	if err := database.CreateUserAudited(u, db.AuditEntry{}); err != nil {
 		if db.IsUniqueViolation(err) {
 			return nil, errNameTaken
 		}

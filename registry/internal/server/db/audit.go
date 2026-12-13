@@ -29,6 +29,7 @@ const (
 	ActionDeploymentRecord = "deployment.record"
 	ActionPasswordChange   = "password.change"
 	ActionLogoutAll        = "session.logout_all"
+	ActionUserCreate       = "user.create"
 )
 
 // AuditEntry is what a caller asks the database to record. The database layer
