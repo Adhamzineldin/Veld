@@ -38,6 +38,9 @@ type fileConfig struct {
 	// Registration mode (open, domain or closed) and, for domain, its domains.
 	Registration        string   `json:"registration"`
 	RegistrationDomains []string `json:"registration_domains"`
+	// VersionCheckEnforce refuses a service publish whose breaking change has no
+	// major version bump. Off by default: such a publish is only reported.
+	VersionCheckEnforce bool `json:"version_check_enforce"`
 	SMTP                struct {
 		Host     string `json:"host"`
 		Port     int    `json:"port"`
@@ -114,17 +117,18 @@ func run() error {
 	}
 
 	cfg := server.Config{
-		Limits:             limits,
-		OrgQuotaBytes:      quota,
-		Registration:       handlers.Registration{Mode: regMode, Domains: regDomains},
-		Addr:               first(flagAddr, os.Getenv("VELD_ADDR"), fc.Addr, ":8080"),
-		DSN:                first(flagDSN, os.Getenv("VELD_DSN"), fc.DSN),
-		StoragePath:        first(flagStorage, os.Getenv("VELD_STORAGE"), fc.StoragePath, "./packages"),
-		JWTSecret:          first(flagSecret, os.Getenv("VELD_SECRET"), fc.JWTSecret),
-		BaseURL:            first(os.Getenv("VELD_BASE_URL"), fc.BaseURL),
-		CORSAllowedOrigins: firstList(flagCORS, os.Getenv("CORS_ALLOWED_ORIGINS"), fc.CORSOrigins),
-		TrustedProxies:     trustedProxies(fc.TrustedProxies),
-		RateLimits:         rateLimits,
+		Limits:              limits,
+		OrgQuotaBytes:       quota,
+		Registration:        handlers.Registration{Mode: regMode, Domains: regDomains},
+		Addr:                first(flagAddr, os.Getenv("VELD_ADDR"), fc.Addr, ":8080"),
+		DSN:                 first(flagDSN, os.Getenv("VELD_DSN"), fc.DSN),
+		StoragePath:         first(flagStorage, os.Getenv("VELD_STORAGE"), fc.StoragePath, "./packages"),
+		JWTSecret:           first(flagSecret, os.Getenv("VELD_SECRET"), fc.JWTSecret),
+		BaseURL:             first(os.Getenv("VELD_BASE_URL"), fc.BaseURL),
+		CORSAllowedOrigins:  firstList(flagCORS, os.Getenv("CORS_ALLOWED_ORIGINS"), fc.CORSOrigins),
+		TrustedProxies:      trustedProxies(fc.TrustedProxies),
+		RateLimits:          rateLimits,
+		EnforceVersionCheck: boolSetting("VERSION_CHECK_ENFORCE", fc.VersionCheckEnforce),
 		Email: email.Config{
 			Host:     first(os.Getenv("SMTP_HOST"), fc.SMTP.Host),
 			Port:     fc.SMTP.Port,
@@ -207,4 +211,19 @@ func firstList(flagValue, envValue string, fromFile []string) []string {
 		return splitList(envValue)
 	}
 	return fromFile
+}
+
+// boolSetting reads a boolean from the environment variable env when it is
+// set to a valid value, and from the config file otherwise.
+func boolSetting(env string, fromFile bool) bool {
+	raw := os.Getenv(env)
+	if raw == "" {
+		return fromFile
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: %s=%q is not a boolean; using the config file value\n", env, raw)
+		return fromFile
+	}
+	return v
 }

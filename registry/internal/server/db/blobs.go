@@ -88,14 +88,9 @@ func (d *DB) ListLegacyVersions(blobPrefix string) ([]*models.PackageVersion, er
 	defer rows.Close()
 	var out []*models.PackageVersion
 	for rows.Next() {
-		pv := &models.PackageVersion{}
-		var dep sql.NullString
-		if err := rows.Scan(&pv.ID, &pv.PackageID, &pv.Version, &pv.TarballKey, &pv.TarballSHA,
-			&pv.TarballSize, &pv.Manifest, &dep, &pv.PublishedBy, &pv.PublishedAt, &pv.DeletedAt); err != nil {
+		pv, err := scanVersionRow(rows)
+		if err != nil {
 			return nil, err
-		}
-		if dep.Valid {
-			pv.Deprecated = dep.String
 		}
 		out = append(out, pv)
 	}

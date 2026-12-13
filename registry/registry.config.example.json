@@ -20,6 +20,7 @@
     "tokens_per_account_per_hour": 20,
     "publish_per_token_per_hour": 30
   },
+  "version_check_enforce": false,
   "smtp": {
     "host": "smtp.example.com",
     "port": 587,

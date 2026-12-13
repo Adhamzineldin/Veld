@@ -68,6 +68,29 @@ type PackageVersion struct {
 	// DeletedAt is set when the version was deleted. The row stays as a
 	// tombstone so the version number can never be published again.
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
+	// Yanked is true while the version is yanked: it stays downloadable by
+	// its exact number but is hidden from new resolution. Present reports a
+	// yanked version with no deprecation message as deprecated.
+	Yanked     bool       `json:"yanked"`
+	YankedAt   *time.Time `json:"yanked_at,omitempty"`
+	YankReason string     `json:"yank_reason,omitempty"`
+	// SunsetAt is the date after which a deprecated version is past its sunset.
+	// SunsetPassed is computed when the version is presented; it is advice only.
+	SunsetAt     *time.Time `json:"sunset_at,omitempty"`
+	SunsetPassed bool       `json:"sunset_passed"`
+	// Kind is KindService when the package's manifest has a [service] table,
+	// and KindUnknown otherwise. Consumes lists the services a service calls.
+	Kind     string   `json:"kind"`
+	Consumes []string `json:"consumes,omitempty"`
+	// CheckStatus is the registry's verdict on the version's breaking-change
+	// check: not_checked, passed, breaking (a breaking change with a major
+	// bump), or bump_required (a breaking change without one). CheckPrevious is
+	// the version the check compared against. Signatures are the per-operation
+	// signatures the publish tool sent; the registry stores them verbatim.
+	CheckStatus   string            `json:"check_status"`
+	CheckBreaking bool              `json:"check_breaking"`
+	CheckPrevious string            `json:"check_previous,omitempty"`
+	Signatures    map[string]string `json:"signatures,omitempty"`
 	// Dependencies is the package's own `[dependencies]` (name -> semver range), derived
 	// from Manifest so clients can resolve a graph without downloading.
 	Dependencies map[string]string `json:"dependencies"`
@@ -113,6 +136,21 @@ func (v *PackageVersion) FillDependencies() {
 		for k, r := range m.Dependencies {
 			v.Dependencies[k] = r
 		}
+	}
+}
+
+// Present fills the fields a client reads from a stored row: the dependency
+// map, and the yank state. A yanked version with no deprecation message reads
+// as deprecated ("yanked: <reason>"), so every resolver that skips deprecated
+// versions also skips it. The stored deprecation message is never changed.
+func (v *PackageVersion) Present(now time.Time) {
+	v.FillDependencies()
+	v.Yanked = v.YankedAt != nil
+	// A sunset only means something on a version that is deprecated as stored.
+	deprecated := v.Deprecated != ""
+	v.SunsetPassed = deprecated && v.SunsetAt != nil && now.After(*v.SunsetAt)
+	if v.Yanked && !deprecated {
+		v.Deprecated = "yanked: " + v.YankReason
 	}
 }
 
@@ -220,3 +258,17 @@ type AuditEvent struct {
 	IP        string          `json:"ip"`
 	Detail    json.RawMessage `json:"detail"`
 }
+
+// Kinds of package, as recorded for each version.
+const (
+	KindUnknown = "unknown" // no [service] table in the manifest
+	KindService = "service"
+)
+
+// Check states of a version (PackageVersion.CheckStatus).
+const (
+	CheckNotChecked   = "not_checked"   // no check was sent, or the package is not a service
+	CheckPassed       = "passed"        // the check found no breaking change
+	CheckBreaking     = "breaking"      // a breaking change, with a major version bump
+	CheckBumpRequired = "bump_required" // a breaking change without a major version bump
+)

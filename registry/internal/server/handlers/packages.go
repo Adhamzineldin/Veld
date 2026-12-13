@@ -30,6 +30,9 @@ type PackageHandler struct {
 	// OrgQuotaBytes caps the tarball bytes one organization may hold; 0 means no quota.
 	OrgQuotaBytes int64
 	Throttle      *Throttle
+	// EnforceVersionCheck refuses a publish whose breaking change has no major
+	// version bump. Off, such a publish is stored and reported with a warning.
+	EnforceVersionCheck bool
 }
 
 // errVersionExists means the version was published, or deleted, before this
@@ -65,7 +68,7 @@ func (h *PackageHandler) GetPackage(w http.ResponseWriter, r *http.Request) {
 	if versions == nil {
 		versions = []*models.PackageVersion{}
 	}
-	fillDependencies(versions)
+	presentVersions(versions)
 	jsonOK(w, map[string]interface{}{
 		"package":  pkg,
 		"versions": versions,
@@ -86,7 +89,8 @@ func (h *PackageHandler) ListVersions(w http.ResponseWriter, r *http.Request) {
 	if versions == nil {
 		versions = []*models.PackageVersion{}
 	}
-	fillDependencies(versions)
+	presentVersions(versions)
+	setLatestHeader(w, versions)
 	jsonOK(w, versions)
 }
 
@@ -112,20 +116,24 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The check runs before anything is stored: an enforced refusal leaves no blob.
+	outcome, ok := h.checkPublish(w, pkg, validated, manifest.Version)
+	if !ok {
+		return
+	}
+
 	audit := db.AuditEntry{ActorID: u.ID, OrgID: org.ID, IP: clientIP(r),
 		Target: fmt.Sprintf("@%s/%s@%s", org.Name, pkg.Name, manifest.Version)}
-	pv, err := h.commitVersion(file, org, pkg, manifest, u.ID, audit)
+	pv, err := h.commitVersion(file, publishCommit{
+		Org: org, Pkg: pkg, Manifest: manifest, Validated: validated,
+		Outcome: outcome, PublisherID: u.ID, Audit: audit,
+	})
 	if err != nil {
 		h.writePublishError(w, org, pkg, manifest.Version, err)
 		return
 	}
 
-	jsonCreated(w, map[string]interface{}{
-		"package": fmt.Sprintf("@%s/%s", org.Name, pkg.Name),
-		"version": pv.Version,
-		"size":    pv.TarballSize,
-		"sha256":  pv.TarballSHA,
-	})
+	jsonCreated(w, publishResponse(org.Name, pkg.Name, pv, pv.TarballSize, pv.TarballSHA, outcome))
 }
 
 // parsePublish checks the caller and the multipart form, and reads the
@@ -297,14 +305,29 @@ func refuseExistingVersion(w http.ResponseWriter, database *db.DB, pkgID, versio
 	return true
 }
 
+// publishCommit is everything commitVersion needs besides the upload itself:
+// where the version goes, the validated manifest (service metadata and
+// dependency edges), the check outcome, and who publishes.
+type publishCommit struct {
+	Org         *models.Org
+	Pkg         *models.Package
+	Manifest    *models.PublishRequest
+	Validated   *PackageManifest
+	Outcome     checkOutcome
+	PublisherID string
+	Audit       db.AuditEntry
+}
+
 // commitVersion stores the upload under its sha256 blob key and, in the same
 // transaction that holds the blob's lock, checks the organization quota,
-// inserts the version and writes the publish audit row. If any step fails, the
+// inserts the version (with its service metadata, check result and dependency
+// edges) and writes the publish audit row. If any step fails, the
 // transaction rolls back (no version row, no audit row) and the blob is removed
 // again unless another live version uses it. Identical bytes share one blob.
 // The quota counts every live version's size, so two versions with identical
 // bytes count twice even though one file is stored.
-func (h *PackageHandler) commitVersion(file multipart.File, org *models.Org, pkg *models.Package, manifest *models.PublishRequest, publisherID string, audit db.AuditEntry) (*models.PackageVersion, error) {
+func (h *PackageHandler) commitVersion(file multipart.File, c publishCommit) (*models.PackageVersion, error) {
+	org, pkg, manifest, audit := c.Org, c.Pkg, c.Manifest, c.Audit
 	sha, size, err := digestUpload(file)
 	if err != nil {
 		return nil, err
@@ -318,16 +341,20 @@ func (h *PackageHandler) commitVersion(file multipart.File, org *models.Org, pkg
 		return nil, err
 	}
 	pv := &models.PackageVersion{
-		ID:          serverauth.GenerateID(),
-		PackageID:   pkg.ID,
-		Version:     manifest.Version,
-		TarballKey:  key,
-		TarballSHA:  sha,
-		TarballSize: size,
-		Manifest:    string(manifestJSON),
-		PublishedBy: publisherID,
-		PublishedAt: time.Now().UTC(),
+		ID:           serverauth.GenerateID(),
+		PackageID:    pkg.ID,
+		Version:      manifest.Version,
+		TarballKey:   key,
+		TarballSHA:   sha,
+		TarballSize:  size,
+		Manifest:     string(manifestJSON),
+		PublishedBy:  c.PublisherID,
+		PublishedAt:  time.Now().UTC(),
+		Kind:         kindOf(c.Validated),
+		Consumes:     consumesOf(c.Validated),
+		Dependencies: c.Validated.Dependencies,
 	}
+	c.Outcome.applyTo(pv)
 	audit.Detail = map[string]any{"size": size, "sha256": sha}
 	err = h.Blobs.Commit(key, sha, func() (io.ReadCloser, error) { return rewind(file) },
 		func(tx *sql.Tx) error {
@@ -400,7 +427,7 @@ func readTarball(ver *models.PackageVersion, refetch func() (*models.PackageVers
 
 // Download handles GET /api/v1/packages/{org}/{name}/{version}/download
 func (h *PackageHandler) Download(w http.ResponseWriter, r *http.Request) {
-	_, pkg, ok := h.visiblePackage(w, r)
+	org, pkg, ok := h.visiblePackage(w, r)
 	if !ok {
 		return
 	}
@@ -416,6 +443,12 @@ func (h *PackageHandler) Download(w http.ResponseWriter, r *http.Request) {
 	}
 	if ver.DeletedAt != nil {
 		jsonError(w, "version was deleted", http.StatusGone)
+		return
+	}
+
+	ver.Present(time.Now())
+	if err := h.setLifecycleHeaders(w, org.Name, pkg.Name, ver); err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
 
@@ -551,8 +584,8 @@ func (h *PackageHandler) DeleteVersion(w http.ResponseWriter, r *http.Request) {
 	jsonNoContent(w)
 }
 
-func fillDependencies(versions []*models.PackageVersion) {
+func presentVersions(versions []*models.PackageVersion) {
 	for _, v := range versions {
-		v.FillDependencies()
+		v.Present(time.Now())
 	}
 }

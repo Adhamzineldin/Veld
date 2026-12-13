@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
@@ -70,13 +71,56 @@ func (d *DB) CreatePackageVersionWithinQuotaTx(tx *sql.Tx, v *models.PackageVers
 	return recordAudit(tx, ev)
 }
 
-// insertVersion writes one package_versions row.
+// insertVersion writes one package_versions row with the version's service
+// metadata and check result, and one package_dependencies row per dependency, all
+// through e so a caller's transaction covers them together.
 func insertVersion(e execer, v *models.PackageVersion) error {
-	_, err := e.Exec(`
-		INSERT INTO package_versions(id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,published_by,published_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+	consumesJSON, err := json.Marshal(orEmptyList(v.Consumes))
+	if err != nil {
+		return err
+	}
+	signaturesJSON, err := json.Marshal(orEmptyMap(v.Signatures))
+	if err != nil {
+		return err
+	}
+	kind, checkStatus := v.Kind, v.CheckStatus
+	if kind == "" {
+		kind = models.KindUnknown
+	}
+	if checkStatus == "" {
+		checkStatus = models.CheckNotChecked
+	}
+	if _, err := e.Exec(`
+		INSERT INTO package_versions(id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,published_by,published_at,
+			kind,consumes,check_status,check_breaking,check_previous,signatures)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		v.ID, v.PackageID, v.Version, v.TarballKey, v.TarballSHA,
 		v.TarballSize, v.Manifest, v.PublishedBy, v.PublishedAt,
-	)
-	return err
+		kind, string(consumesJSON), checkStatus, v.CheckBreaking, v.CheckPrevious, string(signaturesJSON),
+	); err != nil {
+		return err
+	}
+	for dep, rng := range v.Dependencies {
+		if _, err := e.Exec(
+			`INSERT INTO package_dependencies(version_id, dependency, range) VALUES($1,$2,$3)`,
+			v.ID, dep, rng,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func orEmptyList(l []string) []string {
+	if l == nil {
+		return []string{}
+	}
+	return l
+}
+
+func orEmptyMap(m map[string]string) map[string]string {
+	if m == nil {
+		return map[string]string{}
+	}
+	return m
 }

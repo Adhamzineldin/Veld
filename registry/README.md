@@ -387,3 +387,87 @@ Legacy files are moved to their blob keys by `blobs.Store.MigrateLegacy` (packag
 (and counts as failed) any file that does not match, and is safe to run again. It is not
 run at start-up yet; the command that calls it is added separately.
 
+## Yanking a version
+
+`POST /api/v1/packages/{org}/{name}/{version}/yank` with `{"reason": "..."}` (owner or admin;
+the reason is required) yanks a version. `DELETE .../{version}/yank` (owner or admin) restores it.
+
+- A yanked version stays downloadable by its exact number, so existing lockfiles keep working.
+- It is hidden from new resolution: its listing entry has `"yanked": true`, `yank_reason`, and
+  `deprecated` set to `yanked: <reason>` when the version has no deprecation message of its own.
+- It is never the package's `latest_version`.
+- Yanking a version that is yanked, or unyanking one that is not, answers 409.
+
+## Deprecating versions
+
+`POST /api/v1/packages/{org}/{name}/deprecate` (owner or admin) deprecates every live version
+in a range: `{"range": "<2.0.0", "message": "use 2.x", "sunset": "2027-06-01T00:00:00Z"}`.
+The range uses Cargo's syntax (`^1.2`, `~1.2.3`, `1.*`, `>=1, <2`). `message` is required;
+`sunset` is an optional RFC 3339 date. The response lists the versions it changed.
+`POST .../{version}/deprecate` still deprecates one version.
+
+Nothing is deprecated automatically. Publishing a new major version answers with a
+`suggestion` that gives the one command to deprecate the older majors.
+
+- A deprecated version's download carries `Deprecation: true`, `Sunset` (when a sunset is set)
+  and `Link: <...>; rel="successor-version"` (the newest stable version).
+- Every download and version listing carries `X-Veld-Latest`: the newest version that is
+  not yanked, not deprecated and not a pre-release.
+- A version listing entry has `sunset_at` and `sunset_passed`. A passed sunset is advice only:
+  the registry never refuses a download because of it.
+
+## Service metadata
+
+A package is a service when its `veld-package.toml` has a `[service]` table:
+
+```toml
+[service]
+consumes = ["@acme/users", "@acme/billing"]
+```
+
+`consumes` is optional and lists the `@org/name` services this service calls; each must be
+valid, not the service itself, and listed once (otherwise publish answers 422). Every version
+listing entry has `kind` (`service`, or `unknown` when there is no `[service]` table) and
+`consumes`. Versions published before this metadata existed read as `unknown`.
+
+## Breaking-change check on publish
+
+A service writes the publish tool's breaking-change check (`veld diff` against the last published
+contract) into `veld-package.toml`:
+
+```toml
+[check]
+breaking = true
+
+[signatures]
+"Users.get" = "<signature>"
+```
+
+The registry reads both tables from the validated manifest, stores the verdict and the signatures
+verbatim, and never computes them. A malformed `[signatures]` table (an empty name, or a value that is
+too long) is a 422 like any invalid manifest.
+
+- Only a service (a package with a `[service]` table) is checked. For any other package, or a manifest
+  without `[check]`, the status is `not_checked`.
+- `check_status` is `passed`, `breaking` (a breaking change with a major version bump), or
+  `bump_required` (a breaking change without one). The publish response carries `check_status`
+  and, for `bump_required`, a `warnings` list.
+- `bump_required` is only a warning while `VERSION_CHECK_ENFORCE` (or `version_check_enforce` in the config file) is off. When it is on, the
+  publish answers 422 and stores nothing.
+- The `[signatures]` table of a service is kept even without `[check]`: it is the baseline for the next check.
+- Versions published before the check existed read as `not_checked`.
+
+## Dependents
+
+`GET /api/v1/packages/{org}/{name}/dependents` lists the live versions of other packages whose
+`[dependencies]` name this package: `{"package", "version", "range", "yanked"}`. The registry
+indexes each published version's dependencies when it is published. A dependent the caller
+cannot see (a private package) is left out, as if it did not exist.
+
+## Deployments
+
+CI records the version of a package that runs in an environment:
+`POST /api/v1/packages/{org}/{name}/deployments` with `{"environment": "prod", "version": "1.2.0"}`
+(owner or admin). Recording an environment again replaces its version. The version must exist and not
+be deleted; a yanked version may be recorded. `GET` on the same path lists `{environment, version,
+recorded_at}` for each environment, and follows the package's visibility.

@@ -43,6 +43,9 @@ type Config struct {
 	RateLimits ratelimit.Limits
 	// Now is the clock the rate limits read; nil means the wall clock.
 	Now func() time.Time
+	// EnforceVersionCheck refuses a service publish whose breaking change has no
+	// major version bump. Off (the default), it is stored and reported as a warning.
+	EnforceVersionCheck bool
 }
 
 // withDefaultLimits fills the unset fields of l from handlers.DefaultLimits
@@ -195,6 +198,7 @@ func (s *Server) registerRoutes() {
 		RequireVerifiedEmail: s.cfg.Email.Enabled(),
 		OrgQuotaBytes:        s.cfg.OrgQuotaBytes,
 		Throttle:             s.throttle,
+		EnforceVersionCheck:  s.cfg.EnforceVersionCheck,
 	}
 	webH := &handlers.WebHandler{}
 
@@ -256,8 +260,14 @@ func (s *Server) registerRoutes() {
 		{"GET /api/v1/packages/{org}/{name}", &public, pkgH.GetPackage},
 		{"PATCH /api/v1/packages/{org}/{name}", &writeScope, pkgH.SetVisibility},
 		{"GET /api/v1/packages/{org}/{name}/versions", &public, pkgH.ListVersions},
+		{"GET /api/v1/packages/{org}/{name}/dependents", &public, pkgH.ListDependents},
+		{"GET /api/v1/packages/{org}/{name}/deployments", &public, pkgH.ListDeployments},
+		{"POST /api/v1/packages/{org}/{name}/deployments", &writeScope, pkgH.RecordDeployment},
 		{"GET /api/v1/packages/{org}/{name}/{version}/download", &public, pkgH.Download},
+		{"POST /api/v1/packages/{org}/{name}/deprecate", &writeScope, pkgH.DeprecateRange},
 		{"POST /api/v1/packages/{org}/{name}/{version}/deprecate", &writeScope, pkgH.DeprecateVersion},
+		{"POST /api/v1/packages/{org}/{name}/{version}/yank", &writeScope, pkgH.YankVersion},
+		{"DELETE /api/v1/packages/{org}/{name}/{version}/yank", &writeScope, pkgH.UnyankVersion},
 		{"DELETE /api/v1/packages/{org}/{name}/{version}", &deleteScope, pkgH.DeleteVersion},
 	}
 	for _, rt := range routes {

@@ -75,10 +75,18 @@ func (e *Env) PublishOK(s Session, org, name, version string) []byte {
 // body is part of the package, and its sha256 is listed in the manifest.
 func Tarball(t testing.TB, org, name, version, contract string) []byte {
 	t.Helper()
+	return TarballWithManifest(t, org, name, version, contract, "")
+}
+
+// TarballWithManifest is Tarball with extra text appended to veld-package.toml,
+// for example a [service] or [dependencies] table. The extra text must be
+// tables only, since it follows the [files] table.
+func TarballWithManifest(t testing.TB, org, name, version, contract, extra string) []byte {
+	t.Helper()
 	sum := sha256.Sum256([]byte(contract))
 	fileSum := hex.EncodeToString(sum[:])
 	manifest := fmt.Sprintf("name = \"@%s/%s\"\nversion = %q\nlanguage = \"2\"\ndescription = \"test package\"\n\n[files]\n\"contracts/a.veld\" = \"%s\"\n",
-		org, name, version, fileSum)
+		org, name, version, fileSum) + extra
 
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
