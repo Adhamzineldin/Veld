@@ -109,20 +109,39 @@ func (d *DB) SetPendingTOTPSecret(userID, secret string) error {
 	return err
 }
 
-// ConfirmTOTP promotes pending_totp_secret → totp_secret and enables TOTP.
-func (d *DB) ConfirmTOTP(userID string) error {
-	_, err := d.conn.Exec(`
-		UPDATE users SET totp_secret=pending_totp_secret, pending_totp_secret='', totp_enabled=true
-		WHERE id=$1`, userID)
-	return err
+// ConfirmTOTP promotes pending_totp_secret → totp_secret and enables TOTP,
+// and audits the enable in the same transaction.
+func (d *DB) ConfirmTOTP(userID string, ev AuditEntry) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`
+			UPDATE users SET totp_secret=pending_totp_secret, pending_totp_secret='', totp_enabled=true
+			WHERE id=$1`, userID); err != nil {
+			return err
+		}
+		ev.ActorID, ev.Action = userID, ActionTOTPEnable
+		return recordAudit(tx, ev)
+	})
 }
 
-// DisableTOTP clears the TOTP secret and disables TOTP for a user.
-func (d *DB) DisableTOTP(userID string) error {
-	_, err := d.conn.Exec(
-		`UPDATE users SET totp_enabled=false, totp_secret='', pending_totp_secret='' WHERE id=$1`, userID,
-	)
-	return err
+// DisableTOTP clears the TOTP secret and disables TOTP for a user. The audit
+// row is written only when TOTP was actually on.
+func (d *DB) DisableTOTP(userID string, ev AuditEntry) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		var wasEnabled bool
+		if err := tx.QueryRow(`SELECT totp_enabled FROM users WHERE id=$1 FOR UPDATE`, userID).Scan(&wasEnabled); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(
+			`UPDATE users SET totp_enabled=false, totp_secret='', pending_totp_secret='' WHERE id=$1`, userID,
+		); err != nil {
+			return err
+		}
+		if !wasEnabled {
+			return nil
+		}
+		ev.ActorID, ev.Action = userID, ActionTOTPDisable
+		return recordAudit(tx, ev)
+	})
 }
 
 // CreateEmailVerificationToken stores a one-time email verification token.

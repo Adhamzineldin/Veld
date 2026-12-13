@@ -252,7 +252,7 @@ func (h *AuthHandler) ConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid code", http.StatusUnauthorized)
 		return
 	}
-	if err := h.DB.ConfirmTOTP(u.ID); err != nil {
+	if err := h.DB.ConfirmTOTP(u.ID, db.AuditEntry{IP: clientIP(r)}); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
@@ -283,7 +283,7 @@ func (h *AuthHandler) DisableTOTP(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "incorrect password", http.StatusUnauthorized)
 		return
 	}
-	if err := h.DB.DisableTOTP(u.ID); err != nil {
+	if err := h.DB.DisableTOTP(u.ID, db.AuditEntry{IP: clientIP(r)}); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
