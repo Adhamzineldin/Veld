@@ -36,8 +36,8 @@ trap resume_registry EXIT
 
 if [ "${BACKUP_STOP_REGISTRY:-1}" = 1 ] && service_running registry; then
   echo "backup: stopping the registry for a consistent snapshot (BACKUP_STOP_REGISTRY=0 to keep it up)"
+  restart_registry=1 # set first: a failed stop still gets the start on exit
   dc stop registry >/dev/null
-  restart_registry=1
 fi
 
 echo "backup: dumping the database"
