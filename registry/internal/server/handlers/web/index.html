@@ -342,6 +342,9 @@ tr:hover td{background:rgba(255,255,255,.015)}
         <button class="nav-item" data-page="orgs" data-click='["navigate","orgs"]'>
           <span class="nav-icon">🏛</span> Organisations
         </button>
+        <button class="nav-item" data-page="invitations" data-click='["navigate","invitations"]'>
+          <span class="nav-icon">✉</span> Invitations <span class="badge badge-priv hidden" id="invitations-badge" style="margin-left:auto">0</span>
+        </button>
       </div>
       <div class="nav-group">
         <div class="nav-label">Account</div>
@@ -370,7 +373,7 @@ tr:hover td{background:rgba(255,255,255,.015)}
     <div id="verify-banner" class="hidden" style="background:var(--warn-dim);border-bottom:1px solid rgba(245,158,11,.3);padding:10px 32px">
       <div style="display:flex;align-items:center;gap:12px;font-size:13px;color:var(--warn)">
         <span>⚠</span>
-        <span>Your email is not verified. Check your inbox or</span>
+        <span id="verify-banner-text">Your email address is not verified. Check your inbox or</span>
         <button class="btn btn-sm" style="background:var(--warn);color:#000;font-weight:600" data-click='["resendVerification"]'>Resend verification</button>
       </div>
     </div>
@@ -534,6 +537,15 @@ tr:hover td{background:rgba(255,255,255,.015)}
         <div id="tokens-list"></div>
       </div>
 
+      <!-- Invitations to join organisations -->
+      <div id="page-invitations" class="page hidden">
+        <div class="page-header" style="padding:0;margin-bottom:24px">
+          <div class="page-title">Invitations</div>
+          <div class="page-sub">You join an organisation only when you accept its invitation</div>
+        </div>
+        <div id="invitations-list"></div>
+      </div>
+
       <!-- Settings -->
       <div id="page-settings" class="page hidden">
         <div class="page-header" style="padding:0;margin-bottom:24px">
@@ -571,6 +583,11 @@ tr:hover td{background:rgba(255,255,255,.015)}
                 <label>Confirm new password</label>
                 <input type="password" id="pw-confirm" placeholder="••••••••"/>
               </div>
+              <div class="form-group hidden" id="pw-code-group">
+                <label>Current code from your authenticator app</label>
+                <input type="text" id="pw-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000" data-enter='["changePassword"]'/>
+              </div>
+              <p class="text-muted text-sm mb-3">Changing the password signs out your other sessions.</p>
               <button class="btn btn-primary" data-click='["changePassword"]'>Update password</button>
             </div>
           </div>
@@ -584,6 +601,10 @@ tr:hover td{background:rgba(255,255,255,.015)}
               </div>
               <p class="text-muted text-sm mb-4">Protect your account with an authenticator app (Google Authenticator, Authy, 1Password, etc.)</p>
               <div id="totp-disabled-ui">
+                <div class="form-group">
+                  <label>Confirm with your password to turn on 2FA</label>
+                  <input type="password" id="totp-setup-pw" placeholder="••••••••" autocomplete="current-password" data-enter='["startTOTPSetup"]'/>
+                </div>
                 <button class="btn btn-primary" data-click='["startTOTPSetup"]'>Enable 2FA</button>
               </div>
               <div id="totp-setup-ui" class="hidden">
@@ -620,7 +641,11 @@ tr:hover td{background:rgba(255,255,255,.015)}
             <!-- Logout -->
             <div class="card mt-4">
               <h2 style="margin-bottom:12px">Session</h2>
-              <button class="btn btn-danger" data-click='["doLogout"]'>Sign out of all sessions</button>
+              <p class="text-muted text-sm mb-3">Sign out here, or end every session of this account on every device.</p>
+              <div class="flex gap-2">
+                <button class="btn btn-ghost" data-click='["doLogout"]'>Sign out</button>
+                <button class="btn btn-danger" data-click='["logoutAll"]'>Sign out everywhere</button>
+              </div>
             </div>
           </div>
         </div>
@@ -721,27 +746,58 @@ tr:hover td{background:rgba(255,255,255,.015)}
     <div class="tabs">
       <button class="tab active" data-click='["orgTab","members",{"$":"el"}]'>Members</button>
       <button class="tab" data-click='["orgTab","packages",{"$":"el"}]'>Packages</button>
+      <button class="tab admin-only hidden" data-click='["orgTab","invitations",{"$":"el"}]'>Invitations</button>
+      <button class="tab admin-only hidden" data-click='["orgTab","settings",{"$":"el"}]'>Settings</button>
     </div>
     <div id="org-tab-members">
       <div id="org-members-list"></div>
-      <div class="form-row mt-4" style="align-items:flex-end">
-        <div class="form-group" style="margin:0">
-          <label>Add member (username)</label>
-          <input type="text" id="add-member-username" placeholder="username"/>
-        </div>
-        <div class="form-group" style="margin:0">
-          <label>Role</label>
-          <select id="add-member-role">
-            <option value="member">member</option>
-            <option value="admin">admin</option>
-            <option value="owner">owner</option>
-          </select>
-        </div>
-        <button class="btn btn-primary btn-sm" data-click='["addMember"]'>Add</button>
-      </div>
+      <p class="text-muted text-xs mt-3">People join an organisation by accepting an invitation. Owners and admins send invitations on the Invitations tab.</p>
     </div>
     <div id="org-tab-packages" class="hidden">
       <div id="org-packages-list"></div>
+    </div>
+    <div id="org-tab-invitations" class="hidden">
+      <div id="org-invitations-list"></div>
+      <div class="form-row mt-4" style="align-items:flex-end">
+        <div class="form-group" style="margin:0">
+          <label>Invite by username</label>
+          <input type="text" id="invite-username" placeholder="username" data-enter='["inviteMember"]'/>
+        </div>
+        <div class="form-group" style="margin:0">
+          <label>Role</label>
+          <select id="invite-role"></select>
+        </div>
+      </div>
+      <button class="btn btn-primary btn-sm mt-3" data-click='["inviteMember"]'>Send invitation</button>
+    </div>
+    <div id="org-tab-settings" class="hidden">
+      <div class="form-group">
+        <label style="display:flex;align-items:center;gap:10px;cursor:pointer">
+          <input type="checkbox" id="org-private-default" style="width:auto" data-change='["setOrgPrivateDefault",{"$":"el"}]'/>
+          New packages are private
+        </label>
+        <div class="text-muted text-xs mt-1">Applies to packages published from now on. Existing packages keep their visibility.</div>
+      </div>
+      <div id="org-transfer-box" class="hidden" style="border-top:1px solid var(--border);padding-top:16px;margin-top:16px">
+        <div class="section-title mb-3">Transfer ownership</div>
+        <div id="transfer-pick">
+          <div class="form-group">
+            <label>New owner (an existing member)</label>
+            <select id="transfer-target"></select>
+          </div>
+          <button class="btn btn-danger btn-sm" data-click='["startTransfer"]'>Transfer…</button>
+        </div>
+        <div id="transfer-confirm" class="hidden">
+          <div class="alert alert-danger">
+            <span class="alert-icon">⚠</span>
+            <div id="transfer-confirm-text"></div>
+          </div>
+          <div class="flex gap-2">
+            <button class="btn btn-danger btn-sm" data-click='["doTransfer"]'>Yes, transfer ownership</button>
+            <button class="btn btn-ghost btn-sm" data-click='["cancelTransfer"]'>Cancel</button>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -776,7 +832,7 @@ tr:hover td{background:rgba(255,255,255,.015)}
 <div class="modal-backdrop hidden" id="modal-deprecate">
   <div class="modal" style="max-width:420px">
     <div class="modal-header">
-      <div class="modal-title">Deprecate version</div>
+      <div class="modal-title">Deprecate <span id="deprecate-version-label"></span></div>
       <button class="modal-close" data-click='["closeModal","modal-deprecate"]'>×</button>
     </div>
     <div class="form-group">
@@ -786,6 +842,51 @@ tr:hover td{background:rgba(255,255,255,.015)}
     <div class="flex gap-2 mt-3">
       <button class="btn btn-danger" data-click='["doDeprecate"]'>Deprecate</button>
       <button class="btn btn-ghost" data-click='["closeModal","modal-deprecate"]'>Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- Yank version -->
+<div class="modal-backdrop hidden" id="modal-yank">
+  <div class="modal" style="max-width:420px">
+    <div class="modal-header">
+      <div class="modal-title">Yank <span id="yank-version-label"></span></div>
+      <button class="modal-close" data-click='["closeModal","modal-yank"]'>×</button>
+    </div>
+    <p class="text-muted text-sm mb-3">A yanked version stays downloadable by exact version but is no longer picked as the latest. You can restore it later.</p>
+    <div class="form-group">
+      <label>Reason (shown to users, 1 to 500 characters)</label>
+      <input type="text" id="yank-reason" placeholder="Broken build" maxlength="500" data-enter='["doYank"]'/>
+    </div>
+    <div class="flex gap-2 mt-3">
+      <button class="btn btn-danger" data-click='["doYank"]'>Yank</button>
+      <button class="btn btn-ghost" data-click='["closeModal","modal-yank"]'>Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- Deprecate a range of versions -->
+<div class="modal-backdrop hidden" id="modal-deprecate-range">
+  <div class="modal" style="max-width:420px">
+    <div class="modal-header">
+      <div class="modal-title">Deprecate a range of versions</div>
+      <button class="modal-close" data-click='["closeModal","modal-deprecate-range"]'>×</button>
+    </div>
+    <div class="form-group">
+      <label>Version range</label>
+      <input type="text" id="dr-range" placeholder="&lt;2.0.0"/>
+    </div>
+    <div class="form-group">
+      <label>Message (shown to users, 1 to 500 characters)</label>
+      <input type="text" id="dr-message" placeholder="Use 2.x instead" maxlength="500"/>
+    </div>
+    <div class="form-group">
+      <label>Sunset date (optional)</label>
+      <input type="date" id="dr-sunset"/>
+    </div>
+    <div class="flex gap-2 mt-3">
+      <button class="btn btn-danger" data-click='["doDeprecateRange"]'>Deprecate</button>
+      <button class="btn btn-ghost" data-click='["closeModal","modal-deprecate-range"]'>Cancel</button>
     </div>
   </div>
 </div>

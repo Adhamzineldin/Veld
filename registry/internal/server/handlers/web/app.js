@@ -8,6 +8,11 @@ const S = {
   orgDetail: null,
   partialJWT: null,
   deprecateTarget: null,
+  yankTarget: null,
+  readOnly: false,
+  armed: '',
+  invitations: [],
+  totpPassword: '',
 };
 
 // ── API ────────────────────────────────────────────────────────────────────────
@@ -18,7 +23,11 @@ async function api(method, path, body) {
   const txt = await r.text();
   let data;
   try { data = JSON.parse(txt); } catch { data = { error: txt }; }
-  if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+  if (!r.ok) {
+    const msg = data?.error || `HTTP ${r.status}`;
+    if (r.status === 403 && msg.startsWith('verify your email address first')) markReadOnly();
+    throw new Error(msg);
+  }
   return data;
 }
 
@@ -73,14 +82,38 @@ async function doRegister() {
   } catch (e) { toast(e.message, 'error'); }
 }
 
-async function doLogout() {
-  try { await api('POST', '/auth/logout'); } catch {}
+function showAuthScreen() {
   S.user = null;
+  S.readOnly = false;
   document.getElementById('app').classList.add('hidden');
   document.getElementById('auth-screen').classList.add('show');
   document.getElementById('login-form').classList.remove('hidden');
   document.getElementById('totp-step').classList.add('hidden');
   document.getElementById('register-form').classList.add('hidden');
+}
+
+async function doLogout() {
+  try { await api('POST', '/auth/logout'); } catch {}
+  showAuthScreen();
+}
+
+// logoutAll ends every session of the account, this one included.
+async function logoutAll() {
+  try {
+    await api('POST', '/auth/logout-all');
+    showAuthScreen();
+    toast('Signed out everywhere', 'success');
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+// twoStep makes a destructive button need a second click within 5 s, because
+// confirm() dialogs are not available. It returns true on the second click.
+function twoStep(key) {
+  if (S.armed === key) { S.armed = ''; return true; }
+  S.armed = key;
+  toast('Click again to confirm', 'info');
+  setTimeout(() => { if (S.armed === key) S.armed = ''; }, 5000);
+  return false;
 }
 
 async function resendVerification() {
@@ -121,6 +154,7 @@ function enterApp() {
   updateVerifyBanner();
   loadStats();
   loadGettingStarted();
+  loadInvitations();
   navigate('dashboard');
 }
 
@@ -139,10 +173,20 @@ function updateSidebar() {
   updateTOTPUI();
 }
 
+function markReadOnly() {
+  S.readOnly = true;
+  updateVerifyBanner();
+}
+
 function updateVerifyBanner() {
   const el = document.getElementById('verify-banner');
-  if (S.user && !S.user.email_verified) el.classList.remove('hidden');
-  else el.classList.add('hidden');
+  const note = document.getElementById('verify-banner-text');
+  if (S.user && !S.user.email_verified) {
+    note.textContent = S.readOnly
+      ? 'Your account is read-only until your email address is verified. You can browse and download, but publishing and changes are refused. Check your inbox or'
+      : 'Your email address is not verified. On registries that require it, the account is read-only until it is verified: you can browse and download, but not publish or change anything. Check your inbox or';
+    el.classList.remove('hidden');
+  } else el.classList.add('hidden');
 }
 
 // ── Navigation ─────────────────────────────────────────────────────────────────
@@ -159,6 +203,7 @@ function navigate(page) {
   else if (page === 'orgs') loadOrgs();
   else if (page === 'tokens') loadTokens();
   else if (page === 'settings') refreshSettingsUser();
+  else if (page === 'invitations') loadInvitations();
 }
 
 function onSidebarSearch(q) {
@@ -253,6 +298,15 @@ function renderPackages(pkgs) {
     </div>`).join('');
 }
 
+// myRole is the signed-in user's role in the org of an GET /orgs/{org} answer.
+function myRole(orgData) {
+  const me = S.user && S.user.username;
+  const m = ((orgData && orgData.members) || []).find(x => x.username === me);
+  return m ? m.role : '';
+}
+
+function canManage(role) { return role === 'owner' || role === 'admin'; }
+
 async function openPackage(org, name) {
   navigate('pkg-detail');
   document.getElementById('detail-org-name').textContent = '@' + org;
@@ -262,57 +316,115 @@ async function openPackage(org, name) {
   document.getElementById('version-list').innerHTML = '<div class="spinner" style="margin:16px auto"></div>';
   document.getElementById('detail-info-card').innerHTML = '';
   document.getElementById('detail-actions').innerHTML = '';
-
   try {
-    const [pkg, versions] = await Promise.all([
+    const [data, orgData] = await Promise.all([
       api('GET', `/packages/${enc(org)}/${enc(name)}`),
-      api('GET', `/packages/${enc(org)}/${enc(name)}/versions`),
+      api('GET', `/orgs/${enc(org)}`).catch(() => null),
     ]);
-    S.pkgDetail = { pkg, org, name };
-    document.getElementById('detail-desc').textContent = pkg.description || '';
+    S.pkgDetail = { pkg: data.package, versions: data.versions || [], org, name, role: myRole(orgData) };
+    renderPackageDetail();
+  } catch (e) { toast(e.message, 'error'); }
+}
 
-    // Actions
-    document.getElementById('detail-actions').innerHTML = `
-      <button class="btn btn-ghost btn-sm" ${act('click', 'navigate', 'packages')}>← Back</button>`;
+function renderPackageDetail() {
+  const { pkg, versions, org, name, role } = S.pkgDetail;
+  const manage = canManage(role);
+  document.getElementById('detail-desc').textContent = pkg.description || '';
+  const priv = pkg.visibility === 'private';
+  document.getElementById('detail-actions').innerHTML =
+    `<button class="btn btn-ghost btn-sm" ${act('click', 'navigate', 'packages')}>← Back</button>` +
+    (manage ? `
+      <button class="btn btn-ghost btn-sm" ${act('click', 'setPackageVisibility', priv ? 'public' : 'private')}>${priv ? 'Make public' : 'Make private'}</button>
+      <button class="btn btn-ghost btn-sm" ${act('click', 'openDeprecateRange')}>Deprecate range</button>` : '');
+  const latest = versions[0];
+  const cell = 'padding:5px 0;border:none';
+  document.getElementById('detail-info-card').innerHTML = `
+    <div class="section-title mb-3">Package info</div>
+    <table style="width:100%;border:none">
+      <tr><td class="text-muted text-sm" style="${cell}">Scope</td><td style="${cell};font-family:var(--mono);font-size:12px">@${esc(org)}</td></tr>
+      <tr><td class="text-muted text-sm" style="${cell}">Visibility</td><td style="${cell}"><span class="badge ${priv?'badge-priv':'badge-pub'}">${esc(pkg.visibility)}</span></td></tr>
+      <tr><td class="text-muted text-sm" style="${cell}">Latest</td><td style="${cell};font-family:var(--mono);font-size:12px">${latest ? 'v'+esc(latest.version) : '—'}</td></tr>
+      <tr><td class="text-muted text-sm" style="${cell}">Versions</td><td style="${cell}">${versions.length}</td></tr>
+      <tr><td class="text-muted text-sm" style="${cell}">Published</td><td style="${cell}">${timeAgo(pkg.created_at)}</td></tr>
+    </table>`;
+  renderVersions(org, name, versions, manage);
+  const lv = latest ? latest.version : '1.0.0';
+  document.getElementById('install-dep-code').textContent = `"dependencies": {\n  "@${org}/${name}": "${lv}"\n}`;
+  document.getElementById('install-pull-code').textContent = `veld pull @${org}/${name}@${lv}`;
+  document.getElementById('install-import-code').textContent =
+    `import @${org}/${name}\n// or specific files:\nimport @${org}/${name}/models/*`;
+}
 
-    // Info card
-    const latest = versions && versions[0];
-    document.getElementById('detail-info-card').innerHTML = `
-      <div class="section-title mb-3">Package info</div>
-      <table style="width:100%;border:none">
-        <tr><td class="text-muted text-sm" style="padding:5px 0;border:none">Scope</td><td style="padding:5px 0;border:none;font-family:var(--mono);font-size:12px">@${esc(org)}</td></tr>
-        <tr><td class="text-muted text-sm" style="padding:5px 0;border:none">Visibility</td><td style="padding:5px 0;border:none"><span class="badge ${pkg.visibility==='private'?'badge-priv':'badge-pub'}">${esc(pkg.visibility)}</span></td></tr>
-        <tr><td class="text-muted text-sm" style="padding:5px 0;border:none">Latest</td><td style="padding:5px 0;border:none;font-family:var(--mono);font-size:12px">${latest ? 'v'+esc(latest.version) : '—'}</td></tr>
-        <tr><td class="text-muted text-sm" style="padding:5px 0;border:none">Versions</td><td style="padding:5px 0;border:none">${versions ? versions.length : 0}</td></tr>
-        <tr><td class="text-muted text-sm" style="padding:5px 0;border:none">Published</td><td style="padding:5px 0;border:none">${timeAgo(pkg.created_at)}</td></tr>
-      </table>`;
+function renderVersions(org, name, versions, manage) {
+  const el = document.getElementById('version-list');
+  if (!versions.length) {
+    el.innerHTML = '<div class="empty"><div class="empty-icon">📦</div><div class="empty-title">No versions yet</div></div>';
+    return;
+  }
+  el.innerHTML = versions.map(v => `
+    <div class="version-row">
+      <span class="version-tag">v${esc(v.version)}</span>
+      <div class="version-meta">${versionNotes(v)}${formatBytes(v.tarball_size)} · ${timeAgo(v.published_at)}</div>
+      <div class="version-actions">
+        <button class="btn btn-ghost btn-xs" ${act('click', 'copyText2', 'veld pull @' + org + '/' + name + '@' + v.version)}>Copy pull</button>
+        ${manage ? versionButtons(org, name, v) : ''}
+      </div>
+    </div>`).join('');
+}
 
-    // Versions
-    if (!versions || !versions.length) {
-      document.getElementById('version-list').innerHTML = '<div class="empty"><div class="empty-icon">📦</div><div class="empty-title">No versions yet</div></div>';
-    } else {
-      document.getElementById('version-list').innerHTML = versions.map(v => `
-        <div class="version-row">
-          <span class="version-tag">v${esc(v.version)}</span>
-          <div class="version-meta">
-            ${v.deprecated ? `<span class="badge badge-dep">deprecated</span> ${esc(v.deprecated)} · ` : ''}
-            ${formatBytes(v.tarball_size)} · ${timeAgo(v.published_at)}
-          </div>
-          <div class="version-actions">
-            <button class="btn btn-ghost btn-xs" ${act('click', 'copyText2', 'veld pull @' + org + '/' + name + '@' + v.version)}>Copy pull</button>
-            ${!v.deprecated ? `<button class="btn btn-ghost btn-xs" ${act('click', 'openDeprecate', org, name, v.version)}>Deprecate</button>` : ''}
-          </div>
-        </div>`).join('');
-    }
+function versionNotes(v) {
+  let out = '';
+  if (v.yanked) out += `<span class="badge badge-dep">yanked</span> ${esc(v.yank_reason || '')} · `;
+  if (v.deprecated) {
+    out += `<span class="badge badge-dep">deprecated</span> ${esc(v.deprecated)}`;
+    if (v.sunset_at) out += ` (sunset ${esc(String(v.sunset_at).slice(0, 10))})`;
+    out += ' · ';
+  }
+  return out;
+}
 
-    // Install tab
-    const latest_version = latest ? latest.version : '1.0.0';
-    document.getElementById('install-dep-code').textContent =
-      `"dependencies": {\n  "@${org}/${name}": "${latest_version}"\n}`;
-    document.getElementById('install-pull-code').textContent =
-      `veld pull @${org}/${name}@${latest_version}`;
-    document.getElementById('install-import-code').textContent =
-      `import @${org}/${name}\n// or specific files:\nimport @${org}/${name}/models/*`;
+function versionButtons(org, name, v) {
+  const yank = v.yanked
+    ? `<button class="btn btn-ghost btn-xs" ${act('click', 'restoreVersion', org, name, v.version)}>Restore</button>`
+    : `<button class="btn btn-ghost btn-xs" ${act('click', 'openYank', org, name, v.version)}>Yank</button>`;
+  const dep = v.deprecated
+    ? `<button class="btn btn-ghost btn-xs" ${act('click', 'clearDeprecation', org, name, v.version)}>Clear deprecation</button>`
+    : `<button class="btn btn-ghost btn-xs" ${act('click', 'openDeprecate', org, name, v.version)}>Deprecate</button>`;
+  return yank + dep;
+}
+
+async function setPackageVisibility(visibility) {
+  const { org, name } = S.pkgDetail;
+  try {
+    await api('PATCH', `/packages/${enc(org)}/${enc(name)}`, { visibility });
+    toast(`@${org}/${name} is now ${visibility}`, 'success');
+    openPackage(org, name);
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+function openYank(org, name, version) {
+  S.yankTarget = { org, name, version };
+  document.getElementById('yank-version-label').textContent = `v${version}`;
+  openModal('modal-yank');
+}
+
+async function doYank() {
+  const { org, name, version } = S.yankTarget;
+  const reason = document.getElementById('yank-reason').value.trim();
+  if (!reason) return toast('A reason is required', 'error');
+  try {
+    await api('POST', `/packages/${enc(org)}/${enc(name)}/${enc(version)}/yank`, { reason });
+    closeModal('modal-yank');
+    toast(`v${version} yanked`, 'success');
+    openPackage(org, name);
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function restoreVersion(org, name, version) {
+  try {
+    await api('DELETE', `/packages/${enc(org)}/${enc(name)}/${enc(version)}/yank`);
+    toast(`v${version} restored`, 'success');
+    openPackage(org, name);
   } catch (e) { toast(e.message, 'error'); }
 }
 
@@ -325,16 +437,49 @@ function detailTab(tab, btn) {
 
 function openDeprecate(org, name, version) {
   S.deprecateTarget = { org, name, version };
+  document.getElementById('deprecate-version-label').textContent = `v${version}`;
+  document.getElementById('deprecate-reason').value = '';
   openModal('modal-deprecate');
 }
 
 async function doDeprecate() {
   const { org, name, version } = S.deprecateTarget;
   const reason = document.getElementById('deprecate-reason').value.trim();
+  if (!reason) return toast('A message is required', 'error');
   try {
     await api('POST', `/packages/${enc(org)}/${enc(name)}/${enc(version)}/deprecate`, { message: reason });
     closeModal('modal-deprecate');
     toast(`v${version} deprecated`, 'success');
+    openPackage(org, name);
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+// clearDeprecation sends an empty message, the API's way to undo a deprecation.
+async function clearDeprecation(org, name, version) {
+  try {
+    await api('POST', `/packages/${enc(org)}/${enc(name)}/${enc(version)}/deprecate`, { message: '' });
+    toast(`Deprecation of v${version} cleared`, 'success');
+    openPackage(org, name);
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+function openDeprecateRange() {
+  for (const id of ['dr-range', 'dr-message', 'dr-sunset']) document.getElementById(id).value = '';
+  openModal('modal-deprecate-range');
+}
+
+async function doDeprecateRange() {
+  const { org, name } = S.pkgDetail;
+  const range = document.getElementById('dr-range').value.trim();
+  const message = document.getElementById('dr-message').value.trim();
+  const day = document.getElementById('dr-sunset').value;
+  if (!range || !message) return toast('A range and a message are required', 'error');
+  const body = { range, message };
+  if (day) body.sunset = day + 'T00:00:00Z';
+  try {
+    const r = await api('POST', `/packages/${enc(org)}/${enc(name)}/deprecate`, body);
+    closeModal('modal-deprecate-range');
+    toast(`${r.count} version(s) deprecated`, 'success');
     openPackage(org, name);
   } catch (e) { toast(e.message, 'error'); }
 }
@@ -386,20 +531,35 @@ async function createOrg() {
 }
 
 async function openOrgDetail(id, name, desc) {
-  S.orgDetail = { id, name };
+  S.orgDetail = { id, name, role: '', members: [], org: null };
   document.getElementById('org-detail-title').textContent = '@' + name;
   document.getElementById('org-detail-desc').textContent = desc;
   document.getElementById('org-members-list').innerHTML = '<div class="spinner" style="margin:20px auto"></div>';
   openModal('modal-org-detail');
   orgTab('members', document.querySelector('#modal-org-detail .tab'));
+  await reloadOrg();
+}
+
+// reloadOrg fetches the org, its members and packages in one call and
+// redraws every tab of the org dialog.
+async function reloadOrg() {
+  const name = S.orgDetail.name;
   try {
-    const members = await api('GET', `/orgs/${enc(name)}/members`);
-    renderOrgMembers(members, name);
+    const data = await api('GET', `/orgs/${enc(name)}`);
+    Object.assign(S.orgDetail, { org: data.org, members: data.members || [], role: myRole(data) });
+    S.orgDetail.packages = data.packages || [];
+    document.querySelectorAll('#modal-org-detail .admin-only').forEach(el =>
+      el.classList.toggle('hidden', !canManage(S.orgDetail.role)));
+    renderOrgMembers(S.orgDetail.members);
+    renderOrgPackages(S.orgDetail.packages);
+    renderOrgSettings();
+    if (canManage(S.orgDetail.role)) loadOrgInvitations();
   } catch (e) { toast(e.message, 'error'); }
 }
 
-function renderOrgMembers(members, orgName) {
+function renderOrgMembers(members) {
   const el = document.getElementById('org-members-list');
+  const manage = canManage(S.orgDetail.role);
   if (!members || !members.length) {
     el.innerHTML = '<div class="empty" style="padding:24px"><div class="empty-sub">No members yet</div></div>';
     return;
@@ -412,56 +572,178 @@ function renderOrgMembers(members, orgName) {
         <div class="member-email">${esc(m.email||'')}</div>
       </div>
       <span class="badge badge-${m.role==='owner'?'owner':m.role==='admin'?'admin':'member'}">${esc(m.role)}</span>
-      <button class="btn btn-icon btn-xs" ${act('click', 'removeMember', m.username)}>✕</button>
+      ${manage ? `<button class="btn btn-icon btn-xs" ${act('click', 'removeMember', m.username)}>✕</button>` : ''}
     </div>`).join('');
 }
 
 function orgTab(tab, btn) {
   document.querySelectorAll('#modal-org-detail .tab').forEach(t => t.classList.remove('active'));
   if (btn) btn.classList.add('active');
-  document.getElementById('org-tab-members').classList.toggle('hidden', tab !== 'members');
-  document.getElementById('org-tab-packages').classList.toggle('hidden', tab !== 'packages');
-  if (tab === 'packages' && S.orgDetail) loadOrgPackages();
+  for (const t of ['members', 'packages', 'invitations', 'settings']) {
+    document.getElementById('org-tab-' + t).classList.toggle('hidden', tab !== t);
+  }
 }
 
-async function loadOrgPackages() {
+function renderOrgPackages(pkgs) {
   const el = document.getElementById('org-packages-list');
-  el.innerHTML = '<div class="spinner" style="margin:20px auto"></div>';
-  try {
-    const pkgs = await api('GET', `/packages?org=${enc(S.orgDetail.name)}`);
-    if (!pkgs || !pkgs.length) {
-      el.innerHTML = '<div class="empty" style="padding:24px"><div class="empty-sub">No packages in this org yet</div></div>';
-    } else {
-      el.innerHTML = pkgs.map(p => `
-        <div class="version-row">
-          <span style="font-weight:600">@${esc(p.org_name)}/${esc(p.name)}</span>
-          ${p.latest_version ? `<span class="pkg-version">v${esc(p.latest_version)}</span>` : ''}
-          <span class="text-muted text-xs">${esc(p.version_count)} versions</span>
-        </div>`).join('');
-    }
-  } catch {}
+  if (!pkgs.length) {
+    el.innerHTML = '<div class="empty" style="padding:24px"><div class="empty-sub">No packages in this org yet</div></div>';
+    return;
+  }
+  el.innerHTML = pkgs.map(p => `
+    <div class="version-row">
+      <span style="font-weight:600">@${esc(p.org_name || S.orgDetail.name)}/${esc(p.name)}</span>
+      <span class="badge ${p.visibility === 'private' ? 'badge-priv' : 'badge-pub'}">${esc(p.visibility)}</span>
+      ${p.latest_version ? `<span class="pkg-version">v${esc(p.latest_version)}</span>` : ''}
+    </div>`).join('');
 }
 
-async function addMember() {
-  const username = document.getElementById('add-member-username').value.trim();
-  const role = document.getElementById('add-member-role').value;
-  if (!username || !S.orgDetail) return;
+// ── Invitations (org side) ──
+async function loadOrgInvitations() {
+  const el = document.getElementById('org-invitations-list');
+  const sel = document.getElementById('invite-role');
+  const owner = S.orgDetail.role === 'owner';
+  sel.innerHTML = ['member', 'admin'].concat(owner ? ['owner'] : [])
+    .map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('');
   try {
-    await api('POST', `/orgs/${enc(S.orgDetail.name)}/members`, { username, role });
-    toast(`${username} added as ${role}`, 'success');
-    document.getElementById('add-member-username').value = '';
-    const members = await api('GET', `/orgs/${enc(S.orgDetail.name)}/members`);
-    renderOrgMembers(members, S.orgDetail.name);
+    const list = await api('GET', `/orgs/${enc(S.orgDetail.name)}/invitations`);
+    if (!list.length) {
+      el.innerHTML = '<div class="empty" style="padding:24px"><div class="empty-sub">No pending invitations</div></div>';
+      return;
+    }
+    el.innerHTML = list.map(i => `
+      <div class="member-row">
+        <div class="member-avatar">${esc((i.invitee||'?')[0].toUpperCase())}</div>
+        <div class="member-info">
+          <div class="member-name">${esc(i.invitee)}</div>
+          <div class="member-email">invited by ${esc(i.invited_by)} · expires ${timeAgo(i.expires_at) ? esc(String(i.expires_at).slice(0, 10)) : ''}</div>
+        </div>
+        <span class="badge badge-${i.role==='owner'?'owner':i.role==='admin'?'admin':'member'}">${esc(i.role)}</span>
+        <button class="btn btn-ghost btn-xs" ${act('click', 'cancelInvitation', i.id)}>Cancel</button>
+      </div>`).join('');
+  } catch (e) { el.innerHTML = `<div class="alert alert-danger">${esc(e.message)}</div>`; }
+}
+
+async function inviteMember() {
+  const username = document.getElementById('invite-username').value.trim();
+  const role = document.getElementById('invite-role').value;
+  if (!username) return toast('A username is required', 'error');
+  try {
+    await api('POST', `/orgs/${enc(S.orgDetail.name)}/invitations`, { username, role });
+    toast(`Invitation sent to ${username}. They join once they accept.`, 'success');
+    document.getElementById('invite-username').value = '';
+    loadOrgInvitations();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function cancelInvitation(id) {
+  try {
+    await api('DELETE', `/orgs/${enc(S.orgDetail.name)}/invitations/${enc(id)}`);
+    toast('Invitation cancelled', 'success');
+    loadOrgInvitations();
   } catch (e) { toast(e.message, 'error'); }
 }
 
 async function removeMember(username) {
-  if (!S.orgDetail || !confirm(`Remove ${username} from @${S.orgDetail.name}?`)) return;
+  if (!S.orgDetail || !twoStep('remove|' + username)) return;
   try {
     await api('DELETE', `/orgs/${enc(S.orgDetail.name)}/members/${enc(username)}`);
     toast(`${username} removed`, 'success');
-    const members = await api('GET', `/orgs/${enc(S.orgDetail.name)}/members`);
-    renderOrgMembers(members, S.orgDetail.name);
+    reloadOrg();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+// ── Org settings: default visibility, ownership transfer ──
+function renderOrgSettings() {
+  const d = S.orgDetail;
+  document.getElementById('org-private-default').checked = d.org && d.org.default_visibility === 'private';
+  const owner = d.role === 'owner';
+  document.getElementById('org-transfer-box').classList.toggle('hidden', !owner);
+  cancelTransfer();
+  const me = S.user && S.user.username;
+  document.getElementById('transfer-target').innerHTML =
+    '<option value="">Choose a member…</option>' +
+    d.members.filter(m => m.username !== me)
+      .map(m => `<option value="${esc(m.username)}">${esc(m.username)} (${esc(m.role)})</option>`).join('');
+}
+
+async function setOrgPrivateDefault(el) {
+  const next = el.checked ? 'private' : 'public';
+  try {
+    const org = await api('PATCH', `/orgs/${enc(S.orgDetail.name)}`, { default_visibility: next });
+    S.orgDetail.org = org;
+    toast(next === 'private' ? 'New packages will be private' : 'New packages will be public', 'success');
+  } catch (e) {
+    el.checked = !el.checked;
+    toast(e.message, 'error');
+  }
+}
+
+// The transfer needs two steps inside the page: pick a member, then confirm.
+function startTransfer() {
+  const target = document.getElementById('transfer-target').value;
+  if (!target) return toast('Choose the member who becomes the owner', 'error');
+  S.orgDetail.transferTo = target;
+  document.getElementById('transfer-confirm-text').textContent =
+    `Hand @${S.orgDetail.name} to ${target}? You will step down to admin. Other owners stay owners.`;
+  document.getElementById('transfer-pick').classList.add('hidden');
+  document.getElementById('transfer-confirm').classList.remove('hidden');
+}
+
+function cancelTransfer() {
+  if (S.orgDetail) S.orgDetail.transferTo = '';
+  document.getElementById('transfer-pick').classList.remove('hidden');
+  document.getElementById('transfer-confirm').classList.add('hidden');
+}
+
+async function doTransfer() {
+  const username = S.orgDetail.transferTo;
+  if (!username) return;
+  try {
+    await api('POST', `/orgs/${enc(S.orgDetail.name)}/transfer`, { username });
+    toast(`@${S.orgDetail.name} now belongs to ${username}`, 'success');
+    await reloadOrg();
+    loadOrgs();
+  } catch (e) { toast(e.message, 'error'); cancelTransfer(); }
+}
+
+// ── Invitations (invitee side) ──
+async function loadInvitations() {
+  try {
+    S.invitations = await api('GET', '/invitations');
+  } catch { S.invitations = []; }
+  const badge = document.getElementById('invitations-badge');
+  badge.textContent = S.invitations.length;
+  badge.classList.toggle('hidden', !S.invitations.length);
+  renderInvitations();
+}
+
+function renderInvitations() {
+  const el = document.getElementById('invitations-list');
+  if (!S.invitations.length) {
+    el.innerHTML = '<div class="empty"><div class="empty-icon">✉</div><div class="empty-title">No pending invitations</div></div>';
+    return;
+  }
+  el.innerHTML = S.invitations.map(i => `
+    <div class="card mb-3">
+      <div style="display:flex;align-items:center;gap:12px">
+        <div style="flex:1">
+          <div style="font-weight:700">@${esc(i.org)}${i.org_display_name ? ' · ' + esc(i.org_display_name) : ''}</div>
+          <div class="text-muted text-sm">${esc(i.invited_by)} invited you as <span class="badge badge-${i.role==='owner'?'owner':i.role==='admin'?'admin':'member'}">${esc(i.role)}</span> · expires ${esc(String(i.expires_at).slice(0, 10))}</div>
+        </div>
+        <button class="btn btn-primary btn-sm" ${act('click', 'respondInvitation', i.id, 'accept')}>Accept</button>
+        <button class="btn btn-ghost btn-sm" ${act('click', 'respondInvitation', i.id, 'decline')}>Decline</button>
+      </div>
+    </div>`).join('');
+}
+
+async function respondInvitation(id, answer) {
+  try {
+    if (answer === 'accept') await api('POST', `/invitations/${enc(id)}/accept`);
+    else await api('POST', `/invitations/${enc(id)}/decline`);
+    toast(answer === 'accept' ? 'You joined the organisation' : 'Invitation declined', 'success');
+    loadInvitations();
+    if (answer === 'accept') loadOrgs();
   } catch (e) { toast(e.message, 'error'); }
 }
 
@@ -524,7 +806,7 @@ async function createToken() {
 }
 
 async function deleteToken(id, name) {
-  if (!confirm(`Revoke token "${name}"? This cannot be undone.`)) return;
+  if (!twoStep('token|' + id)) return;
   try {
     await api('DELETE', '/tokens/' + enc(id));
     toast('Token revoked', 'success');
@@ -542,15 +824,21 @@ function updateTOTPUI() {
   document.getElementById('totp-disabled-ui').classList.toggle('hidden', !!enabled);
   document.getElementById('totp-enabled-ui').classList.toggle('hidden', !enabled);
   document.getElementById('totp-setup-ui').classList.add('hidden');
+  updatePasswordForm();
 }
 
+// Turning 2FA on asks for the account password: the server needs it for the
+// setup and again to confirm, so it is held only until the flow ends.
 async function startTOTPSetup() {
-  document.getElementById('totp-disabled-ui').classList.add('hidden');
-  document.getElementById('totp-setup-ui').classList.remove('hidden');
+  const pw = document.getElementById('totp-setup-pw').value;
+  if (!pw) return toast('Enter your password to turn on two-factor authentication', 'error');
   const qrEl = document.getElementById('qr-container');
   qrEl.innerHTML = '<div class="spinner" style="margin:0 auto"></div>';
   try {
-    const r = await api('POST', '/auth/setup-totp');
+    const r = await api('POST', '/auth/setup-totp', { password: pw });
+    S.totpPassword = pw;
+    document.getElementById('totp-disabled-ui').classList.add('hidden');
+    document.getElementById('totp-setup-ui').classList.remove('hidden');
     document.getElementById('totp-secret-display').value = r.secret;
     qrEl.innerHTML = '';
     const canvas = document.createElement('canvas');
@@ -567,6 +855,8 @@ async function startTOTPSetup() {
 }
 
 function cancelTOTPSetup() {
+  S.totpPassword = '';
+  document.getElementById('totp-setup-pw').value = '';
   document.getElementById('totp-setup-ui').classList.add('hidden');
   document.getElementById('totp-disabled-ui').classList.remove('hidden');
   document.getElementById('totp-confirm-code').value = '';
@@ -576,12 +866,12 @@ async function confirmTOTP() {
   const code = document.getElementById('totp-confirm-code').value.replace(/\s/g, '');
   if (code.length !== 6) return toast('Enter the 6-digit code from your app', 'error');
   try {
-    await api('POST', '/auth/confirm-totp', { code });
+    await api('POST', '/auth/confirm-totp', { code, password: S.totpPassword });
     toast('Two-factor authentication enabled!', 'success');
     S.user.totp_enabled = true;
-    document.getElementById('totp-setup-ui').classList.add('hidden');
-    document.getElementById('totp-confirm-code').value = '';
+    cancelTOTPSetup();
     updateTOTPUI();
+    updatePasswordForm();
   } catch (e) { toast(e.message, 'error'); }
 }
 
@@ -598,6 +888,7 @@ async function disableTOTP() {
     document.getElementById('disable-totp-code').value = '';
     S.user.totp_enabled = false;
     updateTOTPUI();
+    updatePasswordForm();
   } catch (e) { toast(e.message, 'error'); }
 }
 
@@ -610,14 +901,28 @@ async function refreshSettingsUser() {
   } catch {}
 }
 
+// The 2FA code field of the change-password form shows only while 2FA is on.
+function updatePasswordForm() {
+  document.getElementById('pw-code-group').classList.toggle('hidden', !(S.user && S.user.totp_enabled));
+}
+
 async function changePassword() {
   const current = document.getElementById('pw-current').value;
   const nw = document.getElementById('pw-new').value;
-  const confirm = document.getElementById('pw-confirm').value;
+  const again = document.getElementById('pw-confirm').value;
+  const code = document.getElementById('pw-code').value.replace(/\s/g, '');
+  const twoFactor = !!(S.user && S.user.totp_enabled);
   if (!current || !nw) return toast('All fields are required', 'error');
-  if (nw !== confirm) return toast('Passwords do not match', 'error');
+  if (nw !== again) return toast('Passwords do not match', 'error');
   if (nw.length < 8) return toast('Password must be at least 8 characters', 'error');
-  toast('Password change is not yet implemented in this version.', 'info');
+  if (twoFactor && code.length !== 6) return toast('Enter the 6-digit code from your app', 'error');
+  const body = { current_password: current, new_password: nw };
+  if (twoFactor) body.current_code = code;
+  try {
+    await api('POST', '/auth/change-password', body);
+    toast('Password changed. Your other sessions were signed out.', 'success');
+    for (const id of ['pw-current', 'pw-new', 'pw-confirm', 'pw-code']) document.getElementById(id).value = '';
+  } catch (e) { toast(e.message, 'error'); }
 }
 
 // ── Modal helpers ──────────────────────────────────────────────────────────────
@@ -691,9 +996,13 @@ const ACTIONS = {
   switchAuthTab, showLoginForm, doLogin, doTOTPLogin, doRegister, doLogout,
   resendVerification, navigate, onSidebarSearch, filterPackages, loadPackages,
   openPackage, detailTab, openDeprecate, doDeprecate, openModal, closeModal,
-  copyText, copyText2, createOrg, openOrgDetail, orgTab, addMember, removeMember,
+  copyText, copyText2, createOrg, openOrgDetail, orgTab, removeMember,
   createToken, deleteToken, startTOTPSetup, cancelTOTPSetup, confirmTOTP,
-  disableTOTP, changePassword, normalizeOrgName, onVisFilterChange,
+  disableTOTP, changePassword, normalizeOrgName, onVisFilterChange, logoutAll,
+  setPackageVisibility, openYank, doYank, restoreVersion, clearDeprecation,
+  openDeprecateRange, doDeprecateRange, inviteMember, cancelInvitation,
+  setOrgPrivateDefault, startTransfer, cancelTransfer, doTransfer,
+  respondInvitation,
 };
 
 // act returns the data attribute for a generated element. The JSON is escaped
