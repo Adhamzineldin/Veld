@@ -97,8 +97,8 @@ const userSelectCols = `SELECT id,email,username,password_hash,email_verified,to
 
 func (d *DB) CreateUser(u *models.User) error {
 	_, err := d.conn.Exec(
-		`INSERT INTO users(id,email,username,password_hash,created_at) VALUES($1,$2,$3,$4,$5)`,
-		u.ID, u.Email, u.Username, u.PasswordHash, u.CreatedAt,
+		`INSERT INTO users(id,email,username,password_hash,email_verified,created_at) VALUES($1,$2,$3,$4,$5,$6)`,
+		u.ID, u.Email, u.Username, u.PasswordHash, u.EmailVerified, u.CreatedAt,
 	)
 	return err
 }
