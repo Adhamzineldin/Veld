@@ -185,3 +185,21 @@ func TestNegativeFileRateLimitIsAStartupError(t *testing.T) {
 		t.Fatalf("zero (use the default) must stay valid: %v", err)
 	}
 }
+
+// The resend-verification limit can be set in the config file as well, and the
+// environment variable still wins over it.
+func TestResendVerificationLimitComesFromTheConfigFile(t *testing.T) {
+	args := runCase(t, settingCase{file: `{"dsn":"d","secret":"0123456789abcdef","rate_limits":{"resend_verification_per_account_per_hour":7}}`})
+	cfg, err := serveConfig(args, io.Discard)
+	if err != nil || cfg.RateLimits.ResendVerification != 7 {
+		t.Fatalf("serveConfig = %+v, %v; want ResendVerification 7", cfg.RateLimits, err)
+	}
+	args = runCase(t, settingCase{
+		file: `{"dsn":"d","secret":"0123456789abcdef","rate_limits":{"resend_verification_per_account_per_hour":7}}`,
+		env:  map[string]string{"RATE_RESEND_VERIFICATION": "3"},
+	})
+	cfg, err = serveConfig(args, io.Discard)
+	if err != nil || cfg.RateLimits.ResendVerification != 3 {
+		t.Fatalf("serveConfig = %+v, %v; want ResendVerification 3 from the environment", cfg.RateLimits, err)
+	}
+}

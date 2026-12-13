@@ -15,9 +15,9 @@ type Limits struct {
 	TwoFactorFailures int `json:"two_factor_failures_per_account"`
 	TokensPerAccount  int `json:"tokens_per_account_per_hour"`
 	PublishPerToken   int `json:"publish_per_token_per_hour"`
-	// ResendVerification is per account and hour. It has no config-file key yet:
-	// it is set by RATE_RESEND_VERIFICATION.
-	ResendVerification int `json:"-"`
+	// ResendVerification is per account and hour. The environment variable
+	// RATE_RESEND_VERIFICATION overrides the file value.
+	ResendVerification int `json:"resend_verification_per_account_per_hour"`
 }
 
 // FailureWindow is the window over which failed logins and failed 2FA codes count.
