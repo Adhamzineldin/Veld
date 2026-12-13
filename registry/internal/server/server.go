@@ -348,5 +348,5 @@ func (s *Server) Handler() http.Handler {
 	if s.throttle != nil {
 		inner = handlers.WithClientAddress(s.throttle.Clients, inner)
 	}
-	return requestLog(s.reqLog, securityHeaders(isHTTPS(s.cfg.BaseURL), s.cors.wrap(inner)))
+	return requestLog(s.reqLog, securityHeaders(isHTTPS(s.cfg.BaseURL), apiNoStore(s.cors.wrap(inner))))
 }
