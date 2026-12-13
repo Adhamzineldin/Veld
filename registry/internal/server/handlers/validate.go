@@ -150,6 +150,9 @@ func ValidatePackage(org, name, version string, tarball io.Reader, lim Limits) (
 		if err := checkEntryName(hdr.Name); err != nil {
 			return nil, err
 		}
+		if err := checkSize(hdr, lim.UnpackedBytes-total); err != nil {
+			return nil, err
+		}
 		// A repeated name is ambiguous: an extractor may keep either copy, so
 		// the digest checked here could differ from the bytes a client installs.
 		if seen[hdr.Name] {
@@ -176,7 +179,7 @@ func ValidatePackage(org, name, version string, tarball io.Reader, lim Limits) (
 			manifest = m
 			continue
 		}
-		n, err := io.Copy(h, tr)
+		n, err := io.Copy(h, io.LimitReader(tr, lim.UnpackedBytes-total+1))
 		if err != nil {
 			return nil, errors.New("tarball is corrupt or exceeds the size limit")
 		}
@@ -193,6 +196,22 @@ func ValidatePackage(org, name, version string, tarball io.Reader, lim Limits) (
 		return nil, err
 	}
 	return manifest, nil
+}
+
+// checkSize refuses a sparse entry and any entry whose declared size does not
+// fit in the remaining unpacked budget, before a byte of it is read: the reader
+// expands holes above the gzip-level limit, so hashing them would cost CPU
+// without bound.
+func checkSize(hdr *tar.Header, remaining int64) error {
+	for k := range hdr.PAXRecords {
+		if strings.HasPrefix(k, "GNU.sparse.") {
+			return fmt.Errorf("tarball entry %q is a sparse file", hdr.Name)
+		}
+	}
+	if hdr.Size < 0 || hdr.Size > remaining {
+		return errors.New("tarball unpacks to more than the size limit")
+	}
+	return nil
 }
 
 func checkEntryName(n string) error {

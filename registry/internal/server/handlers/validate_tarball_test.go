@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // gzipData compresses data. Writing to a buffer cannot fail.
@@ -243,5 +244,86 @@ func TestValidatePackageAcceptsDirectoryEntries(t *testing.T) {
 	entries := append([]entry{{name: "contracts/", typ: tar.TypeDir}}, goodEntries()...)
 	if _, err := ValidatePackage("acme", "lib", "1.0.0", bytes.NewReader(gzipData(entriesTar(t, entries))), DefaultLimits()); err != nil {
 		t.Fatalf("refused a clean directory entry: %v", err)
+	}
+}
+
+// paxRecord encodes one PAX record, whose length prefix counts itself.
+func paxRecord(key, value string) string {
+	body := " " + key + "=" + value + "\n"
+	n := len(body) + 1
+	for len(strconv.Itoa(n)+body) != n {
+		n++
+	}
+	return strconv.Itoa(n) + body
+}
+
+// sparseArchive is a PAX 1.0 sparse entry: the archive is tiny, but the
+// reader reports realsize bytes of zeros for the entry. The Go writer refuses
+// GNU.sparse records, so the extended header is written by hand. The archive
+// also carries a valid manifest, so only the sparse entry can make it fail.
+func sparseArchive(t testing.TB, realsize int64) []byte {
+	t.Helper()
+	rec := paxRecord("GNU.sparse.major", "1") + paxRecord("GNU.sparse.minor", "0") +
+		paxRecord("GNU.sparse.name", "contracts/b.veld") +
+		paxRecord("GNU.sparse.realsize", strconv.FormatInt(realsize, 10))
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "PaxHeaders/entry", Size: int64(len(rec))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(tw, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "contracts/b.veld", Mode: 0o644, Size: 512}); err != nil {
+		t.Fatal(err)
+	}
+	block := make([]byte, 512)
+	copy(block, "0\n") // an empty sparse map: the whole entry is a hole
+	if _, err := tw.Write(block); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b := buf.Bytes()
+	b[156] = tar.TypeXHeader
+	copy(b[148:156], "        ")
+	sum := 0
+	for _, c := range b[:512] {
+		sum += int(c)
+	}
+	copy(b[148:156], fmt.Sprintf("%06o\x00 ", sum))
+	return b
+}
+
+// withSparse is a valid package archive followed by the sparse entry.
+func withSparse(t testing.TB, realsize int64) []byte {
+	good := entriesTar(t, goodEntries())
+	// drop the 1024-byte end-of-archive marker, append the sparse entry
+	return append(good[:len(good)-1024:len(good)-1024], sparseArchive(t, realsize)...)
+}
+
+// A sparse entry would expand past the unpacked limit while being hashed. It
+// is refused before a single byte of the hole is read.
+func TestValidatePackageRefusesSparseEntries(t *testing.T) {
+	for _, size := range []int64{DefaultLimits().UnpackedBytes + 1, 1 << 40, 1<<63 - 1} {
+		data := gzipData(withSparse(t, size))
+		start := time.Now()
+		_, err := ValidatePackage("acme", "lib", "1.0.0", bytes.NewReader(data), DefaultLimits())
+		if err == nil {
+			t.Fatalf("accepted a sparse entry of %d bytes", size)
+		}
+		if d := time.Since(start); d > 2*time.Second {
+			t.Fatalf("refusing a sparse entry of %d bytes took %v", size, d)
+		}
+	}
+}
+
+// A sparse entry within the limit is refused too: the archive is not what the
+// manifest checksums describe, and the Rust packer never writes one.
+func TestValidatePackageRefusesSmallSparseEntry(t *testing.T) {
+	data := gzipData(withSparse(t, 100))
+	if _, err := ValidatePackage("acme", "lib", "1.0.0", bytes.NewReader(data), DefaultLimits()); err == nil {
+		t.Fatal("accepted a sparse entry")
 	}
 }
