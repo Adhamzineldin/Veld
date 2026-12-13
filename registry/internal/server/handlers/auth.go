@@ -42,21 +42,25 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	emailAddr, username, err := normalizeRegistration(body.Email, body.Username, body.Password)
+	u, err := NewAccount(body.Email, body.Username, body.Password)
 	if err != nil {
+		if errors.Is(err, errPasswordHash) {
+			jsonError(w, "server error", http.StatusInternalServerError)
+			return
+		}
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	// A friendly answer for a taken name; the case-insensitive unique indexes
 	// decide a race between two registrations.
-	if taken, err := h.DB.GetUserByEmail(emailAddr); err != nil {
+	if taken, err := h.DB.GetUserByEmail(u.Email); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	} else if taken != nil {
 		jsonError(w, "email or username already taken", http.StatusConflict)
 		return
 	}
-	if taken, err := h.DB.GetUserByUsername(username); err != nil {
+	if taken, err := h.DB.GetUserByUsername(u.Username); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	} else if taken != nil {
@@ -64,19 +68,6 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(body.Password), bcrypt.DefaultCost)
-	if err != nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
-		return
-	}
-
-	u := &models.User{
-		ID:           serverauth.GenerateID(),
-		Email:        emailAddr,
-		Username:     username,
-		PasswordHash: string(hash),
-		CreatedAt:    time.Now().UTC(),
-	}
 	if err := h.DB.CreateUser(u); err != nil {
 		if db.IsUniqueViolation(err) {
 			jsonError(w, "email or username already taken", http.StatusConflict)

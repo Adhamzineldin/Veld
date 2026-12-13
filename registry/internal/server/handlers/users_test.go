@@ -39,3 +39,31 @@ func TestNormalizeRegistration(t *testing.T) {
 		})
 	}
 }
+
+func TestNewAccountNormalisesAndHashes(t *testing.T) {
+	u, err := NewAccount("  Admin@Example.COM ", "Admin", "correct horse")
+	if err != nil {
+		t.Fatalf("NewAccount: %v", err)
+	}
+	if u.Email != "admin@example.com" || u.Username != "admin" {
+		t.Fatalf("stored as %q / %q, want lowercase trimmed values", u.Email, u.Username)
+	}
+	if u.PasswordHash == "" || u.PasswordHash == "correct horse" || u.ID == "" {
+		t.Fatalf("password was not hashed or no id was made: %+v", u)
+	}
+}
+
+func TestNewAccountRejectsBadFields(t *testing.T) {
+	cases := []struct{ email, username, password string }{
+		{"", "admin", "correct horse"},
+		{"not-an-email", "admin", "correct horse"},
+		{"a@example.com", "ad", "correct horse"},
+		{"a@example.com", "admin", "short"},
+		{"a@example.com", "admin", strings.Repeat("x", 73)},
+	}
+	for _, c := range cases {
+		if _, err := NewAccount(c.email, c.username, c.password); err == nil {
+			t.Errorf("NewAccount(%q, %q, ...) accepted an invalid account", c.email, c.username)
+		}
+	}
+}
