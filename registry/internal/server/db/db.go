@@ -255,85 +255,73 @@ func (d *DB) ListOrgMembers(orgID string) ([]*models.OrgMember, error) {
 // of owners. A non-nil error refuses the change and is returned unchanged.
 type MemberCheck func(actorRole, targetRole string, owners int) error
 
+// withLockedOrg runs fn in one transaction that first locks the org row.
+// Membership changes to one org therefore run one after the other, and each
+// sees the state the previous one left behind.
+func (d *DB) withLockedOrg(orgID string, fn func(tx *sql.Tx) error) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		var locked string
+		if err := tx.QueryRow(`SELECT id FROM orgs WHERE id=$1 FOR UPDATE`, orgID).Scan(&locked); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}
+
+// roleOf returns the user's role in the org, "" when the user is not a member.
+func roleOf(tx *sql.Tx, orgID, userID string) (string, error) {
+	var r string
+	err := tx.QueryRow(`SELECT role FROM org_members WHERE org_id=$1 AND user_id=$2`, orgID, userID).Scan(&r)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return r, err
+}
+
 // ChangeMember reads the roles and the owner count, runs check, and applies
-// the change (nextRole "" removes the member) in one transaction that first
-// locks the org row. Concurrent changes to one org therefore run one after
-// the other, and each sees the owner count the previous one left, so two
-// owners removing each other at once can never leave the org without one.
-func (d *DB) ChangeMember(orgID, actorID, targetID, nextRole string, check MemberCheck) (err error) {
-	tx, err := d.conn.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() {
+// the change (nextRole "" removes the member) in one locked transaction.
+// Two owners removing each other at once can never leave the org without one.
+func (d *DB) ChangeMember(orgID, actorID, targetID, nextRole string, check MemberCheck) error {
+	return d.withLockedOrg(orgID, func(tx *sql.Tx) error {
+		actorRole, err := roleOf(tx, orgID, actorID)
 		if err != nil {
-			_ = tx.Rollback() // the error being returned is the one that matters
+			return err
 		}
-	}()
-	var locked string
-	if err = tx.QueryRow(`SELECT id FROM orgs WHERE id=$1 FOR UPDATE`, orgID).Scan(&locked); err != nil {
-		return err
-	}
-	role := func(userID string) (string, error) {
-		var r string
-		e := tx.QueryRow(`SELECT role FROM org_members WHERE org_id=$1 AND user_id=$2`, orgID, userID).Scan(&r)
-		if errors.Is(e, sql.ErrNoRows) {
-			return "", nil
+		targetRole, err := roleOf(tx, orgID, targetID)
+		if err != nil {
+			return err
 		}
-		return r, e
-	}
-	actorRole, err := role(actorID)
-	if err != nil {
-		return err
-	}
-	targetRole, err := role(targetID)
-	if err != nil {
-		return err
-	}
-	var owners int
-	if err = tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=$1 AND role='owner'`, orgID).Scan(&owners); err != nil {
-		return err
-	}
-	if err = check(actorRole, targetRole, owners); err != nil {
-		return err
-	}
-	if nextRole == "" {
-		_, err = tx.Exec(`DELETE FROM org_members WHERE org_id=$1 AND user_id=$2`, orgID, targetID)
-	} else {
+		var owners int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=$1 AND role='owner'`, orgID).Scan(&owners); err != nil {
+			return err
+		}
+		if err := check(actorRole, targetRole, owners); err != nil {
+			return err
+		}
+		if nextRole == "" {
+			_, err = tx.Exec(`DELETE FROM org_members WHERE org_id=$1 AND user_id=$2`, orgID, targetID)
+			return err
+		}
 		_, err = tx.Exec(`
 			INSERT INTO org_members(org_id,user_id,role) VALUES($1,$2,$3)
 			ON CONFLICT(org_id,user_id) DO UPDATE SET role=EXCLUDED.role`, orgID, targetID, nextRole)
-	}
-	if err != nil {
 		return err
-	}
-	return tx.Commit()
+	})
 }
 
 // CreateOrgWithOwner creates the org and makes ownerID its owner in one
 // transaction: either both rows exist or neither does.
-func (d *DB) CreateOrgWithOwner(o *models.Org, ownerID string) (err error) {
-	tx, err := d.conn.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback() // the error being returned is the one that matters
+func (d *DB) CreateOrgWithOwner(o *models.Org, ownerID string) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(
+			`INSERT INTO orgs(id,name,display_name,description,created_at) VALUES($1,$2,$3,$4,$5)`,
+			o.ID, o.Name, o.DisplayName, o.Description, o.CreatedAt,
+		); err != nil {
+			return err
 		}
-	}()
-	if _, err = tx.Exec(
-		`INSERT INTO orgs(id,name,display_name,description,created_at) VALUES($1,$2,$3,$4,$5)`,
-		o.ID, o.Name, o.DisplayName, o.Description, o.CreatedAt,
-	); err != nil {
+		_, err := tx.Exec(`INSERT INTO org_members(org_id,user_id,role) VALUES($1,$2,'owner')`, o.ID, ownerID)
 		return err
-	}
-	if _, err = tx.Exec(
-		`INSERT INTO org_members(org_id,user_id,role) VALUES($1,$2,'owner')`, o.ID, ownerID,
-	); err != nil {
-		return err
-	}
-	return tx.Commit()
+	})
 }
 
 // ── Packages ──────────────────────────────────────────────────────────────────
