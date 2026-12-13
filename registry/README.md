@@ -30,6 +30,7 @@ See `registry.config.example.json`.
 | PostgreSQL DSN (required) | `--dsn` | `VELD_DSN` | `dsn` | |
 | Tarball directory | `--storage` | `VELD_STORAGE` | `storage` | `./packages` |
 | JWT secret, 16+ chars (required) | `--secret` | `VELD_SECRET` | `secret` | |
+| Refuse a service publish with a breaking change and no major bump | | `VERSION_CHECK_ENFORCE` | `version_check_enforce` | `false` (warn only) |
 | Public URL for email links | | `VELD_BASE_URL` | `base_url` | |
 | SMTP | | `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | `smtp.*` | disabled |
 

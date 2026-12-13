@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server"
@@ -23,7 +24,10 @@ type fileConfig struct {
 	StoragePath string `json:"storage"`
 	JWTSecret   string `json:"secret"`
 	BaseURL     string `json:"base_url"`
-	SMTP        struct {
+	// VersionCheckEnforce refuses a service publish whose breaking change has no
+	// major version bump. Off by default: such a publish is only reported.
+	VersionCheckEnforce bool `json:"version_check_enforce"`
+	SMTP                struct {
 		Host     string `json:"host"`
 		Port     int    `json:"port"`
 		Username string `json:"username"`
@@ -81,11 +85,12 @@ func run() error {
 	fc := loadFile(cfgPath)
 
 	cfg := server.Config{
-		Addr:        first(flagAddr, os.Getenv("VELD_ADDR"), fc.Addr, ":8080"),
-		DSN:         first(flagDSN, os.Getenv("VELD_DSN"), fc.DSN),
-		StoragePath: first(flagStorage, os.Getenv("VELD_STORAGE"), fc.StoragePath, "./packages"),
-		JWTSecret:   first(flagSecret, os.Getenv("VELD_SECRET"), fc.JWTSecret),
-		BaseURL:     first(os.Getenv("VELD_BASE_URL"), fc.BaseURL),
+		Addr:                first(flagAddr, os.Getenv("VELD_ADDR"), fc.Addr, ":8080"),
+		DSN:                 first(flagDSN, os.Getenv("VELD_DSN"), fc.DSN),
+		StoragePath:         first(flagStorage, os.Getenv("VELD_STORAGE"), fc.StoragePath, "./packages"),
+		JWTSecret:           first(flagSecret, os.Getenv("VELD_SECRET"), fc.JWTSecret),
+		BaseURL:             first(os.Getenv("VELD_BASE_URL"), fc.BaseURL),
+		EnforceVersionCheck: boolSetting("VERSION_CHECK_ENFORCE", fc.VersionCheckEnforce),
 		Email: email.Config{
 			Host:     first(os.Getenv("SMTP_HOST"), fc.SMTP.Host),
 			Port:     fc.SMTP.Port,
@@ -112,4 +117,19 @@ func run() error {
 	defer stop()
 	fmt.Printf("Veld Registry listening on %s (storage: %s)\n", cfg.Addr, cfg.StoragePath)
 	return srv.Start(ctx)
+}
+
+// boolSetting reads a boolean from the environment variable env when it is
+// set to a valid value, and from the config file otherwise.
+func boolSetting(env string, fromFile bool) bool {
+	raw := os.Getenv(env)
+	if raw == "" {
+		return fromFile
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: %s=%q is not a boolean; using the config file value\n", env, raw)
+		return fromFile
+	}
+	return v
 }

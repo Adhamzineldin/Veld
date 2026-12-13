@@ -4,6 +4,7 @@
   "storage": "./packages",
   "secret": "replace-this-with-openssl-rand-hex-32",
   "base_url": "https://registry.yourcompany.com",
+  "version_check_enforce": false,
   "smtp": {
     "host": "smtp.example.com",
     "port": 587,
