@@ -330,6 +330,9 @@ func (h *PackageHandler) commitVersion(file multipart.File, c publishCommit) (*m
 	if err != nil {
 		return nil, err
 	}
+	// The client's free-form manifest text is never stored or served: the version
+	// keeps only what the registry validated (the dependencies, set above).
+	manifest.Manifest = ""
 	manifestJSON, err := json.Marshal(manifest)
 	if err != nil {
 		return nil, err
