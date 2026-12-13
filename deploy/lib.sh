@@ -15,7 +15,7 @@ fi
 
 # env_value NAME: the last NAME=value in the env file, without quotes.
 env_value() {
-  grep -E "^$1=" "$VELD_ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '"\r'
+  { grep -E "^$1=" "$VELD_ENV_FILE" || true; } | tail -n 1 | cut -d= -f2- | tr -d '"\r'
 }
 
 if [ -z "${VELD_DATA_DIR:-}" ]; then
