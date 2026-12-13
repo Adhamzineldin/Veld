@@ -11,6 +11,7 @@ import (
 	"log"
 	"mime/multipart"
 	"net/http"
+	"strings"
 	"time"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
@@ -468,7 +469,12 @@ func (h *PackageHandler) Download(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// DeprecateVersion handles POST /api/v1/packages/{org}/{name}/{version}/deprecate
+// DeprecateVersion handles POST /api/v1/packages/{org}/{name}/{version}/deprecate.
+// The message is trimmed and at most 500 characters. A message sets the
+// deprecation; an empty (or blank) message clears it, together with its sunset.
+// Clearing a version that is not deprecated changes and records nothing, and the
+// answer says so. This is the only way to undo a deprecation: the range route
+// refuses an empty message.
 func (h *PackageHandler) DeprecateVersion(w http.ResponseWriter, r *http.Request) {
 	pkg, ok := h.managedPackage(w, r, serverauth.RoleAdmin, "forbidden")
 	if !ok {
@@ -481,6 +487,11 @@ func (h *PackageHandler) DeprecateVersion(w http.ResponseWriter, r *http.Request
 		jsonError(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
+	message := strings.TrimSpace(body.Message)
+	if len(message) > maxDeprecationMessage {
+		jsonError(w, "a deprecation message is at most 500 characters", http.StatusBadRequest)
+		return
+	}
 	ver, err := h.DB.GetPackageVersion(pkg.ID, r.PathValue("version"))
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
@@ -490,9 +501,17 @@ func (h *PackageHandler) DeprecateVersion(w http.ResponseWriter, r *http.Request
 		jsonError(w, "version not found", http.StatusNotFound)
 		return
 	}
-	if err := h.DB.DeprecatePackageVersion(pkg.ID, ver.Version, body.Message,
-		versionAudit(r, pkg, ver.Version, map[string]any{"message": body.Message})); err != nil {
+	if message == "" && ver.Deprecated == "" {
+		jsonOK(w, map[string]string{"message": "version is not deprecated; nothing to clear"})
+		return
+	}
+	if err := h.DB.DeprecatePackageVersion(pkg.ID, ver.Version, message,
+		versionAudit(r, pkg, ver.Version, map[string]any{"message": message})); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
+	if message == "" {
+		jsonOK(w, map[string]string{"message": "deprecation cleared"})
 		return
 	}
 	jsonOK(w, map[string]string{"message": "deprecated"})

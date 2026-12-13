@@ -117,7 +117,7 @@ or 404 (hidden or missing). Rate-limited routes answer 429 with `Retry-After`.
 | `POST /packages/{org}/{name}/deployments` | write, owner or admin | Record `environment` and `version`. Audited. |
 | `GET /packages/{org}/{name}/{version}/download` | public | The tarball. Sends `Deprecation`, `Sunset`, `Link` and `X-Veld-Latest` headers where they apply. A yanked version still downloads. |
 | `POST /packages/{org}/{name}/deprecate` | write, owner or admin | Deprecate every live version in a `range` (`message`, optional `sunset`). One audit row per changed version. |
-| `POST /packages/{org}/{name}/{version}/deprecate` | write, owner or admin | Deprecate one version; an empty `message` clears it. Audited. |
+| `POST /packages/{org}/{name}/{version}/deprecate` | write, owner or admin | Deprecate one version; an empty or blank `message` clears it (answer says so; clearing nothing is not audited). Audited. |
 | `POST /packages/{org}/{name}/{version}/yank` | write, owner or admin | Yank with a required `reason`. 409 when already yanked. Audited. |
 | `DELETE /packages/{org}/{name}/{version}/yank` | write, owner or admin | Restore a yanked version. 409 when not yanked. Audited. |
 | `DELETE /packages/{org}/{name}/{version}` | delete, owner | Unpublish a version (the number is never reused: a later publish of it answers 409; its download answers 410). Audited. |
@@ -269,8 +269,13 @@ the reason is required) yanks a version. `DELETE .../{version}/yank` (owner or a
 `POST /api/v1/packages/{org}/{name}/deprecate` (owner or admin) deprecates every live version
 in a range: `{"range": "<2.0.0", "message": "use 2.x", "sunset": "2027-06-01T00:00:00Z"}`.
 The range uses Cargo's syntax (`^1.2`, `~1.2.3`, `1.*`, `>=1, <2`). `message` is required;
-`sunset` is an optional RFC 3339 date. The response lists the versions it changed.
-`POST .../{version}/deprecate` still deprecates one version.
+`sunset` is an optional RFC 3339 date. An empty message is refused with 400: the range route only
+deprecates. The response lists the versions it changed.
+
+`POST .../{version}/deprecate` sets or clears one version: `{"message": "use 2.x"}` deprecates it
+(trimmed, at most 500 characters), and an empty or blank message clears the deprecation and its
+sunset. That is the only way to undo a deprecation. The answer says `deprecation cleared`, or
+`version is not deprecated; nothing to clear` (200, no audit row) when there was nothing to clear.
 
 Nothing is deprecated automatically. Publishing a new major version answers with a
 `suggestion` that gives the one command to deprecate the older majors.
