@@ -141,21 +141,6 @@ func (h *OrgHandler) RemoveMember(w http.ResponseWriter, r *http.Request) {
 		func() { jsonNoContent(w) })
 }
 
-// orgAndTarget resolves the org named in the path, which the caller's
-// credential must be allowed on, and the user named username. It answers the
-// error itself and returns ok=false when the request must stop.
-func (h *OrgHandler) orgAndTarget(w http.ResponseWriter, r *http.Request, username string) (*models.Org, *models.User, bool) {
-	org, ok := h.orgFor(w, r)
-	if !ok {
-		return nil, nil, false
-	}
-	target, ok := h.targetUser(w, username)
-	if !ok {
-		return nil, nil, false
-	}
-	return org, target, true
-}
-
 // orgFor resolves the org named in the path, which the caller's credential
 // must be allowed on. It answers the error itself and returns ok=false when
 // the request must stop.
@@ -187,18 +172,19 @@ func (h *OrgHandler) targetUser(w http.ResponseWriter, username string) (*models
 	return target, true
 }
 
-// isOwner answers 403 and returns false unless userID is an owner of orgID.
-func (h *OrgHandler) isOwner(w http.ResponseWriter, orgID, userID string) bool {
+// callerRole is the role of userID in orgID, RoleNone for a non-member. It
+// answers a database failure itself and returns ok=false when the request
+// must stop.
+func (h *OrgHandler) callerRole(w http.ResponseWriter, orgID, userID string) (serverauth.Role, bool) {
 	m, err := h.DB.GetOrgMember(orgID, userID)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
-		return false
+		return serverauth.RoleNone, false
 	}
-	if m == nil || !serverauth.Role(m.Role).AtLeast(serverauth.RoleOwner) {
-		jsonError(w, serverauth.ErrTransferForbidden.Error(), http.StatusForbidden)
-		return false
+	if m == nil {
+		return serverauth.RoleNone, true
 	}
-	return true
+	return serverauth.Role(m.Role), true
 }
 
 // changeMember checks a membership change against auth.MembershipChange and
@@ -211,7 +197,21 @@ func (h *OrgHandler) changeMember(w http.ResponseWriter, r *http.Request, userna
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	org, target, ok := h.orgAndTarget(w, r, username)
+	org, ok := h.orgFor(w, r)
+	if !ok {
+		return
+	}
+	// Only owners and admins manage members. The check runs before the target
+	// lookup, so a caller who may not manage members cannot probe usernames.
+	role, ok := h.callerRole(w, org.ID, u.ID)
+	if !ok {
+		return
+	}
+	if err := serverauth.CheckManager(role); err != nil {
+		jsonError(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	target, ok := h.targetUser(w, username)
 	if !ok {
 		return
 	}
@@ -279,7 +279,12 @@ func (h *OrgHandler) Transfer(w http.ResponseWriter, r *http.Request) {
 	}
 	// The owner check comes before the target lookup, so a caller who is not
 	// an owner cannot tell an unknown username from a known one.
-	if !h.isOwner(w, org.ID, u.ID) {
+	role, ok := h.callerRole(w, org.ID, u.ID)
+	if !ok {
+		return
+	}
+	if !role.AtLeast(serverauth.RoleOwner) {
+		jsonError(w, serverauth.ErrTransferForbidden.Error(), http.StatusForbidden)
 		return
 	}
 	target, ok := h.targetUser(w, body.Username)
