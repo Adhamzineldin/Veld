@@ -46,8 +46,10 @@ Evidence paths are relative to `registry/`. Test names are in
 | Two-factor failures lock the account | met | `TestTwoFactorFailuresLockTheAccount` |
 | Password change needs the current password (and the second factor when on) | met | `handlers/password.go:15`, `password.go:39` |
 | Registration can be closed or limited to company domains | met | `handlers/registration.go:31-77`; `TestRegistrationClosedRefusesEveryone`, `TestRegistrationDomainAllowsOnlyListedDomains` |
+| Domain mode proves the address belongs to the company | partly | It compares the typed address only. Without SMTP nothing checks it; with SMTP an unverified account can sign in and do everything except publish. See the README. |
 | Accounts are verified by email before publishing (when email is configured) | met | `handlers/packages.go:163`; `TestPublishNeedsVerifiedEmailWhenEmailIsConfigured`. Off when no SMTP is set, by design. |
 | Registration is limited per client address | met | `TestRegistrationIsLimitedPerClientAddress` |
+| Registration does not reveal whether an email or username is taken | partly | Known trade-off: `register` answers 409 "email or username already taken", so a caller can learn that an address or name exists (`handlers/auth.go:72`, `auth.go:83`). The per-address registration limit bounds the probing. |
 | Username enumeration is blocked for non-members | met | `TestNonManagerCannotProbeUsernames`, `TestNonOwnerCannotProbeUsernames` |
 
 ## 3. Session management (V3)

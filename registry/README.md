@@ -148,6 +148,15 @@ server, so a stolen cookie stops working. API tokens (`vtk_...`) are separate an
 Failed logins and failed 2FA codes are counted per account over 15 minutes; a lockout is answered
 with 429 and shows in the request log as a 429 line (it is logged, not audited).
 
+Registration answers reveal whether an email address or username is already taken (a 409
+conflict). This is a known trade-off: the sign-up limit per address bounds probing, and the
+answer is what lets a person pick a free name.
+
+Registration mode `domain` checks only the address the person types. It does not prove ownership of
+that address. Without SMTP nothing verifies it, so anyone can register as `x@company.com`. With
+SMTP configured, an unverified account can still sign in and do everything except publish.
+Use `closed` (accounts created by an admin) when the sign-up must be trusted.
+
 ## Audit log
 
 An org owner reads the org's audit log at `GET /orgs/{org}/audit`. A row is written in the same
