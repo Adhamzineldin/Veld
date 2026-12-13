@@ -141,6 +141,31 @@ func (h *OrgHandler) RemoveMember(w http.ResponseWriter, r *http.Request) {
 		func() { jsonNoContent(w) })
 }
 
+// orgAndTarget resolves the org named in the path, which the caller's
+// credential must be allowed on, and the user named username. It answers the
+// error itself and returns ok=false when the request must stop.
+func (h *OrgHandler) orgAndTarget(w http.ResponseWriter, r *http.Request, username string) (*models.Org, *models.User, bool) {
+	org, err := h.DB.GetOrgByName(r.PathValue("org"))
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return nil, nil, false
+	}
+	if org == nil || !serverauth.TokenAllowsOrg(r, org.ID) {
+		jsonError(w, "org not found", http.StatusNotFound)
+		return nil, nil, false
+	}
+	target, err := h.DB.GetUserByUsername(username)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return nil, nil, false
+	}
+	if target == nil {
+		jsonError(w, "user not found", http.StatusNotFound)
+		return nil, nil, false
+	}
+	return org, target, true
+}
+
 // changeMember checks a membership change against auth.MembershipChange and
 // applies it, both inside one locked transaction (db.ChangeMember). Every
 // member mutation goes through here.
@@ -151,26 +176,12 @@ func (h *OrgHandler) changeMember(w http.ResponseWriter, r *http.Request, userna
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	org, err := h.DB.GetOrgByName(r.PathValue("org"))
-	if err != nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
-		return
-	}
-	if org == nil || !serverauth.TokenAllowsOrg(r, org.ID) {
-		jsonError(w, "org not found", http.StatusNotFound)
-		return
-	}
-	target, err := h.DB.GetUserByUsername(username)
-	if err != nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
-		return
-	}
-	if target == nil {
-		jsonError(w, "user not found", http.StatusNotFound)
+	org, target, ok := h.orgAndTarget(w, r, username)
+	if !ok {
 		return
 	}
 	var refused error
-	err = h.DB.ChangeMember(org.ID, u.ID, target.ID, string(next), func(actor, current string, owners int) error {
+	err := h.DB.ChangeMember(org.ID, u.ID, target.ID, string(next), func(actor, current string, owners int) error {
 		change := serverauth.MembershipChange{
 			Actor: serverauth.Role(actor), Current: serverauth.Role(current), Next: next, Owners: owners,
 		}
