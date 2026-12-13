@@ -37,6 +37,8 @@ services:
       # Closed by default: accounts are made with `admin create-user`. Opening
       # sign-up is a deliberate change in .env (see README.md, upgrade).
       REGISTRATION_MODE: ${REGISTRATION_MODE:-closed}
+      # Required in "domain" mode: the email domains that may sign up, comma-separated.
+      REGISTRATION_DOMAINS: ${REGISTRATION_DOMAINS:-}
       # The only proxy whose X-Forwarded-For the registry believes: the Caddy
       # container, at its fixed address on the edge network.
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.30.10.10/32}
