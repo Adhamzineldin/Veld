@@ -70,7 +70,8 @@ func (p corsPolicy) wrap(next http.Handler) http.Handler {
 		h.Add("Vary", "Origin")
 		if origin := r.Header.Get("Origin"); origin != "" && p.allowed[origin] {
 			h.Set("Access-Control-Allow-Origin", origin)
-			h.Set("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
+			h.Set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
+			h.Set("Access-Control-Expose-Headers", "Retry-After,X-Request-ID")
 			h.Set("Access-Control-Allow-Headers", "Authorization,Content-Type")
 		}
 		if r.Method == http.MethodOptions {

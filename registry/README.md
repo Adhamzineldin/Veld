@@ -139,7 +139,8 @@ itself and inline, images from itself and `data:`, no framing), `X-Content-Type-
 `https://` URL, so a plain-HTTP development server is not pinned to HTTPS.
 
 CORS: only the registry's own origin is allowed by default. `CORS_ALLOWED_ORIGINS` adds exact
-origins (`https://host[:port]`; wildcards are rejected at start-up).
+origins (`https://host[:port]`; wildcards are rejected at start-up). An allowed origin may use GET, POST,
+PUT, PATCH, DELETE and OPTIONS and may read the `Retry-After` and `X-Request-ID` response headers.
 
 ## Sessions and accounts
 
