@@ -4,6 +4,7 @@
 //	veld-registry [serve] [flags]          run the server (the default)
 //	veld-registry admin create-user ...    create an account from the shell
 //	veld-registry verify ...               check stored tarballs against the database
+//	veld-registry migrate-storage ...      move tarballs to content-addressed keys (--dry-run to preview)
 //
 // Configuration precedence (highest first): flags, environment variables,
 // registry.config.json, defaults.
@@ -69,12 +70,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	switch args[0] {
 	case "serve":
 		return serve(args[1:], stdout, stderr)
+	case "migrate-storage":
+		return runMigrateStorage(args[1:], stdout, stderr)
 	case "verify":
 		return runVerify(args[1:], stdout, stderr)
 	case "admin":
 		return runAdmin(args[1:], stdin, stdout, stderr)
 	default:
-		return fmt.Errorf("unknown command %q: use serve, admin create-user or verify", args[0])
+		return fmt.Errorf("unknown command %q: use serve, admin create-user, verify or migrate-storage", args[0])
 	}
 }
 

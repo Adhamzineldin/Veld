@@ -262,3 +262,32 @@ func (s *Store) migrateOne(v *models.PackageVersion) error {
 	}
 	return nil
 }
+
+// PlanLegacy reports what MigrateLegacy would do, and writes nothing: neither
+// the database nor the storage changes. Migrated counts the legacy versions
+// whose file matches its sha256 and would move, Failed those that would be left
+// where they are.
+func (s *Store) PlanLegacy(ctx context.Context) (MigrateReport, error) {
+	var rep MigrateReport
+	versions, err := s.db.ListLegacyVersions(Prefix)
+	if err != nil {
+		return rep, fmt.Errorf("list legacy versions: %w", err)
+	}
+	for _, v := range versions {
+		if err := ctx.Err(); err != nil {
+			return rep, err
+		}
+		if _, err := Key(v.TarballSHA); err != nil {
+			rep.Failed++
+			continue
+		}
+		ok, err := s.holds(v.TarballKey, v.TarballSHA)
+		if err != nil || !ok {
+			log.Printf("migrate blob (dry run): version %s of %s would stay on its legacy key", v.Version, v.TarballKey)
+			rep.Failed++
+			continue
+		}
+		rep.Migrated++
+	}
+	return rep, nil
+}
