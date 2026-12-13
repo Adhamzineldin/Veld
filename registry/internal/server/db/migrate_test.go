@@ -158,7 +158,7 @@ func TestMigrateAdoptsLegacySchema(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = d.Close() })
 	if got := readLedger(t, c); fmt.Sprint(got) != fmt.Sprint([]ledgerRow{{1, "initial_schema"}, {400, "audit_events"}}) {
-		t.Fatalf("ledger after adoption = %v, want only the baseline", got)
+		t.Fatalf("ledger after adoption = %v, want the baseline and audit_events", got)
 	}
 	var hash, username string
 	if err := c.QueryRow(`SELECT password_hash, username FROM users WHERE id = 'u1'`).Scan(&hash, &username); err != nil {
