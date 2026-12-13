@@ -24,11 +24,40 @@ import (
 
 func main() {
 	err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
-	if err == nil || errors.Is(err, flag.ErrHelp) {
-		return
+	os.Exit(exitStatus(err, os.Stderr))
+}
+
+// usageError marks a command line the flag package rejected. The flag package has
+// already printed the reason and the usage, so exitStatus does not print it again.
+type usageError struct{ err error }
+
+func (u usageError) Error() string { return u.err.Error() }
+func (u usageError) Unwrap() error { return u.err }
+
+// parseFlags parses args; a rejected command line becomes a usageError (exit 2).
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return err
+		}
+		return usageError{err}
 	}
-	fmt.Fprintln(os.Stderr, "error:", err)
-	os.Exit(1)
+	return nil
+}
+
+// exitStatus maps a command result to the process exit status: 0 for success and
+// -h, 2 for a bad command line, 1 for any other error, which it prints to stderr.
+func exitStatus(err error, stderr io.Writer) int {
+	var usage usageError
+	switch {
+	case err == nil, errors.Is(err, flag.ErrHelp):
+		return 0
+	case errors.As(err, &usage):
+		return 2
+	default:
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
 }
 
 // run dispatches on the first argument. No argument, or a flag, means serve.
@@ -58,7 +87,7 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	var s settings
 	fs := newFlags("veld-registry", stderr)
 	s.bind(fs)
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	cfg, err := s.resolve()

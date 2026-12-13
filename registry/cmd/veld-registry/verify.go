@@ -15,7 +15,7 @@ func runVerify(args []string, stdout, stderr io.Writer) error {
 	var s settings
 	fs := newFlags("veld-registry verify", stderr)
 	s.bind(fs)
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	cfg, err := s.resolve()

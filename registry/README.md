@@ -73,6 +73,9 @@ veld-registry verify --dsn "$VELD_DSN" --storage /data/packages
   argv. The command prints the username, never the email.
 - `verify` checks every stored tarball that is not deleted against the sha256 and size recorded at
   publish. It prints each `missing:` or `corrupt:` problem and exits 1 if there is any.
+- `verify` never creates or migrates the schema: a database that has no schema, or is behind this
+  binary, is an error. Start the server once (`serve`) to migrate it first.
+- Exit status: 0 on success and for `-h`, 2 for a bad command-line flag (as before), 1 for any other error.
 
 In the container: `docker compose exec -T registry veld-registry verify`.
 

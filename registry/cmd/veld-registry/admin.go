@@ -30,7 +30,7 @@ func createUser(args []string, stdin io.Reader, stdout, stderr io.Writer) error 
 	s.bind(fs)
 	fs.StringVar(&email, "email", "", "email address of the new account")
 	fs.StringVar(&username, "username", "", "username of the new account")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if email == "" || username == "" {
