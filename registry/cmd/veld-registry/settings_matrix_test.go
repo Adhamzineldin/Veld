@@ -14,11 +14,7 @@ import (
 // allEnv lists every environment variable the registry reads. The matrix test
 // clears them all first so the machine's own environment cannot leak in.
 var allEnv = []string{
-<<<<<<< HEAD
-	"VELD_CONFIG", "VELD_ADDR", "VELD_DSN", "VELD_STORAGE", "VELD_SECRET", "VELD_BASE_URL",
-=======
-	"VELD_ADDR", "VELD_DSN", "VELD_STORAGE", "VELD_SECRET", "VELD_TOTP_KEY", "VELD_BASE_URL",
->>>>>>> r2/auth
+	"VELD_CONFIG", "VELD_ADDR", "VELD_DSN", "VELD_STORAGE", "VELD_SECRET", "VELD_TOTP_KEY", "VELD_BASE_URL",
 	"CORS_ALLOWED_ORIGINS", "TRUSTED_PROXIES", "VERSION_CHECK_ENFORCE",
 	"REGISTRATION_MODE", "REGISTRATION_DOMAINS",
 	"MAX_UPLOAD_BYTES", "MAX_UNPACKED_BYTES", "MAX_PACKAGE_FILES", "ORG_QUOTA_BYTES",
