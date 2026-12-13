@@ -104,6 +104,7 @@ too long) is a 422 like any invalid manifest.
   and, for `bump_required`, a `warnings` list.
 - `bump_required` is only a warning while `VERSION_CHECK_ENFORCE` is off. When it is on, the
   publish answers 422 and stores nothing.
+- The `[signatures]` table of a service is kept even without `[check]`: it is the baseline for the next check.
 - Versions published before the check existed read as `not_checked`.
 
 ## Dependents
