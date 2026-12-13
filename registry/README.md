@@ -40,7 +40,7 @@ The schema is created automatically on first start.
 ## Yanking a version
 
 `POST /api/v1/packages/{org}/{name}/{version}/yank` with `{"reason": "..."}` (owner or admin;
-the reason is required) yanks a version. `POST .../{version}/unyank` restores it.
+the reason is required) yanks a version. `DELETE .../{version}/yank` (owner or admin) restores it.
 
 - A yanked version stays downloadable by its exact number, so existing lockfiles keep working.
 - It is hidden from new resolution: its listing entry has `"yanked": true`, `yank_reason`, and

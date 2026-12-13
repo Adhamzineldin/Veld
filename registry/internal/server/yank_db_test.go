@@ -89,14 +89,14 @@ func TestYankNeedsAReasonAndIsNotRepeated(t *testing.T) {
 func TestUnyankRestoresTheVersion(t *testing.T) {
 	e, owner := yankFixture(t)
 	e.Do(http.MethodPost, "/api/v1/packages/acme/lib/1.1.0/yank", owner.Token, map[string]string{"reason": "bad"})
-	if r, _ := e.Do(http.MethodPost, "/api/v1/packages/acme/lib/1.1.0/unyank", owner.Token, nil); r.Status != http.StatusOK {
+	if r, _ := e.Do(http.MethodDelete, "/api/v1/packages/acme/lib/1.1.0/yank", owner.Token, nil); r.Status != http.StatusOK {
 		t.Fatalf("unyank: status %d", r.Status)
 	}
 	v := versionsOf(t, e, owner.Token)["1.1.0"]
 	if v.Yanked || v.Deprecated != "" || v.YankReason != "" {
 		t.Fatalf("after unyank = %+v, want a plain version", v)
 	}
-	if r, _ := e.Do(http.MethodPost, "/api/v1/packages/acme/lib/1.1.0/unyank", owner.Token, nil); r.Status != http.StatusConflict {
+	if r, _ := e.Do(http.MethodDelete, "/api/v1/packages/acme/lib/1.1.0/yank", owner.Token, nil); r.Status != http.StatusConflict {
 		t.Fatalf("unyank of a live version: status %d, want 409", r.Status)
 	}
 }

@@ -167,7 +167,7 @@ func (s *Server) registerRoutes() {
 		{"POST /api/v1/packages/{org}/{name}/deprecate", &writeScope, pkgH.DeprecateRange},
 		{"POST /api/v1/packages/{org}/{name}/{version}/deprecate", &writeScope, pkgH.DeprecateVersion},
 		{"POST /api/v1/packages/{org}/{name}/{version}/yank", &writeScope, pkgH.YankVersion},
-		{"POST /api/v1/packages/{org}/{name}/{version}/unyank", &writeScope, pkgH.UnyankVersion},
+		{"DELETE /api/v1/packages/{org}/{name}/{version}/yank", &writeScope, pkgH.UnyankVersion},
 		{"DELETE /api/v1/packages/{org}/{name}/{version}", &deleteScope, pkgH.DeleteVersion},
 	}
 	for _, rt := range routes {
