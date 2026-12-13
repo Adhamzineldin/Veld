@@ -11,13 +11,6 @@ import (
 // InvitationTTL is how long an invitation stays open.
 const InvitationTTL = 14 * 24 * time.Hour
 
-// Invitation audit actions.
-const (
-	ActionInviteCreate  = "invitation.create"
-	ActionInviteCancel  = "invitation.cancel"
-	ActionInviteDecline = "invitation.decline"
-)
-
 // Invitation errors, matched with errors.Is.
 var (
 	ErrAlreadyMember  = errors.New("user is already a member")
@@ -48,9 +41,8 @@ func (d *DB) purgeExpiredInvitations() error {
 // CreateInvitation records an invitation of inviteeID to the org with role.
 // check runs under the org lock with the inviter's role, the invited role
 // and the owner count, like the rules of a membership change. An open invitation of
-// the same person that has expired is replaced. The invitation is audited in
-// the same transaction.
-func (d *DB) CreateInvitation(id, orgID, actorID, inviteeID, role string, check InviteCheck, ev AuditEntry) (*models.Invitation, error) {
+// the same person that has expired is replaced. Only the acceptance is audited.
+func (d *DB) CreateInvitation(id, orgID, actorID, inviteeID, role string, check InviteCheck) (*models.Invitation, error) {
 	var out *models.Invitation
 	err := d.withLockedOrg(orgID, func(tx *sql.Tx) error {
 		actorRole, err := roleOf(tx, orgID, actorID)
@@ -87,9 +79,7 @@ func (d *DB) CreateInvitation(id, orgID, actorID, inviteeID, role string, check 
 		if out, err = scanInvitation(tx.QueryRow(invitationSelect+` WHERE i.id=$1`, id)); err != nil {
 			return err
 		}
-		ev.ActorID, ev.OrgID, ev.Action = actorID, orgID, ActionInviteCreate
-		ev.Detail = map[string]any{"role": role, "invitation": id, "expires_at": out.ExpiresAt.UTC().Format(time.RFC3339)}
-		return recordAudit(tx, ev)
+		return nil
 	})
 	return out, err
 }
@@ -127,42 +117,28 @@ func (d *DB) queryInvitations(q string, arg string) ([]*models.Invitation, error
 	return out, rows.Err()
 }
 
-// CancelInvitation deletes the org's open invitation id and audits it.
+// CancelInvitation deletes the org's open invitation id.
 // ErrNoInvitation means there is none.
-func (d *DB) CancelInvitation(orgID, id, actorID string, ev AuditEntry) error {
-	return d.inTx(func(tx *sql.Tx) error {
-		var invitee, role string
-		err := tx.QueryRow(`DELETE FROM org_invitations i USING users u
-			WHERE i.id=$1 AND i.org_id=$2 AND u.id=i.invitee_id AND i.expires_at > now()
-			RETURNING u.username, i.role`, id, orgID).Scan(&invitee, &role)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNoInvitation
-		}
-		if err != nil {
-			return err
-		}
-		ev.ActorID, ev.OrgID, ev.Action, ev.Target = actorID, orgID, ActionInviteCancel, invitee
-		ev.Detail = map[string]any{"role": role, "invitation": id}
-		return recordAudit(tx, ev)
-	})
+func (d *DB) CancelInvitation(orgID, id string) error {
+	res, err := d.conn.Exec(`DELETE FROM org_invitations WHERE id=$1 AND org_id=$2 AND expires_at > now()`, id, orgID)
+	return oneRow(res, err)
 }
 
-// DeclineInvitation deletes the invitation addressed to userID and audits it.
-func (d *DB) DeclineInvitation(id, userID string, ev AuditEntry) error {
-	return d.inTx(func(tx *sql.Tx) error {
-		var orgID, role string
-		err := tx.QueryRow(`DELETE FROM org_invitations WHERE id=$1 AND invitee_id=$2
-			RETURNING org_id, role`, id, userID).Scan(&orgID, &role)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNoInvitation
-		}
-		if err != nil {
-			return err
-		}
-		ev.ActorID, ev.OrgID, ev.Action = userID, orgID, ActionInviteDecline
-		ev.Detail = map[string]any{"role": role, "invitation": id}
-		return recordAudit(tx, ev)
-	})
+// DeclineInvitation deletes the invitation addressed to userID.
+func (d *DB) DeclineInvitation(id, userID string) error {
+	res, err := d.conn.Exec(`DELETE FROM org_invitations WHERE id=$1 AND invitee_id=$2`, id, userID)
+	return oneRow(res, err)
+}
+
+// oneRow turns a delete that removed nothing into ErrNoInvitation.
+func oneRow(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNoInvitation
+	}
+	return nil
 }
 
 // AcceptInvitation makes userID a member with the invited role and deletes the
