@@ -789,7 +789,7 @@ async function createToken() {
   if (!name) return toast('Token name is required', 'error');
   const scopes = [];
   if (document.getElementById('scope-read').checked) scopes.push('read');
-  if (document.getElementById('scope-publish').checked) scopes.push('publish');
+  if (document.getElementById('scope-publish').checked) scopes.push('write'); // the server's name for publish
   if (document.getElementById('scope-admin').checked) scopes.push('admin');
   if (!scopes.length) return toast('Select at least one scope', 'error');
   const expDays = parseInt(document.getElementById('new-token-exp').value) || 0;

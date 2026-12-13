@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
 )
 
 func webMux() *http.ServeMux {
@@ -246,6 +248,21 @@ func TestEveryGeneratedActionIsRegistered(t *testing.T) {
 	for _, m := range used {
 		if !known[m[1]] {
 			t.Errorf("act() names %q, which ACTIONS does not register", m[1])
+		}
+	}
+}
+
+// Every scope name the token form sends must be one the server accepts, or
+// creating a token with that box ticked fails with "unknown scope".
+func TestTokenFormSendsOnlyKnownScopes(t *testing.T) {
+	_, script := get(t, webMux(), "/assets/app.js")
+	pushed := regexp.MustCompile(`scopes\.push\('([a-z]+)'\)`).FindAllStringSubmatch(script, -1)
+	if len(pushed) == 0 {
+		t.Fatal("no scopes.push('...') found in app.js")
+	}
+	for _, m := range pushed {
+		if _, err := serverauth.ParseScopes([]string{m[1]}); err != nil {
+			t.Errorf("token form sends scope %q: %v", m[1], err)
 		}
 	}
 }
