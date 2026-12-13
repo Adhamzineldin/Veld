@@ -62,6 +62,9 @@ func TestOwnerTransfersToAMember(t *testing.T) {
 		t.Fatalf("transfer status %d, want 200", status)
 	}
 	roles := memberRoles(t, e, "acme")
+	if owners := countRole(roles, "owner"); owners != 1 {
+		t.Fatalf("%d owners after transfer, want exactly 1 (roles %v)", owners, roles)
+	}
 	if roles["carol"] != "owner" || roles["alice"] != "admin" || roles["bob"] != "admin" {
 		t.Fatalf("roles after transfer = %v", roles)
 	}
