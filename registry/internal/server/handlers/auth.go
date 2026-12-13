@@ -503,7 +503,7 @@ func (h *AuthHandler) CreateToken(w http.ResponseWriter, r *http.Request) {
 		tok.ParentID = parent.ID
 	}
 
-	if err := h.DB.CreateToken(tok); err != nil {
+	if err := h.DB.CreateToken(tok, db.AuditEntry{IP: clientIP(r)}); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
@@ -545,9 +545,9 @@ func (h *AuthHandler) DeleteToken(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var err error
 	if parent := serverauth.GetToken(r); parent != nil {
-		err = h.DB.DeleteChildToken(id, u.ID, parent.ID)
+		err = h.DB.DeleteChildToken(id, u.ID, parent.ID, db.AuditEntry{IP: clientIP(r)})
 	} else {
-		err = h.DB.DeleteToken(id, u.ID)
+		err = h.DB.DeleteToken(id, u.ID, db.AuditEntry{IP: clientIP(r)})
 	}
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)

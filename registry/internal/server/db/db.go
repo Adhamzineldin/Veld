@@ -532,14 +532,21 @@ func (d *DB) DeletePackageVersion(packageID, version string) (bool, error) {
 
 // ── Tokens ────────────────────────────────────────────────────────────────────
 
-func (d *DB) CreateToken(t *models.Token) error {
+func (d *DB) CreateToken(t *models.Token, ev AuditEntry) error {
 	scopes, _ := json.Marshal(t.Scopes)
-	_, err := d.conn.Exec(`
-		INSERT INTO tokens(id,user_id,org_id,parent_token_id,name,token_hash,scopes,expires_at,created_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		t.ID, t.UserID, nullStr(t.OrgID), nullStr(t.ParentID), t.Name, t.TokenHash, string(scopes), t.ExpiresAt, t.CreatedAt,
-	)
-	return err
+	return d.inTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`
+			INSERT INTO tokens(id,user_id,org_id,parent_token_id,name,token_hash,scopes,expires_at,created_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+			t.ID, t.UserID, nullStr(t.OrgID), nullStr(t.ParentID), t.Name, t.TokenHash, string(scopes), t.ExpiresAt, t.CreatedAt,
+		); err != nil {
+			return err
+		}
+		// The hash and the plain value never reach the audit row.
+		ev.ActorID, ev.OrgID, ev.Action, ev.Target = t.UserID, t.OrgID, ActionTokenCreate, t.ID
+		ev.Detail = map[string]any{"name": t.Name, "scopes": t.Scopes, "parent_token_id": t.ParentID}
+		return recordAudit(tx, ev)
+	})
 }
 
 func (d *DB) GetTokenByHash(hash string) (*models.Token, error) {
@@ -598,19 +605,33 @@ func (d *DB) listTokens(where string, args ...any) ([]*models.Token, error) {
 	return out, rows.Err()
 }
 
-func (d *DB) DeleteToken(id, userID string) error {
-	_, err := d.conn.Exec(
-		`DELETE FROM tokens WHERE id=$1 AND user_id=$2`, id, userID,
-	)
-	return err
+func (d *DB) DeleteToken(id, userID string, ev AuditEntry) error {
+	return d.deleteToken(`id=$1 AND user_id=$2`, []any{id, userID}, userID, ev)
 }
 
 // DeleteChildToken deletes token id only if the API token parentID created it.
-func (d *DB) DeleteChildToken(id, userID, parentID string) error {
-	_, err := d.conn.Exec(
-		`DELETE FROM tokens WHERE id=$1 AND user_id=$2 AND parent_token_id=$3`, id, userID, parentID,
-	)
-	return err
+func (d *DB) DeleteChildToken(id, userID, parentID string, ev AuditEntry) error {
+	return d.deleteToken(`id=$1 AND user_id=$2 AND parent_token_id=$3`, []any{id, userID, parentID}, userID, ev)
+}
+
+// deleteToken deletes the token that where selects and records it, in one
+// transaction. Nothing matching means nothing deleted and nothing audited.
+func (d *DB) deleteToken(where string, args []any, actorID string, ev AuditEntry) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		var id, name string
+		var orgID sql.NullString
+		err := tx.QueryRow(`DELETE FROM tokens WHERE `+where+` RETURNING id, org_id, name`, args...).
+			Scan(&id, &orgID, &name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		ev.ActorID, ev.OrgID, ev.Action, ev.Target = actorID, orgID.String, ActionTokenDelete, id
+		ev.Detail = map[string]any{"name": name}
+		return recordAudit(tx, ev)
+	})
 }
 
 func (d *DB) TouchToken(id string) {
