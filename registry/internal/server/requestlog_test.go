@@ -120,21 +120,30 @@ func TestStatusRecorderKeepsResponseControllerWorking(t *testing.T) {
 	}
 }
 
-// A panicking handler must still leave its one log line, with status 500 and
-// the request ID, and the panic value itself must stay out of the logs.
-func TestPanickingHandlerStillLogsOneLine(t *testing.T) {
+// A panicking handler leaves its one log line, with status 500 and the request
+// ID; the caller gets a JSON 500 with the same request ID, the server keeps
+// running (the panic does not escape), and the panic value stays out of the
+// logs and the answer.
+func TestPanickingHandlerAnswersJSON500AndLogsOneLine(t *testing.T) {
 	var logs bytes.Buffer
 	h := requestLog(slog.New(slog.NewJSONHandler(&logs, nil)), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic("boom with secret-value")
 	}))
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Error("the panic was swallowed; net/http must still see it")
-			}
-		}()
-		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/x?token=q", nil))
-	}()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/x?token=q", nil))
+	if rec.Code != http.StatusInternalServerError || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("answer = %d %q, want JSON 500", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body is not JSON: %v: %s", err, rec.Body.String())
+	}
+	if body["error"] != "internal error" || body["request_id"] == "" || body["request_id"] != rec.Header().Get(requestIDHeader) {
+		t.Errorf("body = %v, header id %q", body, rec.Header().Get(requestIDHeader))
+	}
+	if strings.Contains(rec.Body.String(), "secret-value") {
+		t.Errorf("panic value reached the answer: %s", rec.Body.String())
+	}
 	if n := strings.Count(strings.TrimSpace(logs.String()), "\n") + 1; n != 1 {
 		t.Fatalf("want one log line, got %d:\n%s", n, logs.String())
 	}
@@ -142,11 +151,32 @@ func TestPanickingHandlerStillLogsOneLine(t *testing.T) {
 	if entry["status"] != float64(http.StatusInternalServerError) {
 		t.Errorf("status = %v, want 500", entry["status"])
 	}
-	if id, _ := entry["request_id"].(string); id == "" {
-		t.Errorf("no request_id in %v", entry)
+	if id, _ := entry["request_id"].(string); id == "" || id != body["request_id"] {
+		t.Errorf("request_id %v does not match the answer %q", entry["request_id"], body["request_id"])
 	}
 	if strings.Contains(logs.String(), "secret-value") || strings.Contains(logs.String(), "token=") {
 		t.Errorf("panic value or query reached the log: %s", logs.String())
+	}
+}
+
+// Once the response has started there is no clean 500 to send: the panic is
+// re-raised so net/http drops the connection, and the line is still logged.
+func TestPanicAfterResponseStartedIsReRaised(t *testing.T) {
+	var logs bytes.Buffer
+	h := requestLog(slog.New(slog.NewJSONHandler(&logs, nil)), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		panic("late")
+	}))
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic was swallowed after the response started")
+			}
+		}()
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/x", nil))
+	}()
+	if entry := lastLogLine(t, &logs); entry["status"] != float64(http.StatusOK) {
+		t.Errorf("status = %v, want the 200 already sent", entry["status"])
 	}
 }
 
