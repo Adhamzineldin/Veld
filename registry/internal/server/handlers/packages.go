@@ -418,10 +418,11 @@ func (h *PackageHandler) DeleteVersion(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "version not found", http.StatusNotFound)
 		return
 	}
-	// The tombstone and the file removal share one locked transaction: a
-	// concurrent publish of the same bytes cannot slip in between the reference
-	// check and the removal. A failed file removal leaves an orphan, never a
-	// broken version.
+	// The tombstone commits first. The blob it retired is then released under
+	// that blob's lock, which recounts live references before removing the
+	// file. A publish of the same bytes takes the same lock, so it cannot slip
+	// in between the count and the removal. A failed removal leaves an orphan,
+	// never a broken version.
 	var deleted bool
 	err = h.Blobs.Retire(ver.TarballKey, func(tx *sql.Tx) (string, error) {
 		key, ok, merr := h.DB.TombstonePackageVersionTx(tx, pkg.ID, ver.Version)
