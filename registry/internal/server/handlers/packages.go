@@ -51,7 +51,7 @@ func (h *PackageHandler) GetPackage(w http.ResponseWriter, r *http.Request) {
 	if versions == nil {
 		versions = []*models.PackageVersion{}
 	}
-	fillDependencies(versions)
+	presentVersions(versions)
 	jsonOK(w, map[string]interface{}{
 		"package":  pkg,
 		"versions": versions,
@@ -72,7 +72,7 @@ func (h *PackageHandler) ListVersions(w http.ResponseWriter, r *http.Request) {
 	if versions == nil {
 		versions = []*models.PackageVersion{}
 	}
-	fillDependencies(versions)
+	presentVersions(versions)
 	jsonOK(w, versions)
 }
 
@@ -387,8 +387,8 @@ func (h *PackageHandler) DeleteVersion(w http.ResponseWriter, r *http.Request) {
 	jsonNoContent(w)
 }
 
-func fillDependencies(versions []*models.PackageVersion) {
+func presentVersions(versions []*models.PackageVersion) {
 	for _, v := range versions {
-		v.FillDependencies()
+		v.Present()
 	}
 }

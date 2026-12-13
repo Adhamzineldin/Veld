@@ -66,6 +66,12 @@ type PackageVersion struct {
 	// DeletedAt is set when the version was deleted. The row stays as a
 	// tombstone so the version number can never be published again.
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
+	// Yanked is true while the version is yanked: it stays downloadable by
+	// its exact number but is hidden from new resolution. Present reports a
+	// yanked version with no deprecation message as deprecated.
+	Yanked     bool       `json:"yanked"`
+	YankedAt   *time.Time `json:"yanked_at,omitempty"`
+	YankReason string     `json:"yank_reason,omitempty"`
 	// Dependencies is the package's own `[dependencies]` (name -> semver range), derived
 	// from Manifest so clients can resolve a graph without downloading.
 	Dependencies map[string]string `json:"dependencies"`
@@ -111,6 +117,18 @@ func (v *PackageVersion) FillDependencies() {
 		for k, r := range m.Dependencies {
 			v.Dependencies[k] = r
 		}
+	}
+}
+
+// Present fills the fields a client reads from a stored row: the dependency
+// map, and the yank state. A yanked version with no deprecation message reads
+// as deprecated ("yanked: <reason>"), so every resolver that skips deprecated
+// versions also skips it. The stored deprecation message is never changed.
+func (v *PackageVersion) Present() {
+	v.FillDependencies()
+	v.Yanked = v.YankedAt != nil
+	if v.Yanked && v.Deprecated == "" {
+		v.Deprecated = "yanked: " + v.YankReason
 	}
 }
 

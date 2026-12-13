@@ -36,6 +36,17 @@ See `registry.config.example.json`.
 `--config path` selects a config file; otherwise `registry.config.json` in the working directory is used.
 The schema is created automatically on first start.
 
+## Yanking a version
+
+`POST /api/v1/packages/{org}/{name}/{version}/yank` with `{"reason": "..."}` (owner or admin;
+the reason is required) yanks a version. `POST .../{version}/unyank` restores it.
+
+- A yanked version stays downloadable by its exact number, so existing lockfiles keep working.
+- It is hidden from new resolution: its listing entry has `"yanked": true`, `yank_reason`, and
+  `deprecated` set to `yanked: <reason>` when the version has no deprecation message of its own.
+- It is never the package's `latest_version`.
+- Yanking a version that is yanked, or unyanking one that is not, answers 409.
+
 ## Running with PostgreSQL
 
 ```bash

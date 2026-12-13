@@ -125,6 +125,10 @@ func openEmbedded(dsn string) (*DB, error) {
 	return openWith(dsn, migrationFiles, "migrations")
 }
 
+// shippedLedger is the schema_migrations content after every migration in
+// the embedded directory has run. Add a row for each new migration file.
+var shippedLedger = []ledgerRow{{1, "initial_schema"}, {600, "version_yank"}}
+
 func TestMigrateFreshDatabase(t *testing.T) {
 	dsn := migrateTestDSN(t)
 	d, err := openEmbedded(dsn)
@@ -133,7 +137,7 @@ func TestMigrateFreshDatabase(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = d.Close() })
 	c := inspectDB(t, dsn)
-	want := []ledgerRow{{1, "initial_schema"}}
+	want := shippedLedger
 	if got := readLedger(t, c); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("ledger = %v, want %v", got, want)
 	}
@@ -157,8 +161,8 @@ func TestMigrateAdoptsLegacySchema(t *testing.T) {
 		t.Fatalf("adopt legacy database: %v", err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
-	if got := readLedger(t, c); fmt.Sprint(got) != fmt.Sprint([]ledgerRow{{1, "initial_schema"}}) {
-		t.Fatalf("ledger after adoption = %v, want only the baseline", got)
+	if got := readLedger(t, c); fmt.Sprint(got) != fmt.Sprint(shippedLedger) {
+		t.Fatalf("ledger after adoption = %v, want the baseline and every later migration", got)
 	}
 	var hash, username string
 	if err := c.QueryRow(`SELECT password_hash, username FROM users WHERE id = 'u1'`).Scan(&hash, &username); err != nil {
@@ -187,7 +191,7 @@ func TestMigrateSecondStartIsNoop(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = second.Close() })
 	after := readLedger(t, c)
-	if fmt.Sprint(after) != fmt.Sprint([]ledgerRow{{1, "initial_schema"}}) {
+	if fmt.Sprint(after) != fmt.Sprint(shippedLedger) {
 		t.Fatalf("ledger changed on second start: %v", after)
 	}
 	var stamp time.Time
@@ -224,7 +228,7 @@ func TestMigrateConcurrentStartsSucceed(t *testing.T) {
 		}
 	}
 	c := inspectDB(t, dsn)
-	if got := readLedger(t, c); fmt.Sprint(got) != fmt.Sprint([]ledgerRow{{1, "initial_schema"}}) {
+	if got := readLedger(t, c); fmt.Sprint(got) != fmt.Sprint(shippedLedger) {
 		t.Fatalf("ledger after concurrent starts = %v", got)
 	}
 }

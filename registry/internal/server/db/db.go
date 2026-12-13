@@ -349,7 +349,7 @@ func (d *DB) CreatePackage(p *models.Package) error {
 
 const packageSelectCols = `
 	SELECT p.id, p.org_id, o.name, p.name, p.description, p.visibility, p.created_by, p.created_at,
-	       COALESCE((SELECT v.version FROM package_versions v WHERE v.package_id=p.id AND v.deleted_at IS NULL ORDER BY v.published_at DESC LIMIT 1),''),
+	       COALESCE((SELECT v.version FROM package_versions v WHERE v.package_id=p.id AND v.deleted_at IS NULL AND v.yanked_at IS NULL ORDER BY v.published_at DESC LIMIT 1),''),
 	       COALESCE((SELECT COUNT(*) FROM package_versions v WHERE v.package_id=p.id AND v.deleted_at IS NULL),0)
 	FROM packages p JOIN orgs o ON p.org_id=o.id`
 
@@ -451,17 +451,21 @@ func (d *DB) CreatePackageVersion(v *models.PackageVersion) error {
 }
 
 const versionSelectCols = `
-	SELECT id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,deprecated,published_by,published_at,deleted_at
+	SELECT id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,deprecated,published_by,published_at,deleted_at,yanked_at,yank_reason
 	FROM package_versions`
 
-func scanVersion(row *sql.Row) (*models.PackageVersion, error) {
+// rowScanner is the part of *sql.Row and *sql.Rows that scanVersionRow reads.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+// scanVersionRow reads one row of versionSelectCols.
+func scanVersionRow(s rowScanner) (*models.PackageVersion, error) {
 	pv := &models.PackageVersion{}
 	var dep sql.NullString
-	err := row.Scan(&pv.ID, &pv.PackageID, &pv.Version, &pv.TarballKey, &pv.TarballSHA,
-		&pv.TarballSize, &pv.Manifest, &dep, &pv.PublishedBy, &pv.PublishedAt, &pv.DeletedAt)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
+	err := s.Scan(&pv.ID, &pv.PackageID, &pv.Version, &pv.TarballKey, &pv.TarballSHA,
+		&pv.TarballSize, &pv.Manifest, &dep, &pv.PublishedBy, &pv.PublishedAt, &pv.DeletedAt,
+		&pv.YankedAt, &pv.YankReason)
 	if err != nil {
 		return nil, err
 	}
@@ -469,6 +473,14 @@ func scanVersion(row *sql.Row) (*models.PackageVersion, error) {
 		pv.Deprecated = dep.String
 	}
 	return pv, nil
+}
+
+func scanVersion(row *sql.Row) (*models.PackageVersion, error) {
+	pv, err := scanVersionRow(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return pv, err
 }
 
 func (d *DB) GetPackageVersion(packageID, version string) (*models.PackageVersion, error) {
@@ -487,18 +499,34 @@ func (d *DB) ListPackageVersions(packageID string) ([]*models.PackageVersion, er
 	defer rows.Close()
 	var out []*models.PackageVersion
 	for rows.Next() {
-		pv := &models.PackageVersion{}
-		var dep sql.NullString
-		if err := rows.Scan(&pv.ID, &pv.PackageID, &pv.Version, &pv.TarballKey, &pv.TarballSHA,
-			&pv.TarballSize, &pv.Manifest, &dep, &pv.PublishedBy, &pv.PublishedAt, &pv.DeletedAt); err != nil {
+		pv, err := scanVersionRow(rows)
+		if err != nil {
 			return nil, err
-		}
-		if dep.Valid {
-			pv.Deprecated = dep.String
 		}
 		out = append(out, pv)
 	}
 	return out, rows.Err()
+}
+
+// SetVersionYank yanks a live version (yank true) or restores it. It reports
+// false when the version is missing, deleted, or already in that state.
+func (d *DB) SetVersionYank(packageID, version string, yank bool, reason string) (bool, error) {
+	var res sql.Result
+	var err error
+	if yank {
+		res, err = d.conn.Exec(`UPDATE package_versions SET yanked_at = NOW(), yank_reason = $3
+			WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL AND yanked_at IS NULL`,
+			packageID, version, reason)
+	} else {
+		res, err = d.conn.Exec(`UPDATE package_versions SET yanked_at = NULL, yank_reason = ''
+			WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL AND yanked_at IS NOT NULL`,
+			packageID, version)
+	}
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 func (d *DB) DeprecatePackageVersion(packageID, version, message string) error {
