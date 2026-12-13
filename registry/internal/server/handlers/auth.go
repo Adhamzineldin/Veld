@@ -380,6 +380,9 @@ func (h *AuthHandler) ResendVerification(w http.ResponseWriter, r *http.Request)
 		jsonError(w, "email not configured on this registry", http.StatusServiceUnavailable)
 		return
 	}
+	if !h.Throttle.take(w, "resend|"+u.ID, h.Throttle.Limits.ResendVerificationRule()) {
+		return
+	}
 	log.Printf("[email] resend-verification: dispatching verification email for user %s", u.ID)
 	go h.sendVerificationEmail(u)
 	jsonOK(w, map[string]string{"message": "verification email sent"})

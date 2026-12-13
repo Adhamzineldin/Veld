@@ -15,6 +15,9 @@ type Limits struct {
 	TwoFactorFailures int `json:"two_factor_failures_per_account"`
 	TokensPerAccount  int `json:"tokens_per_account_per_hour"`
 	PublishPerToken   int `json:"publish_per_token_per_hour"`
+	// ResendVerification is per account and hour. It has no config-file key yet:
+	// it is set by RATE_RESEND_VERIFICATION.
+	ResendVerification int `json:"-"`
 }
 
 // FailureWindow is the window over which failed logins and failed 2FA codes count.
@@ -22,23 +25,25 @@ const FailureWindow = 15 * time.Minute
 
 // Default counts, used when a Limits field is zero.
 const (
-	DefaultLoginPerIP        = 10
-	DefaultLoginFailures     = 5
-	DefaultRegisterPerIP     = 5
-	DefaultTwoFactorFailures = 5
-	DefaultTokensPerAccount  = 20
-	DefaultPublishPerToken   = 30
+	DefaultLoginPerIP         = 10
+	DefaultLoginFailures      = 5
+	DefaultRegisterPerIP      = 5
+	DefaultTwoFactorFailures  = 5
+	DefaultTokensPerAccount   = 20
+	DefaultPublishPerToken    = 30
+	DefaultResendVerification = 5
 )
 
 // WithDefaults returns l with every zero count replaced by its default.
 func (l Limits) WithDefaults() Limits {
 	return Limits{
-		LoginPerIP:        orDefault(l.LoginPerIP, DefaultLoginPerIP),
-		LoginFailures:     orDefault(l.LoginFailures, DefaultLoginFailures),
-		RegisterPerIP:     orDefault(l.RegisterPerIP, DefaultRegisterPerIP),
-		TwoFactorFailures: orDefault(l.TwoFactorFailures, DefaultTwoFactorFailures),
-		TokensPerAccount:  orDefault(l.TokensPerAccount, DefaultTokensPerAccount),
-		PublishPerToken:   orDefault(l.PublishPerToken, DefaultPublishPerToken),
+		LoginPerIP:         orDefault(l.LoginPerIP, DefaultLoginPerIP),
+		LoginFailures:      orDefault(l.LoginFailures, DefaultLoginFailures),
+		RegisterPerIP:      orDefault(l.RegisterPerIP, DefaultRegisterPerIP),
+		TwoFactorFailures:  orDefault(l.TwoFactorFailures, DefaultTwoFactorFailures),
+		TokensPerAccount:   orDefault(l.TokensPerAccount, DefaultTokensPerAccount),
+		PublishPerToken:    orDefault(l.PublishPerToken, DefaultPublishPerToken),
+		ResendVerification: orDefault(l.ResendVerification, DefaultResendVerification),
 	}
 }
 
@@ -66,6 +71,12 @@ func (l Limits) TwoFactorFailed() Rule {
 // TokensPerUser is the rule for creating API tokens, per account.
 func (l Limits) TokensPerUser() Rule { return Rule{Limit: l.TokensPerAccount, Window: time.Hour} }
 
+// ResendVerificationRule is the rule for asking for a new verification e-mail,
+// per account.
+func (l Limits) ResendVerificationRule() Rule {
+	return Rule{Limit: l.ResendVerification, Window: time.Hour}
+}
+
 // PublishRule is the rule for publishing with one API token.
 func (l Limits) PublishRule() Rule { return Rule{Limit: l.PublishPerToken, Window: time.Hour} }
 
@@ -83,6 +94,7 @@ func (l Limits) Validate() error {
 		{"two_factor_failures_per_account", l.TwoFactorFailures},
 		{"tokens_per_account_per_hour", l.TokensPerAccount},
 		{"publish_per_token_per_hour", l.PublishPerToken},
+		{"resend_verification_per_account_per_hour", l.ResendVerification},
 	}
 	for _, c := range counts {
 		if c.n < 0 {

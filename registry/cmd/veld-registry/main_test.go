@@ -149,3 +149,17 @@ func TestServeConfigRejectsNegativeFileRateLimits(t *testing.T) {
 		})
 	}
 }
+
+// The resend-verification limit is set by RATE_RESEND_VERIFICATION, with the
+// same rules as the other RATE_* variables.
+func TestResendVerificationLimitComesFromTheEnvironment(t *testing.T) {
+	t.Setenv("RATE_RESEND_VERIFICATION", "9")
+	got, err := envLimits(ratelimit.Limits{})
+	if err != nil || got.ResendVerification != 9 {
+		t.Fatalf("envLimits = %+v, %v; want ResendVerification 9", got, err)
+	}
+	t.Setenv("RATE_RESEND_VERIFICATION", "0")
+	if _, err := envLimits(ratelimit.Limits{}); err == nil {
+		t.Fatal("a zero resend limit was accepted")
+	}
+}

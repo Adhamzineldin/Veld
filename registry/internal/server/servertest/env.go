@@ -53,12 +53,13 @@ type Env struct {
 // tests, which make many requests from one address, never hit it. Tests of
 // the limits themselves use NewWithLimits.
 var generous = ratelimit.Limits{
-	LoginPerIP:        1 << 20,
-	LoginFailures:     1 << 20,
-	RegisterPerIP:     1 << 20,
-	TwoFactorFailures: 1 << 20,
-	TokensPerAccount:  1 << 20,
-	PublishPerToken:   1 << 20,
+	LoginPerIP:         1 << 20,
+	LoginFailures:      1 << 20,
+	RegisterPerIP:      1 << 20,
+	TwoFactorFailures:  1 << 20,
+	TokensPerAccount:   1 << 20,
+	PublishPerToken:    1 << 20,
+	ResendVerification: 1 << 20,
 }
 
 // New creates an empty database and starts the registry server on it.

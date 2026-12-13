@@ -15,6 +15,7 @@ import (
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/email"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/ratelimit"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/servertest"
 )
 
@@ -144,5 +145,37 @@ func TestVerificationTokenIsStoredHashed(t *testing.T) {
 	var verified bool
 	if err := e.DB().QueryRow(`SELECT email_verified FROM users WHERE id=$1`, s.UserID).Scan(&verified); err != nil || !verified {
 		t.Fatalf("email_verified = %v, err %v; want true", verified, err)
+	}
+}
+
+// Resend-verification is limited per account (default 5 an hour, here 2), with
+// 429 and Retry-After; another account is not affected.
+func TestResendVerificationIsLimitedPerAccount(t *testing.T) {
+	box, cfg := startMailbox(t)
+	e := servertest.Database(t)
+	e.StartWith(func(c *server.Config) {
+		c.Email = cfg
+		c.RateLimits = ratelimit.Limits{ResendVerification: 2}
+	})
+	a := e.Register("resend-a@example.com", "resenda", "correct horse battery")
+	b := e.Register("resend-b@example.com", "resendb", "correct horse battery")
+	const path = "/api/v1/auth/resend-verification"
+	for i := 0; i < 2; i++ {
+		expectStatus(t, e, http.MethodPost, path, a.Token, nil, http.StatusOK)
+	}
+	r, err := e.Do(http.MethodPost, path, a.Token, nil)
+	wantLimited(t, r, err, "third resend in an hour")
+	expectStatus(t, e, http.MethodPost, path, b.Token, nil, http.StatusOK)
+	if box.lastToken(t, 1) == "" {
+		t.Fatal("no mail")
+	}
+}
+
+func TestResendVerificationDefaultsToFiveAnHour(t *testing.T) {
+	if got := (ratelimit.Limits{}).WithDefaults().ResendVerificationRule(); got.Limit != 5 || got.Window != time.Hour {
+		t.Fatalf("default resend rule = %+v, want 5 per hour", got)
+	}
+	if err := (ratelimit.Limits{ResendVerification: -1}).Validate(); err == nil {
+		t.Fatal("a negative resend limit was accepted")
 	}
 }
