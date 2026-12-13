@@ -43,7 +43,7 @@ See `registry.config.example.json`.
 | Refuse a breaking change without a major bump | | `VERSION_CHECK_ENFORCE` | `version_check_enforce` | `false` (warn only) |
 | Rate limits (per minute, hour or 15 minutes, see the example config) | | `RATE_LOGIN_PER_IP`, `RATE_LOGIN_FAILURES`, `RATE_REGISTER_PER_IP`, `RATE_2FA_FAILURES`, `RATE_TOKENS_PER_ACCOUNT`, `RATE_PUBLISH_PER_TOKEN` | `rate_limits.*` | 10, 5, 5, 5, 20, 30 |
 
-`--config path` selects a config file; otherwise `registry.config.json` in the working directory is used.
+The schema is created automatically on first start. A rate limit must be a positive whole number in an environment variable, and zero (use the default) or positive in the config file; a negative file value stops start-up with an error.
 The schema is created automatically on first start.
 
 ## Running with PostgreSQL

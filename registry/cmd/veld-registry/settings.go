@@ -297,6 +297,9 @@ func trustedProxies(fromFile []string) []string {
 // value that is not a positive whole number is an error, never ignored.
 func envLimits(fromFile ratelimit.Limits) (ratelimit.Limits, error) {
 	l := fromFile
+	if err := checkFileLimits(l); err != nil {
+		return l, err
+	}
 	settings := []struct {
 		env string
 		dst *int
@@ -320,6 +323,24 @@ func envLimits(fromFile ratelimit.Limits) (ratelimit.Limits, error) {
 		*s.dst = n
 	}
 	return l, nil
+}
+
+// checkFileLimits refuses a negative limit in the config file. Zero means the
+// default; a negative number would make the limiter refuse every request.
+func checkFileLimits(l ratelimit.Limits) error {
+	for key, n := range map[string]int{
+		"login_per_ip_per_minute":         l.LoginPerIP,
+		"login_failures_per_account":      l.LoginFailures,
+		"register_per_ip_per_hour":        l.RegisterPerIP,
+		"two_factor_failures_per_account": l.TwoFactorFailures,
+		"tokens_per_account_per_hour":     l.TokensPerAccount,
+		"publish_per_token_per_hour":      l.PublishPerToken,
+	} {
+		if n < 0 {
+			return fmt.Errorf("rate_limits.%s must not be negative, got %d (omit it or use 0 for the default)", key, n)
+		}
+	}
+	return nil
 }
 
 // firstList returns the list from the first source that sets it: the flag, the

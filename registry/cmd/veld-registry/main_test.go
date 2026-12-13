@@ -131,3 +131,25 @@ func TestBoolSettingPrefersAValidEnvironmentValue(t *testing.T) {
 		}
 	}
 }
+
+// A negative limit in the config file is a start-up error, not a registry
+// that refuses every login or registration.
+func TestNegativeFileRateLimitIsAStartupError(t *testing.T) {
+	bad := map[string]ratelimit.Limits{
+		"login_failures_per_account":      {LoginFailures: -1},
+		"register_per_ip_per_hour":        {RegisterPerIP: -5},
+		"publish_per_token_per_hour":      {PublishPerToken: -1},
+		"tokens_per_account_per_hour":     {TokensPerAccount: -1},
+		"login_per_ip_per_minute":         {LoginPerIP: -2},
+		"two_factor_failures_per_account": {TwoFactorFailures: -3},
+	}
+	for key, l := range bad {
+		_, err := envLimits(l)
+		if err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s negative: err = %v, want an error naming the key", key, err)
+		}
+	}
+	if _, err := envLimits(ratelimit.Limits{}); err != nil {
+		t.Fatalf("zero (use the default) must stay valid: %v", err)
+	}
+}
