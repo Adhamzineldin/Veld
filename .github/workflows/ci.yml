@@ -227,6 +227,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Go vet and tests
         working-directory: registry
+        # The service above is the PostgreSQL the DB tests use. Each test creates and
+        # drops its own database (prefix veld_test_), so the tests never touch "veld".
+        env:
+          VELD_TEST_DSN: postgres://veld:veld@127.0.0.1:5432/veld?sslmode=disable
         run: |
           go vet ./...
           go test ./...
