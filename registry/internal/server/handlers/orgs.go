@@ -220,3 +220,43 @@ func membersForViewer(r *http.Request, orgID string, members []*models.OrgMember
 	}
 	return out
 }
+
+type transferBody struct {
+	Username string `json:"username"`
+}
+
+// Transfer handles POST /api/v1/orgs/{org}/transfer {"username"}. The caller,
+// an owner, hands the organization to an existing member and becomes an admin.
+func (h *OrgHandler) Transfer(w http.ResponseWriter, r *http.Request) {
+	u := serverauth.GetUser(r)
+	if u == nil {
+		jsonError(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var body transferBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Username == "" {
+		jsonError(w, "username is required", http.StatusBadRequest)
+		return
+	}
+	org, target, ok := h.orgAndTarget(w, r, body.Username)
+	if !ok {
+		return
+	}
+	var refused error
+	err := h.DB.TransferOwnership(org.ID, u.ID, target.ID, func(actor, current string, self bool) error {
+		refused = serverauth.CheckTransfer(serverauth.Role(actor), serverauth.Role(current), self)
+		return refused
+	}, db.AuditEntry{Target: body.Username, IP: clientIP(r)})
+	switch {
+	case errors.Is(refused, serverauth.ErrTransferForbidden):
+		jsonError(w, refused.Error(), http.StatusForbidden)
+	case errors.Is(refused, serverauth.ErrTransferNotMember):
+		jsonError(w, refused.Error(), http.StatusConflict)
+	case errors.Is(refused, serverauth.ErrTransferSelf):
+		jsonError(w, refused.Error(), http.StatusBadRequest)
+	case err != nil:
+		jsonError(w, "server error", http.StatusInternalServerError)
+	default:
+		jsonOK(w, map[string]string{"message": "ownership transferred"})
+	}
+}

@@ -341,6 +341,41 @@ func writeMemberRole(tx *sql.Tx, orgID, userID, role string) error {
 	return err
 }
 
+// TransferCheck decides whether a transfer of ownership may happen, given the
+// actor's and the target's current roles ("" = not a member) and whether they
+// are the same user. A non-nil error refuses the transfer.
+type TransferCheck func(actorRole, targetRole string, self bool) error
+
+// TransferOwnership makes targetID the owner and actorID an admin, under the
+// org's row lock, so concurrent transfers run one after the other and each
+// one checks the roles the previous one left. The target is promoted before
+// the actor steps down, so the org never lacks an owner. It is audited in the
+// same transaction.
+func (d *DB) TransferOwnership(orgID, actorID, targetID string, check TransferCheck, ev AuditEntry) error {
+	return d.withLockedOrg(orgID, func(tx *sql.Tx) error {
+		actorRole, err := roleOf(tx, orgID, actorID)
+		if err != nil {
+			return err
+		}
+		targetRole, err := roleOf(tx, orgID, targetID)
+		if err != nil {
+			return err
+		}
+		if err := check(actorRole, targetRole, actorID == targetID); err != nil {
+			return err
+		}
+		if err := writeMemberRole(tx, orgID, targetID, "owner"); err != nil {
+			return err
+		}
+		if err := writeMemberRole(tx, orgID, actorID, "admin"); err != nil {
+			return err
+		}
+		ev.ActorID, ev.OrgID, ev.Action = actorID, orgID, ActionOwnerTransfer
+		ev.Detail = map[string]any{"previous_role": targetRole}
+		return recordAudit(tx, ev)
+	})
+}
+
 // CreateOrgWithOwner creates the org and makes ownerID its owner in one
 // transaction, with its audit row: either all of them exist or none does.
 func (d *DB) CreateOrgWithOwner(o *models.Org, ownerID string, ev AuditEntry) error {

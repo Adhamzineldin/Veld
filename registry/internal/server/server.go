@@ -153,6 +153,7 @@ func (s *Server) registerRoutes() {
 		{"GET /api/v1/orgs/{org}/audit", &adminScope, auditH.List},
 		{"POST /api/v1/orgs/{org}/members", &adminScope, orgH.AddMember},
 		{"DELETE /api/v1/orgs/{org}/members/{username}", &adminScope, orgH.RemoveMember},
+		{"POST /api/v1/orgs/{org}/transfer", &adminScope, orgH.Transfer},
 
 		// Packages
 		{"GET /api/v1/packages", &public, pkgH.ListPackages},
