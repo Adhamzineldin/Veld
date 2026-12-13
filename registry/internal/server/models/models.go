@@ -206,3 +206,15 @@ func atoi(s string) int {
 	}
 	return n
 }
+
+// AuditEvent is one recorded action, as listed on an organization's audit page.
+type AuditEvent struct {
+	ID        int64           `json:"id"`
+	CreatedAt time.Time       `json:"created_at"`
+	ActorID   string          `json:"actor_id"`
+	Actor     string          `json:"actor"` // username; "" when the account no longer exists
+	Action    string          `json:"action"`
+	Target    string          `json:"target"`
+	IP        string          `json:"ip"`
+	Detail    json.RawMessage `json:"detail"`
+}
