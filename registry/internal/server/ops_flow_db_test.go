@@ -60,3 +60,18 @@ func TestProbesNeedNoCredentialAndAreNotRateLimited(t *testing.T) {
 		}
 	}
 }
+
+// Only GET is a probe. Another method on a probe path is refused and never
+// served the web UI.
+func TestProbePathsRefuseOtherMethods(t *testing.T) {
+	e := servertest.New(t)
+	for _, path := range []string{"/healthz", "/readyz"} {
+		r, err := e.Do(http.MethodPost, path, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Status != http.StatusMethodNotAllowed || strings.Contains(string(r.Body), "<html") {
+			t.Fatalf("POST %s = %d %q: served something", path, r.Status, r.Body)
+		}
+	}
+}

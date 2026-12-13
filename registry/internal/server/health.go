@@ -15,8 +15,22 @@ const readyTimeout = 2 * time.Second
 // authorization table and any rate limit: an orchestrator must reach them
 // without credentials, whatever the callers are doing.
 func (s *Server) registerHealth() {
-	s.mux.HandleFunc("GET /healthz", healthz)
-	s.mux.HandleFunc("GET /readyz", s.readyz)
+	s.mux.HandleFunc("/healthz", getOnly(healthz))
+	s.mux.HandleFunc("/readyz", getOnly(s.readyz))
+}
+
+// getOnly answers 405 to any method but GET and HEAD. The probe paths are
+// registered for every method so another method never falls through to the
+// web UI catch-all.
+func getOnly(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			writeProbe(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		next(w, r)
+	}
 }
 
 // healthz reports that the process is up and serving HTTP.
