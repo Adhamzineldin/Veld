@@ -3,16 +3,20 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/db"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
 	"golang.org/x/crypto/bcrypt"
 )
 
 // ChangePassword handles POST /api/v1/auth/change-password. It needs the
 // current password (and a current authenticator code when two-factor
 // authentication is on). Every other session of the user ends; the session
-// making the request stays open.
+// making the request stays open. Wrong passwords count under the login
+// account rule and wrong codes under the 2FA rule, so a stolen session cannot
+// guess either without limit.
 func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	u := serverauth.GetUser(r)
 	if u == nil {
@@ -37,12 +41,7 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if bcrypt.CompareHashAndPassword([]byte(fresh.PasswordHash), []byte(body.CurrentPassword)) != nil {
-		jsonError(w, "incorrect password", http.StatusUnauthorized)
-		return
-	}
-	if fresh.TOTPEnabled && !serverauth.VerifyTOTP(fresh.TOTPSecret, body.CurrentCode) {
-		jsonError(w, "invalid authenticator code", http.StatusUnauthorized)
+	if !h.proveIdentity(w, fresh, body.CurrentPassword, body.CurrentCode) {
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(body.NewPassword), bcrypt.DefaultCost)
@@ -55,6 +54,35 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonOK(w, map[string]string{"message": "password changed; other sessions were signed out"})
+}
+
+// proveIdentity checks the current password and, with 2FA on, the current
+// code. It answers the error itself and returns false when the caller is
+// locked out or a proof is wrong. The password bucket is the login account
+// bucket, so the failures of login and of this endpoint add up.
+func (h *AuthHandler) proveIdentity(w http.ResponseWriter, u *models.User, password, code string) bool {
+	passKey := "login-fail|" + strings.ToLower(strings.TrimSpace(u.Email))
+	if h.Throttle.locked(w, passKey, h.Throttle.Limits.LoginFailed()) {
+		return false
+	}
+	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
+		h.Throttle.fail(passKey, h.Throttle.Limits.LoginFailed())
+		jsonError(w, "incorrect password", http.StatusUnauthorized)
+		return false
+	}
+	if !u.TOTPEnabled {
+		return true
+	}
+	twoFAKey := "2fa-fail|" + u.ID
+	if h.Throttle.locked(w, twoFAKey, h.Throttle.Limits.TwoFactorFailed()) {
+		return false
+	}
+	if !serverauth.VerifyTOTP(u.TOTPSecret, code) {
+		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
+		jsonError(w, "invalid authenticator code", http.StatusUnauthorized)
+		return false
+	}
+	return true
 }
 
 // LogoutAll handles POST /api/v1/auth/logout-all: every session of the user
