@@ -44,6 +44,9 @@ func normaliseOrigin(raw string) (string, error) {
 	if u.Path != "" {
 		return "", fmt.Errorf("must not have a path")
 	}
+	if strings.Contains(u.Host, "*") {
+		return "", fmt.Errorf("wildcards are not supported: list each origin exactly")
+	}
 	return scheme + "://" + strings.ToLower(u.Host), nil
 }
 

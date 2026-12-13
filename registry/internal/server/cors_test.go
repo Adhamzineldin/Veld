@@ -82,7 +82,7 @@ func TestPreflightFromOtherOriginGetsNoCORSHeaders(t *testing.T) {
 
 func TestWildcardAndMalformedOriginsAreRejectedAtStartup(t *testing.T) {
 	bad := []string{
-		"*", "https://ui.example.com/", "https://ui.example.com/app", "https://ui.example.com?x=1",
+		"*", "https://*.example.com", "https://ui.*.example.com", "https://*", "https://ui.example.com/", "https://ui.example.com/app", "https://ui.example.com?x=1",
 		"ftp://ui.example.com", "ui.example.com", "https://", "https://user@ui.example.com", "null",
 	}
 	for _, origin := range bad {
