@@ -31,6 +31,7 @@ See `registry.config.example.json`.
 | PostgreSQL DSN (required) | `--dsn` | `VELD_DSN` | `dsn` | |
 | Tarball directory | `--storage` | `VELD_STORAGE` | `storage` | `./packages` |
 | JWT secret, 16+ chars (required) | `--secret` | `VELD_SECRET` | `secret` | |
+| Key that encrypts two-factor secrets at rest: 32 bytes as base64 or 64 hex characters (see Two-factor secrets) | `--totp-key` | `VELD_TOTP_KEY` | `totp_key` | none (stored plain, warning at start) |
 | Public URL for email links | | `VELD_BASE_URL` | `base_url` | |
 | SMTP | | `SMTP_HOST`, `SMTP_PORT` (1-65535, default 587), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | `smtp.*` | disabled |
 | CORS allowed origins (comma-separated) | `--cors-allowed-origins` | `CORS_ALLOWED_ORIGINS` | `cors_allowed_origins` | none (same site only) |
@@ -98,8 +99,8 @@ unpacks or validates the upload: a non-member gets 403 for any upload.
 | `GET /auth/me` | any | The current user. |
 | `POST /auth/verify-email` | none | Confirm an address with the emailed `token`. |
 | `POST /auth/resend-verification` | session | Email a new verification link (503 when SMTP is not set up). 5 per hour per account (429). |
-| `POST /auth/setup-totp` | session | Start 2FA: returns a secret and an otpauth URL. |
-| `POST /auth/confirm-totp` | session | Finish 2FA with a `code` (and the password and current code when replacing an existing 2FA). Audited. |
+| `POST /auth/setup-totp` | session | Start 2FA with the account `password`: returns a secret and an otpauth URL. A missing password is 400, a wrong one 401 and counts as a failed sign-in. |
+| `POST /auth/confirm-totp` | session | Finish 2FA with a `code` and the account `password` (and the `current_code` too when replacing an existing 2FA). Audited. |
 | `DELETE /auth/totp` | session | Turn 2FA off with the account `password` and a current `current_code` (400 without it, 401 when either is wrong, counted under the login and 2FA rules; the password alone is enough when 2FA is already off). A code is accepted once across login, change-password, replace and disable. Audited. |
 | `GET /tokens` | admin | List the caller's API tokens (a token sees only the ones it created). |
 | `POST /tokens` | admin | Create an API token (`name`, `scopes`, optional `org_id`, optional `expires_days`). 20 per hour per account. The plain token is shown once. Audited. |
@@ -159,10 +160,37 @@ Registration answers reveal whether an email address or username is already take
 conflict). This is a known trade-off: the sign-up limit per address bounds probing, and the
 answer is what lets a person pick a free name.
 
-Registration mode `domain` checks only the address the person types. It does not prove ownership of
-that address. Without SMTP nothing verifies it, so anyone can register as `x@company.com`. With
-SMTP configured, an unverified account can still sign in and do everything except publish.
-Use `closed` (accounts created by an admin) when the sign-up must be trusted.
+Registration mode `domain` needs email set up (`SMTP_HOST` and `SMTP_FROM`); without it the
+server refuses to start, because the address must be proven. The sign-up checks the domain of the
+address the person types, and the account is **read-only until the address is verified**: it can sign
+in, read, resend the verification email, change its password and log out (also everywhere), but
+every other write (create an organization or a token, publish, change visibility, yank, add a
+member, set up two-factor, accept an invitation) answers 403 with "verify your email address first".
+The rule covers API tokens too. Modes `open` and `closed` are unchanged; an account made by an
+administrator (`admin create-user`) is verified already. Switching an existing registry to `domain`
+makes its unverified accounts read-only until they verify.
+
+A session cookie that has ended (expired, or ended by logout, `logout-all` or a password change) on a
+route where a login is optional is treated as a visitor who is not signed in, and the response clears
+the cookie (`Set-Cookie` with `Max-Age=0`, same attributes as logout). Routes that need a login still
+answer 401, and API tokens are not affected.
+
+## Two-factor secrets
+
+Two-factor (TOTP) secrets are encrypted in the database with AES-256-GCM when a key is set
+(`--totp-key`, `VELD_TOTP_KEY` or `totp_key`: 32 random bytes as base64 or 64 hexadecimal
+characters; `openssl rand -base64 32`). A malformed key stops start-up.
+
+- Key set: new secrets are stored encrypted (the value starts with `enc:v1:`), and at start-up the
+  plain secrets already in the database are encrypted in one transaction. Each value is bound to its
+  account, so a copy in another row does not open.
+- Key unset: secrets stay plain and the server prints a warning at start.
+- A stored encrypted secret with no key, or the wrong key, stops start-up with a message. Two-factor
+  is never switched off silently.
+- Key lost: the secrets cannot be recovered. An operator clears them, and each user sets up
+  two-factor again:
+  `UPDATE users SET totp_enabled=false, totp_secret='', pending_totp_secret='';`
+  (add `WHERE id = ...` to clear one account). Keep the key with the database backups.
 
 ## Audit log
 

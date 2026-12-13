@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/email"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/handlers"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/servertest"
 )
@@ -44,6 +45,7 @@ func TestRegistrationDomainAllowsOnlyListedDomains(t *testing.T) {
 	e := servertest.Database(t)
 	e.StartWith(func(c *server.Config) {
 		c.Registration = handlers.Registration{Mode: handlers.RegistrationDomain, Domains: []string{"acme.com"}}
+		c.Email = email.Config{Host: "127.0.0.1", Port: 1, From: "noreply@veld.test"}
 	})
 	if status, body := register(t, e, "dev@gmail.com", "dev"); status != http.StatusForbidden || !strings.Contains(body, "acme.com") {
 		t.Fatalf("other domain: status %d body %s", status, body)

@@ -229,10 +229,27 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 
 // SetupTOTP handles POST /api/v1/auth/setup-totp
 // Generates a pending secret and returns the otpauth URI for QR display.
+// It needs the account password in the body ({"password": "..."}): a missing
+// one is 400, a wrong one 401 and counts as a failed sign-in.
 func (h *AuthHandler) SetupTOTP(w http.ResponseWriter, r *http.Request) {
 	u := serverauth.GetUser(r)
 	if u == nil {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Password == "" {
+		jsonError(w, "password is required to turn two-factor authentication on", http.StatusBadRequest)
+		return
+	}
+	fresh, err := h.DB.GetUserByID(u.ID)
+	if err != nil || fresh == nil {
+		jsonError(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !h.provePassword(w, fresh, body.Password) {
 		return
 	}
 	secret, err := serverauth.GenerateTOTPSecret()
@@ -270,10 +287,17 @@ func (h *AuthHandler) ConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "code is required", http.StatusBadRequest)
 		return
 	}
+	if body.Password == "" {
+		jsonError(w, "password is required to turn two-factor authentication on", http.StatusBadRequest)
+		return
+	}
 	// Re-fetch to get pending secret (context user may be stale)
 	fresh, err := h.DB.GetUserByID(u.ID)
 	if err != nil || fresh == nil || fresh.PendingTOTPSecret == "" {
 		jsonError(w, "no pending TOTP setup — call /api/v1/auth/setup-totp first", http.StatusBadRequest)
+		return
+	}
+	if !h.provePassword(w, fresh, body.Password) {
 		return
 	}
 	pendingStep, ok := h.pendingCodeStep(w, fresh, body.Code)
@@ -284,7 +308,7 @@ func (h *AuthHandler) ConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if fresh.TOTPEnabled && !h.proveIdentity(w, fresh, body.Password, body.CurrentCode) {
+	if fresh.TOTPEnabled && !h.proveCode(w, fresh, body.CurrentCode) {
 		return
 	}
 	if err := h.DB.ConfirmTOTP(u.ID, pendingStep, db.AuditEntry{IP: clientIP(r)}); err != nil {
@@ -437,15 +461,7 @@ func (h *AuthHandler) setSessionCookie(w http.ResponseWriter, r *http.Request, j
 // whenever the registry is served over https (its public base URL, or this
 // request), so the browser never sends the session over plain http.
 func (h *AuthHandler) setCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     serverauth.SessionCookie,
-		Value:    value,
-		MaxAge:   maxAge,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   r.TLS != nil || strings.HasPrefix(strings.ToLower(h.BaseURL), "https://"),
-		SameSite: http.SameSiteLaxMode,
-	})
+	serverauth.SetSessionCookie(w, r, h.BaseURL, value, maxAge)
 }
 
 // ── Token endpoints ────────────────────────────────────────────────────────────

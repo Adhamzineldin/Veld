@@ -34,7 +34,7 @@ func TestTOTPCodeIsSpentOnce(t *testing.T) {
 	var setup struct {
 		Secret string `json:"secret"`
 	}
-	r, err := e.Do(http.MethodPost, "/api/v1/auth/setup-totp", s.Token, nil)
+	r, err := e.Do(http.MethodPost, "/api/v1/auth/setup-totp", s.Token, map[string]string{"password": pw})
 	if err != nil || r.Status != http.StatusOK {
 		t.Fatalf("setup-totp: status %d, err %v", r.Status, err)
 	}
@@ -45,7 +45,7 @@ func TestTOTPCodeIsSpentOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectStatus(t, e, http.MethodPost, "/api/v1/auth/confirm-totp", s.Token, map[string]string{"code": confirm}, http.StatusOK)
+	expectStatus(t, e, http.MethodPost, "/api/v1/auth/confirm-totp", s.Token, map[string]string{"code": confirm, "password": pw}, http.StatusOK)
 
 	t.Run("the code that confirmed enrolment cannot sign in", func(t *testing.T) {
 		expectStatus(t, e, http.MethodPost, "/api/v1/auth/totp-login", "", map[string]string{

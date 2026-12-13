@@ -18,7 +18,7 @@ func TestTOTPEnableAndDisableAreAudited(t *testing.T) {
 	const password = "correct horse battery"
 	alice := e.Register("alice@example.com", "alice", password)
 
-	r := doOK(t, e, http.MethodPost, "/api/v1/auth/setup-totp", alice.Token, nil)
+	r := doOK(t, e, http.MethodPost, "/api/v1/auth/setup-totp", alice.Token, map[string]string{"password": password})
 	var setup struct {
 		Secret string `json:"secret"`
 	}
@@ -27,7 +27,7 @@ func TestTOTPEnableAndDisableAreAudited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doOK(t, e, http.MethodPost, "/api/v1/auth/confirm-totp", alice.Token, map[string]string{"code": code})
+	doOK(t, e, http.MethodPost, "/api/v1/auth/confirm-totp", alice.Token, map[string]string{"code": code, "password": password})
 	// The confirming code is spent; the next step's code is also valid now.
 	next, err := serverauth.CodeAt(setup.Secret, time.Now().Add(30*time.Second))
 	if err != nil {

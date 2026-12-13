@@ -28,8 +28,8 @@ func TestConfirmTOTPFailuresLockTheAccount(t *testing.T) {
 	if right == wrong {
 		wrong = "111111"
 	}
-	fiveWrong(t, e, http.MethodPost, "/api/v1/auth/confirm-totp", s.Token, map[string]string{"code": wrong})
-	r, err := e.Do(http.MethodPost, "/api/v1/auth/confirm-totp", s.Token, map[string]string{"code": right})
+	fiveWrong(t, e, http.MethodPost, "/api/v1/auth/confirm-totp", s.Token, map[string]string{"code": wrong, "password": replayPW})
+	r, err := e.Do(http.MethodPost, "/api/v1/auth/confirm-totp", s.Token, map[string]string{"code": right, "password": replayPW})
 	wantLimited(t, r, err, "correct code after five wrong confirmations")
 }
 

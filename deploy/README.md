@@ -104,7 +104,7 @@ running, replaces the database and the package folder, starts the stack, and run
 `--yes` is required because the current data is replaced. On Linux, run it as root: it hands the
 restored package files back to uid 10001 (untested on Linux, see Backup).
 
-Restore into a new host: copy the `.env` (same `POSTGRES_PASSWORD` and `VELD_SECRET`, see
+Restore into a new host: copy the `.env` (same `POSTGRES_PASSWORD`, `VELD_SECRET` and `VELD_TOTP_KEY`, see
 Rotate secrets), copy the backup folder, run `docker compose up -d --build`, then `restore.sh`.
 
 ## Verify
@@ -152,6 +152,12 @@ with closed registration use `SEED_ACCOUNTS=admin`. Do not seed a production reg
   Every browser or CLI login session ends, and users sign in again. API tokens (`vtk_...`) and
   TOTP secrets are not affected, because they are stored as hashes or in the database, not signed
   with this key.
+- **VELD_TOTP_KEY** (encrypts two-factor secrets in the database): keep it with your backups. With
+  the key set, the registry encrypts the plain secrets at its next start. Start with a wrong or
+  missing key while encrypted secrets exist and the registry refuses to start. A lost key cannot be
+  recovered: clear the secrets (`UPDATE users SET totp_enabled=false, totp_secret='',
+  pending_totp_secret='';`) and every user sets up two-factor again. Do not change the key to rotate
+  it; clear the secrets first, or keep the old key.
 - **POSTGRES_PASSWORD**: change the password inside PostgreSQL first
   (`docker compose exec postgres psql -U veld -c "ALTER USER veld PASSWORD '...'"`), then
   change `.env` and run `docker compose up -d`. The registry reads it from `VELD_DSN`.
