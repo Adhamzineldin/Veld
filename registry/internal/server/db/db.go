@@ -128,7 +128,11 @@ func (d *DB) ConfirmTOTP(userID string, ev AuditEntry) error {
 func (d *DB) DisableTOTP(userID string, ev AuditEntry) error {
 	return d.inTx(func(tx *sql.Tx) error {
 		var wasEnabled bool
-		if err := tx.QueryRow(`SELECT totp_enabled FROM users WHERE id=$1 FOR UPDATE`, userID).Scan(&wasEnabled); err != nil {
+		err := tx.QueryRow(`SELECT totp_enabled FROM users WHERE id=$1 FOR UPDATE`, userID).Scan(&wasEnabled)
+		if err == sql.ErrNoRows { // the account was deleted: nothing to disable
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(
