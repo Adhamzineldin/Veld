@@ -261,8 +261,8 @@ tr:hover td{background:rgba(255,255,255,.015)}
       <span class="auth-logo-badge">Beta</span>
     </div>
     <div class="auth-tabs">
-      <button class="auth-tab active" id="tab-login" onclick="switchAuthTab('login')">Sign in</button>
-      <button class="auth-tab" id="tab-register" onclick="switchAuthTab('register')">Create account</button>
+      <button class="auth-tab active" id="tab-login" data-click='["switchAuthTab","login"]'>Sign in</button>
+      <button class="auth-tab" id="tab-register" data-click='["switchAuthTab","register"]'>Create account</button>
     </div>
 
     <!-- Login -->
@@ -273,9 +273,9 @@ tr:hover td{background:rgba(255,255,255,.015)}
       </div>
       <div class="form-group">
         <label>Password</label>
-        <input type="password" id="login-password" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()"/>
+        <input type="password" id="login-password" placeholder="••••••••" autocomplete="current-password" data-enter='["doLogin"]'/>
       </div>
-      <button class="btn btn-primary btn-block" onclick="doLogin()">Sign in</button>
+      <button class="btn btn-primary btn-block" data-click='["doLogin"]'>Sign in</button>
     </div>
 
     <!-- TOTP step -->
@@ -286,10 +286,10 @@ tr:hover td{background:rgba(255,255,255,.015)}
       </div>
       <div class="form-group">
         <label>Authenticator code</label>
-        <input type="text" id="totp-code" placeholder="000 000" maxlength="6" autocomplete="one-time-code" style="font-family:var(--mono);font-size:20px;letter-spacing:4px;text-align:center" onkeydown="if(event.key==='Enter')doTOTPLogin()"/>
+        <input type="text" id="totp-code" placeholder="000 000" maxlength="6" autocomplete="one-time-code" style="font-family:var(--mono);font-size:20px;letter-spacing:4px;text-align:center" data-enter='["doTOTPLogin"]'/>
       </div>
-      <button class="btn btn-primary btn-block" onclick="doTOTPLogin()">Verify</button>
-      <button class="btn btn-ghost btn-block mt-2" onclick="showLoginForm()">← Back</button>
+      <button class="btn btn-primary btn-block" data-click='["doTOTPLogin"]'>Verify</button>
+      <button class="btn btn-ghost btn-block mt-2" data-click='["showLoginForm"]'>← Back</button>
     </div>
 
     <!-- Register -->
@@ -306,9 +306,9 @@ tr:hover td{background:rgba(255,255,255,.015)}
       </div>
       <div class="form-group">
         <label>Password <span class="text-muted">(min 8 chars)</span></label>
-        <input type="password" id="reg-password" placeholder="••••••••" autocomplete="new-password" onkeydown="if(event.key==='Enter')doRegister()"/>
+        <input type="password" id="reg-password" placeholder="••••••••" autocomplete="new-password" data-enter='["doRegister"]'/>
       </div>
-      <button class="btn btn-primary btn-block" onclick="doRegister()">Create account</button>
+      <button class="btn btn-primary btn-block" data-click='["doRegister"]'>Create account</button>
     </div>
   </div>
 </div>
@@ -325,36 +325,36 @@ tr:hover td{background:rgba(255,255,255,.015)}
       </div>
     </div>
     <div class="sidebar-search">
-      <input type="text" placeholder="🔍  Search packages..." id="sidebar-search" oninput="onSidebarSearch(this.value)"/>
+      <input type="text" placeholder="🔍  Search packages..." id="sidebar-search" data-input='["onSidebarSearch",{"$":"value"}]'/>
     </div>
     <div class="sidebar-nav">
       <div class="nav-group">
         <div class="nav-label">Overview</div>
-        <button class="nav-item active" data-page="dashboard" onclick="navigate('dashboard')">
+        <button class="nav-item active" data-page="dashboard" data-click='["navigate","dashboard"]'>
           <span class="nav-icon">◈</span> Dashboard
         </button>
       </div>
       <div class="nav-group">
         <div class="nav-label">Registry</div>
-        <button class="nav-item" data-page="packages" onclick="navigate('packages')">
+        <button class="nav-item" data-page="packages" data-click='["navigate","packages"]'>
           <span class="nav-icon">📦</span> Packages
         </button>
-        <button class="nav-item" data-page="orgs" onclick="navigate('orgs')">
+        <button class="nav-item" data-page="orgs" data-click='["navigate","orgs"]'>
           <span class="nav-icon">🏛</span> Organisations
         </button>
       </div>
       <div class="nav-group">
         <div class="nav-label">Account</div>
-        <button class="nav-item" data-page="tokens" onclick="navigate('tokens')">
+        <button class="nav-item" data-page="tokens" data-click='["navigate","tokens"]'>
           <span class="nav-icon">🔑</span> API Tokens
         </button>
-        <button class="nav-item" data-page="settings" onclick="navigate('settings')">
+        <button class="nav-item" data-page="settings" data-click='["navigate","settings"]'>
           <span class="nav-icon">⚙</span> Settings
         </button>
       </div>
     </div>
     <div class="sidebar-footer">
-      <div class="user-chip" onclick="navigate('settings')">
+      <div class="user-chip" data-click='["navigate","settings"]'>
         <div class="avatar" id="sidebar-avatar">?</div>
         <div class="user-info">
           <div class="user-name" id="sidebar-username">Loading…</div>
@@ -371,7 +371,7 @@ tr:hover td{background:rgba(255,255,255,.015)}
       <div style="display:flex;align-items:center;gap:12px;font-size:13px;color:var(--warn)">
         <span>⚠</span>
         <span>Your email is not verified. Check your inbox or</span>
-        <button class="btn btn-sm" style="background:var(--warn);color:#000;font-weight:600" onclick="resendVerification()">Resend verification</button>
+        <button class="btn btn-sm" style="background:var(--warn);color:#000;font-weight:600" data-click='["resendVerification"]'>Resend verification</button>
       </div>
     </div>
 
@@ -384,7 +384,7 @@ tr:hover td{background:rgba(255,255,255,.015)}
               <div class="page-title">Dashboard</div>
               <div class="page-sub">Registry overview and recent activity</div>
             </div>
-            <button class="btn btn-primary" onclick="navigate('packages')">Browse packages →</button>
+            <button class="btn btn-primary" data-click='["navigate","packages"]'>Browse packages →</button>
           </div>
         </div>
         <div class="stats-grid" id="stats-grid">
@@ -422,7 +422,7 @@ tr:hover td{background:rgba(255,255,255,.015)}
             </div>
             <div class="code" id="gs-login-block">loading...</div>
             <div style="margin-top:12px">
-              <button class="btn btn-ghost btn-sm" onclick="navigate('tokens')">→ Manage API tokens</button>
+              <button class="btn btn-ghost btn-sm" data-click='["navigate","tokens"]'>→ Manage API tokens</button>
             </div>
           </div>
         </div>
@@ -439,13 +439,13 @@ tr:hover td{background:rgba(255,255,255,.015)}
           </div>
         </div>
         <div class="search-bar">
-          <input type="text" id="pkg-search" placeholder="Search packages…" oninput="filterPackages(this.value)" style="flex:1"/>
-          <select id="pkg-vis-filter" onchange="filterPackages(document.getElementById('pkg-search').value)">
+          <input type="text" id="pkg-search" placeholder="Search packages…" data-input='["filterPackages",{"$":"value"}]' style="flex:1"/>
+          <select id="pkg-vis-filter" data-change='["onVisFilterChange"]'>
             <option value="">All visibility</option>
             <option value="public">Public only</option>
             <option value="private">Private only</option>
           </select>
-          <button class="btn btn-ghost btn-sm" onclick="loadPackages()">↻ Refresh</button>
+          <button class="btn btn-ghost btn-sm" data-click='["loadPackages"]'>↻ Refresh</button>
         </div>
         <div id="pkg-list" class="pkg-grid"></div>
       </div>
@@ -454,7 +454,7 @@ tr:hover td{background:rgba(255,255,255,.015)}
       <div id="page-pkg-detail" class="page hidden">
         <div class="page-header" style="padding:0;margin-bottom:20px">
           <div class="breadcrumb">
-            <span onclick="navigate('packages')" style="cursor:pointer;color:var(--primary-text)">Packages</span>
+            <span data-click='["navigate","packages"]' style="cursor:pointer;color:var(--primary-text)">Packages</span>
             <span style="color:var(--subtle)">›</span>
             <span id="detail-org-name"></span>
             <span style="color:var(--subtle)">›</span>
@@ -472,8 +472,8 @@ tr:hover td{background:rgba(255,255,255,.015)}
         <div class="grid-2" style="gap:20px">
           <div>
             <div class="tabs">
-              <button class="tab active" onclick="detailTab('versions',this)">Versions</button>
-              <button class="tab" onclick="detailTab('install',this)">Install</button>
+              <button class="tab active" data-click='["detailTab","versions",{"$":"el"}]'>Versions</button>
+              <button class="tab" data-click='["detailTab","install",{"$":"el"}]'>Install</button>
             </div>
             <div id="detail-tab-versions">
               <div id="version-list"></div>
@@ -507,7 +507,7 @@ tr:hover td{background:rgba(255,255,255,.015)}
               <div class="page-title">Organisations</div>
               <div class="page-sub">Manage your orgs and team members</div>
             </div>
-            <button class="btn btn-primary" onclick="openModal('modal-create-org')">+ New Organisation</button>
+            <button class="btn btn-primary" data-click='["openModal","modal-create-org"]'>+ New Organisation</button>
           </div>
         </div>
         <div id="orgs-list"></div>
@@ -521,7 +521,7 @@ tr:hover td{background:rgba(255,255,255,.015)}
               <div class="page-title">API Tokens</div>
               <div class="page-sub">Tokens authenticate the CLI and CI/CD pipelines</div>
             </div>
-            <button class="btn btn-primary" onclick="openModal('modal-create-token')">+ New Token</button>
+            <button class="btn btn-primary" data-click='["openModal","modal-create-token"]'>+ New Token</button>
           </div>
         </div>
         <div class="alert alert-info" style="margin-bottom:20px">
@@ -553,7 +553,7 @@ tr:hover td{background:rgba(255,255,255,.015)}
                   <div id="settings-verified-status" class="text-xs mt-1"></div>
                 </div>
               </div>
-              <button class="btn btn-ghost btn-sm" onclick="resendVerification()">Resend verification email</button>
+              <button class="btn btn-ghost btn-sm" data-click='["resendVerification"]'>Resend verification email</button>
             </div>
 
             <!-- Change password -->
@@ -571,7 +571,7 @@ tr:hover td{background:rgba(255,255,255,.015)}
                 <label>Confirm new password</label>
                 <input type="password" id="pw-confirm" placeholder="••••••••"/>
               </div>
-              <button class="btn btn-primary" onclick="changePassword()">Update password</button>
+              <button class="btn btn-primary" data-click='["changePassword"]'>Update password</button>
             </div>
           </div>
 
@@ -584,7 +584,7 @@ tr:hover td{background:rgba(255,255,255,.015)}
               </div>
               <p class="text-muted text-sm mb-4">Protect your account with an authenticator app (Google Authenticator, Authy, 1Password, etc.)</p>
               <div id="totp-disabled-ui">
-                <button class="btn btn-primary" onclick="startTOTPSetup()">Enable 2FA</button>
+                <button class="btn btn-primary" data-click='["startTOTPSetup"]'>Enable 2FA</button>
               </div>
               <div id="totp-setup-ui" class="hidden">
                 <div class="alert alert-warn">
@@ -596,16 +596,16 @@ tr:hover td{background:rgba(255,255,255,.015)}
                   <label>Secret key (manual entry)</label>
                   <div class="copy-wrap">
                     <input type="text" id="totp-secret-display" readonly style="font-family:var(--mono);letter-spacing:1px"/>
-                    <button class="copy-btn" onclick="copyText('totp-secret-display')">⎘</button>
+                    <button class="copy-btn" data-click='["copyText","totp-secret-display"]'>⎘</button>
                   </div>
                 </div>
                 <div class="form-group">
                   <label>Verify — enter the 6-digit code from your app</label>
-                  <input type="text" id="totp-confirm-code" placeholder="000000" maxlength="6" style="font-family:var(--mono);font-size:18px;letter-spacing:4px;text-align:center" onkeydown="if(event.key==='Enter')confirmTOTP()"/>
+                  <input type="text" id="totp-confirm-code" placeholder="000000" maxlength="6" style="font-family:var(--mono);font-size:18px;letter-spacing:4px;text-align:center" data-enter='["confirmTOTP"]'/>
                 </div>
                 <div class="flex gap-2">
-                  <button class="btn btn-primary" onclick="confirmTOTP()">Activate 2FA</button>
-                  <button class="btn btn-ghost" onclick="cancelTOTPSetup()">Cancel</button>
+                  <button class="btn btn-primary" data-click='["confirmTOTP"]'>Activate 2FA</button>
+                  <button class="btn btn-ghost" data-click='["cancelTOTPSetup"]'>Cancel</button>
                 </div>
               </div>
               <div id="totp-enabled-ui" class="hidden">
@@ -613,14 +613,14 @@ tr:hover td{background:rgba(255,255,255,.015)}
                   <span class="alert-icon">✓</span>
                   <div>Two-factor authentication is active on your account.</div>
                 </div>
-                <button class="btn btn-danger" onclick="openModal('modal-disable-totp')">Disable 2FA</button>
+                <button class="btn btn-danger" data-click='["openModal","modal-disable-totp"]'>Disable 2FA</button>
               </div>
             </div>
 
             <!-- Logout -->
             <div class="card mt-4">
               <h2 style="margin-bottom:12px">Session</h2>
-              <button class="btn btn-danger" onclick="doLogout()">Sign out of all sessions</button>
+              <button class="btn btn-danger" data-click='["doLogout"]'>Sign out of all sessions</button>
             </div>
           </div>
         </div>
@@ -636,7 +636,7 @@ tr:hover td{background:rgba(255,255,255,.015)}
   <div class="modal">
     <div class="modal-header">
       <div class="modal-title">New API Token</div>
-      <button class="modal-close" onclick="closeModal('modal-create-token')">×</button>
+      <button class="modal-close" data-click='["closeModal","modal-create-token"]'>×</button>
     </div>
     <div class="form-group">
       <label>Token name</label>
@@ -669,14 +669,14 @@ tr:hover td{background:rgba(255,255,255,.015)}
         <label>Your API token</label>
         <div class="copy-wrap">
           <input type="text" id="new-token-value" readonly style="font-family:var(--mono);font-size:12px"/>
-          <button class="copy-btn" onclick="copyText('new-token-value')">⎘</button>
+          <button class="copy-btn" data-click='["copyText","new-token-value"]'>⎘</button>
         </div>
       </div>
       <div class="code mt-2" id="new-token-cli-hint"></div>
     </div>
     <div class="flex gap-2 mt-3" id="new-token-btn-row">
-      <button class="btn btn-primary" onclick="createToken()">Create token</button>
-      <button class="btn btn-ghost" onclick="closeModal('modal-create-token')">Cancel</button>
+      <button class="btn btn-primary" data-click='["createToken"]'>Create token</button>
+      <button class="btn btn-ghost" data-click='["closeModal","modal-create-token"]'>Cancel</button>
     </div>
   </div>
 </div>
@@ -686,11 +686,11 @@ tr:hover td{background:rgba(255,255,255,.015)}
   <div class="modal">
     <div class="modal-header">
       <div class="modal-title">New Organisation</div>
-      <button class="modal-close" onclick="closeModal('modal-create-org')">×</button>
+      <button class="modal-close" data-click='["closeModal","modal-create-org"]'>×</button>
     </div>
     <div class="form-group">
       <label>Org name <span class="text-muted">(used as @scope in imports)</span></label>
-      <input type="text" id="new-org-name" placeholder="acme-corp" oninput="this.value=this.value.toLowerCase().replace(/[^a-z0-9-]/g,'')"/>
+      <input type="text" id="new-org-name" placeholder="acme-corp" data-input='["normalizeOrgName",{"$":"el"}]'/>
       <div class="form-hint">Lowercase letters, numbers and hyphens only. Used as <span class="inline-code">@acme-corp/package</span></div>
     </div>
     <div class="form-group">
@@ -702,8 +702,8 @@ tr:hover td{background:rgba(255,255,255,.015)}
       <textarea id="new-org-desc" placeholder="What does your org build?" rows="2"></textarea>
     </div>
     <div class="flex gap-2 mt-3">
-      <button class="btn btn-primary" onclick="createOrg()">Create organisation</button>
-      <button class="btn btn-ghost" onclick="closeModal('modal-create-org')">Cancel</button>
+      <button class="btn btn-primary" data-click='["createOrg"]'>Create organisation</button>
+      <button class="btn btn-ghost" data-click='["closeModal","modal-create-org"]'>Cancel</button>
     </div>
   </div>
 </div>
@@ -716,11 +716,11 @@ tr:hover td{background:rgba(255,255,255,.015)}
         <div class="modal-title" id="org-detail-title"></div>
         <div class="text-muted text-sm" id="org-detail-desc"></div>
       </div>
-      <button class="modal-close" onclick="closeModal('modal-org-detail')">×</button>
+      <button class="modal-close" data-click='["closeModal","modal-org-detail"]'>×</button>
     </div>
     <div class="tabs">
-      <button class="tab active" onclick="orgTab('members',this)">Members</button>
-      <button class="tab" onclick="orgTab('packages',this)">Packages</button>
+      <button class="tab active" data-click='["orgTab","members",{"$":"el"}]'>Members</button>
+      <button class="tab" data-click='["orgTab","packages",{"$":"el"}]'>Packages</button>
     </div>
     <div id="org-tab-members">
       <div id="org-members-list"></div>
@@ -737,7 +737,7 @@ tr:hover td{background:rgba(255,255,255,.015)}
             <option value="owner">owner</option>
           </select>
         </div>
-        <button class="btn btn-primary btn-sm" onclick="addMember()">Add</button>
+        <button class="btn btn-primary btn-sm" data-click='["addMember"]'>Add</button>
       </div>
     </div>
     <div id="org-tab-packages" class="hidden">
@@ -751,7 +751,7 @@ tr:hover td{background:rgba(255,255,255,.015)}
   <div class="modal" style="max-width:380px">
     <div class="modal-header">
       <div class="modal-title">Disable 2FA</div>
-      <button class="modal-close" onclick="closeModal('modal-disable-totp')">×</button>
+      <button class="modal-close" data-click='["closeModal","modal-disable-totp"]'>×</button>
     </div>
     <div class="alert alert-danger mb-4">
       <span class="alert-icon">⚠</span>
@@ -759,11 +759,11 @@ tr:hover td{background:rgba(255,255,255,.015)}
     </div>
     <div class="form-group">
       <label>Confirm with your password</label>
-      <input type="password" id="disable-totp-pw" placeholder="••••••••" onkeydown="if(event.key==='Enter')disableTOTP()"/>
+      <input type="password" id="disable-totp-pw" placeholder="••••••••" data-enter='["disableTOTP"]'/>
     </div>
     <div class="flex gap-2 mt-3">
-      <button class="btn btn-danger" onclick="disableTOTP()">Disable 2FA</button>
-      <button class="btn btn-ghost" onclick="closeModal('modal-disable-totp')">Cancel</button>
+      <button class="btn btn-danger" data-click='["disableTOTP"]'>Disable 2FA</button>
+      <button class="btn btn-ghost" data-click='["closeModal","modal-disable-totp"]'>Cancel</button>
     </div>
   </div>
 </div>
@@ -773,15 +773,15 @@ tr:hover td{background:rgba(255,255,255,.015)}
   <div class="modal" style="max-width:420px">
     <div class="modal-header">
       <div class="modal-title">Deprecate version</div>
-      <button class="modal-close" onclick="closeModal('modal-deprecate')">×</button>
+      <button class="modal-close" data-click='["closeModal","modal-deprecate"]'>×</button>
     </div>
     <div class="form-group">
       <label>Reason (shown to users)</label>
       <input type="text" id="deprecate-reason" placeholder="Use @org/pkg@2.0.0 instead"/>
     </div>
     <div class="flex gap-2 mt-3">
-      <button class="btn btn-danger" onclick="doDeprecate()">Deprecate</button>
-      <button class="btn btn-ghost" onclick="closeModal('modal-deprecate')">Cancel</button>
+      <button class="btn btn-danger" data-click='["doDeprecate"]'>Deprecate</button>
+      <button class="btn btn-ghost" data-click='["closeModal","modal-deprecate"]'>Cancel</button>
     </div>
   </div>
 </div>

@@ -239,7 +239,7 @@ function renderPackages(pkgs) {
     return;
   }
   el.innerHTML = pkgs.map(p => `
-    <div class="pkg-card" onclick="openPackage('${esc(p.org_name)}','${esc(p.name)}')">
+    <div class="pkg-card" ${act('click', 'openPackage', p.org_name, p.name)}>
       <div class="pkg-card-header">
         <div class="pkg-name"><span class="pkg-scope">@${esc(p.org_name)}/</span>${esc(p.name)}</div>
         <span class="badge ${p.visibility === 'private' ? 'badge-priv' : 'badge-pub'}">${p.visibility}</span>
@@ -273,7 +273,7 @@ async function openPackage(org, name) {
 
     // Actions
     document.getElementById('detail-actions').innerHTML = `
-      <button class="btn btn-ghost btn-sm" onclick="navigate('packages')">← Back</button>`;
+      <button class="btn btn-ghost btn-sm" ${act('click', 'navigate', 'packages')}>← Back</button>`;
 
     // Info card
     const latest = versions && versions[0];
@@ -299,8 +299,8 @@ async function openPackage(org, name) {
             ${formatBytes(v.tarball_size)} · ${timeAgo(v.published_at)}
           </div>
           <div class="version-actions">
-            <button class="btn btn-ghost btn-xs" onclick="copyText2('veld pull @${org}/${name}@${v.version}')">Copy pull</button>
-            ${!v.deprecated ? `<button class="btn btn-ghost btn-xs" onclick="openDeprecate('${esc(org)}','${esc(name)}','${esc(v.version)}')">Deprecate</button>` : ''}
+            <button class="btn btn-ghost btn-xs" ${act('click', 'copyText2', 'veld pull @' + org + '/' + name + '@' + v.version)}>Copy pull</button>
+            ${!v.deprecated ? `<button class="btn btn-ghost btn-xs" ${act('click', 'openDeprecate', org, name, v.version)}>Deprecate</button>` : ''}
           </div>
         </div>`).join('');
     }
@@ -352,11 +352,11 @@ async function loadOrgs() {
 function renderOrgs(orgs) {
   const el = document.getElementById('orgs-list');
   if (!orgs || !orgs.length) {
-    el.innerHTML = `<div class="empty"><div class="empty-icon">🏛</div><div class="empty-title">No organisations yet</div><div class="empty-sub">Create one to start publishing packages under a scope like <span class="inline-code">@myorg/package</span></div><button class="btn btn-primary" onclick="openModal('modal-create-org')">Create organisation</button></div>`;
+    el.innerHTML = `<div class="empty"><div class="empty-icon">🏛</div><div class="empty-title">No organisations yet</div><div class="empty-sub">Create one to start publishing packages under a scope like <span class="inline-code">@myorg/package</span></div><button class="btn btn-primary" data-click='["openModal","modal-create-org"]'>Create organisation</button></div>`;
     return;
   }
   el.innerHTML = `<div class="grid-2">${orgs.map(o => `
-    <div class="card card-hover" onclick="openOrgDetail('${esc(o.id)}','${esc(o.name)}','${esc(o.description||'')}')">
+    <div class="card card-hover" ${act('click', 'openOrgDetail', o.id, o.name, o.description || '')}>
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">
         <div style="width:42px;height:42px;border-radius:10px;background:var(--primary-glow);border:1px solid rgba(124,58,237,.3);display:flex;align-items:center;justify-content:center;font-size:20px">🏛</div>
         <div>
@@ -412,7 +412,7 @@ function renderOrgMembers(members, orgName) {
         <div class="member-email">${esc(m.email||'')}</div>
       </div>
       <span class="badge badge-${m.role==='owner'?'owner':m.role==='admin'?'admin':'member'}">${m.role}</span>
-      <button class="btn btn-icon btn-xs" onclick="removeMember('${esc(m.username)}')">✕</button>
+      <button class="btn btn-icon btn-xs" ${act('click', 'removeMember', m.username)}>✕</button>
     </div>`).join('');
 }
 
@@ -478,7 +478,7 @@ async function loadTokens() {
 function renderTokens(tokens) {
   const el = document.getElementById('tokens-list');
   if (!tokens || !tokens.length) {
-    el.innerHTML = `<div class="empty"><div class="empty-icon">🔑</div><div class="empty-title">No API tokens yet</div><div class="empty-sub">Create a token to authenticate the CLI or CI/CD pipelines.</div><button class="btn btn-primary" onclick="openModal('modal-create-token')">Create token</button></div>`;
+    el.innerHTML = `<div class="empty"><div class="empty-icon">🔑</div><div class="empty-title">No API tokens yet</div><div class="empty-sub">Create a token to authenticate the CLI or CI/CD pipelines.</div><button class="btn btn-primary" data-click='["openModal","modal-create-token"]'>Create token</button></div>`;
     return;
   }
   el.innerHTML = tokens.map(t => {
@@ -489,7 +489,7 @@ function renderTokens(tokens) {
       <div class="token-header">
         <div class="token-name">${esc(t.name)}</div>
         <div class="flex gap-2 items-center">${scopes}</div>
-        <button class="btn btn-danger btn-xs" style="margin-left:auto" onclick="deleteToken('${esc(t.id)}','${esc(t.name)}')">Revoke</button>
+        <button class="btn btn-danger btn-xs" style="margin-left:auto" ${act('click', 'deleteToken', t.id, t.name)}>Revoke</button>
       </div>
       <div class="token-footer">
         <span>${exp}</span>
@@ -671,6 +671,58 @@ function formatBytes(b) {
   if (b < 1024) return b + ' B';
   if (b < 1048576) return (b/1024).toFixed(1) + ' KB';
   return (b/1048576).toFixed(1) + ' MB';
+}
+
+// ── Event wiring ───────────────────────────────────────────────────────────────
+// The page has no inline event handlers, because the CSP forbids them. An
+// element names its action in a data attribute that holds a JSON array:
+// ["functionName", ...arguments]. An argument {"$":"el"} passes the element and
+// {"$":"value"} passes its current value. data-click, data-input and
+// data-change follow the event of that name; data-enter fires on Enter.
+const ACTIONS = {
+  switchAuthTab, showLoginForm, doLogin, doTOTPLogin, doRegister, doLogout,
+  resendVerification, navigate, onSidebarSearch, filterPackages, loadPackages,
+  openPackage, detailTab, openDeprecate, doDeprecate, openModal, closeModal,
+  copyText, copyText2, createOrg, openOrgDetail, orgTab, addMember, removeMember,
+  createToken, deleteToken, startTOTPSetup, cancelTOTPSetup, confirmTOTP,
+  disableTOTP, changePassword, normalizeOrgName, onVisFilterChange,
+};
+
+// act returns the data attribute for a generated element. The JSON is escaped
+// for an HTML attribute, so no value from the API can end the attribute.
+function act(kind, name, ...args) {
+  return `data-${kind}="${esc(JSON.stringify([name, ...args]))}"`;
+}
+
+function runAction(el, attr) {
+  let spec;
+  try { spec = JSON.parse(el.getAttribute(attr)); } catch { return; }
+  const fn = Array.isArray(spec) && Object.hasOwn(ACTIONS, spec[0]) && ACTIONS[spec[0]];
+  if (typeof fn !== 'function') return;
+  const args = spec.slice(1).map(a => {
+    if (a && typeof a === 'object') return a.$ === 'value' ? el.value : el;
+    return a;
+  });
+  fn(...args);
+}
+
+function dispatch(event, attr) {
+  if (!(event.target instanceof Element)) return;
+  const el = event.target.closest(`[${attr}]`);
+  if (el) runAction(el, attr);
+}
+
+document.addEventListener('click', e => dispatch(e, 'data-click'));
+document.addEventListener('input', e => dispatch(e, 'data-input'));
+document.addEventListener('change', e => dispatch(e, 'data-change'));
+document.addEventListener('keydown', e => { if (e.key === 'Enter') dispatch(e, 'data-enter'); });
+
+function normalizeOrgName(el) {
+  el.value = el.value.toLowerCase().replace(/[^a-z0-9-]/g, '');
+}
+
+function onVisFilterChange() {
+  filterPackages(document.getElementById('pkg-search').value);
 }
 
 // ── Boot ───────────────────────────────────────────────────────────────────────

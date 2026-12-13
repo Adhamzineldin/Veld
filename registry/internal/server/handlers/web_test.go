@@ -81,3 +81,42 @@ func TestUnknownAssetIsNotFound(t *testing.T) {
 		}
 	}
 }
+
+// The CSP forbids inline handlers, so neither the page nor the script may
+// carry one; the script generates attributes that must not be handlers either.
+var inlineHandler = regexp.MustCompile(`\son[a-z]+\s*=\s*\?["']`)
+
+func TestNoInlineEventHandlers(t *testing.T) {
+	_, page := get(t, webMux(), "/")
+	_, script := get(t, webMux(), "/assets/app.js")
+	for name, text := range map[string]string{"index.html": page, "app.js": script} {
+		if m := inlineHandler.FindString(text); m != "" {
+			t.Errorf("%s has an inline event handler: %q", name, m)
+		}
+	}
+}
+
+// Every action the page names must be one the script registers, so a
+// renamed function cannot leave a dead button behind.
+func TestEveryDeclaredActionIsRegistered(t *testing.T) {
+	_, page := get(t, webMux(), "/")
+	_, script := get(t, webMux(), "/assets/app.js")
+	registry := regexp.MustCompile(`(?s)const ACTIONS = \{(.*?)\};`).FindStringSubmatch(script)
+	if registry == nil {
+		t.Fatal("app.js has no ACTIONS registry")
+	}
+	names := regexp.MustCompile(`\b\w+\b`).FindAllString(registry[1], -1)
+	known := map[string]bool{}
+	for _, n := range names {
+		known[n] = true
+	}
+	used := regexp.MustCompile(`data-(?:click|input|change|enter)='\["(\w+)"`).FindAllStringSubmatch(page, -1)
+	if len(used) == 0 {
+		t.Fatal("the page declares no actions")
+	}
+	for _, m := range used {
+		if !known[m[1]] {
+			t.Errorf("action %q is used by the page but not registered in ACTIONS", m[1])
+		}
+	}
+}
