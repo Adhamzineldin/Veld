@@ -41,7 +41,7 @@ See `registry.config.example.json`.
 | Most files in a package | `--max-package-files` | `MAX_PACKAGE_FILES` | `max_package_files` | 1000 |
 | Storage cap per organization, bytes | `--org-quota-bytes` | `ORG_QUOTA_BYTES` | `org_quota_bytes` | 1073741824 |
 | Refuse a breaking change without a major bump | | `VERSION_CHECK_ENFORCE` | `version_check_enforce` | `false` (warn only) |
-| Rate limits (per minute, hour or 15 minutes, see the example config) | | `RATE_LOGIN_PER_IP`, `RATE_LOGIN_FAILURES`, `RATE_REGISTER_PER_IP`, `RATE_2FA_FAILURES`, `RATE_TOKENS_PER_ACCOUNT`, `RATE_PUBLISH_PER_TOKEN`, `RATE_RESEND_VERIFICATION` | `rate_limits.*` | 10, 5, 5, 5, 20, 30, 5 |
+| Rate limits (per minute, hour or 15 minutes, see the example config) | | `RATE_LOGIN_PER_IP`, `RATE_LOGIN_FAILURES`, `RATE_REGISTER_PER_IP`, `RATE_2FA_FAILURES`, `RATE_TOKENS_PER_ACCOUNT`, `RATE_PUBLISH_PER_TOKEN`, `RATE_RESEND_VERIFICATION`, `RATE_INVITATIONS_PER_ACCOUNT` | `rate_limits.*` | 10, 5, 5, 5, 20, 30, 5, 20 |
 
 The schema is created automatically on first start. A rate limit must be a positive whole number in an environment variable, and zero (use the default) or positive in the config file; a negative file value stops start-up with an error.
 
@@ -103,7 +103,13 @@ or 404 (hidden or missing). Rate-limited routes answer 429 with `Retry-After`.
 | `GET /orgs/{org}` | public | One org. |
 | `PATCH /orgs/{org}` | admin, owner or admin | Set `default_visibility` (`public` or `private`) for packages published later. Existing packages keep theirs. Audited. |
 | `GET /orgs/{org}/audit?limit=&cursor=` | admin, owner | One page of the org's audit log, newest first, with `next_cursor`. |
-| `POST /orgs/{org}/members` | admin, owner or admin | Add a member or change a role (`username`, `role`). Audited. |
+| `POST /orgs/{org}/members` | admin, owner or admin | For a person who is not a member: create an invitation and answer **202** with it (`username`, `role`); the person joins only by accepting. For an existing member: change the role (200), as before. Audited. |
+| `POST /orgs/{org}/invitations` | admin, owner or admin | Invite a registered user (`username`, `role`); 201 with the invitation. 409 when the person is a member or already invited, 403 when the caller may not grant the role (only owners invite owners), 429 over the limit (20 per hour per account, `RATE_INVITATIONS_PER_ACCOUNT`). Open for 14 days. Mails the invitee once when e-mail is set up. Not audited until accepted. |
+| `GET /orgs/{org}/invitations` | admin, owner or admin | The org's open invitations. |
+| `DELETE /orgs/{org}/invitations/{id}` | admin, owner or admin | Cancel an open invitation (204). |
+| `GET /invitations` | session | The caller's own open invitations (`id`, `org`, `org_display_name`, `invitee`, `role`, `invited_by`, `created_at`, `expires_at`). No member e-mails. |
+| `POST /invitations/{id}/accept` | session | Join the org with the invited role, in one transaction (200 with `org` and `role`). 404 for an unknown or foreign id, 410 expired, 409 when the inviter may no longer grant the role or the caller is already a member. Audited as `member.add` (actor: the inviter; detail `invitation`, `via`). |
+| `POST /invitations/{id}/decline` | session | Drop the invitation (204). |
 | `DELETE /orgs/{org}/members/{username}` | admin, owner or admin | Remove a member. The last owner cannot be removed. Audited. |
 | `POST /orgs/{org}/transfer` | admin, owner | Hand the org to an existing member (`username`); the old owner becomes an admin. Audited. |
 | `GET /packages?q=` | public | Search packages the caller may see. |
@@ -181,6 +187,20 @@ updated or deleted and never hold a password, a password hash, a token or an ema
 Account-level events have no org, so they are not on any org's page; they are stored with the user as
 the actor: `totp.enable`, `totp.disable`, `password.change` and `session.logout_all` (detail
 `sessions_ended`), and `user.create` (made by `admin create-user`, no actor, detail the new user's id).
+
+## Invitations
+
+Nobody joins an organization without agreeing. An owner or admin invites a registered user
+(`POST /orgs/{org}/invitations`, or the older `POST /orgs/{org}/members`, which now answers 202 with the
+invitation for a person who is not a member yet). The invitation holds the org, the invitee, the role, who
+invited and when; it expires after 14 days. The invitee lists theirs at `GET /invitations` and accepts or
+declines; accepting makes them a member with the invited role in one transaction. Declining, cancelling and
+expiry delete the invitation. Pending invitees are not members: the org page does not list them, and
+member e-mail addresses are shown only to members. If the inviter has lost the right to grant the role
+by the time the invitee accepts (removed, or demoted below admin), the invitation is void (409). When
+e-mail is set up the invitee gets one notice; without e-mail nothing is sent and the invitee finds the
+invitation under `GET /invitations`. Creating invitations is limited per account (`RATE_INVITATIONS_PER_ACCOUNT`,
+default 20 per hour). The schema is migration `0850`.
 
 ## Upgrading
 
