@@ -19,6 +19,7 @@ import (
 // AuthHandler handles authentication endpoints.
 type AuthHandler struct {
 	DB        *db.DB
+	Throttle  *Throttle
 	JWTSecret string
 	Email     email.Config
 	BaseURL   string // e.g. "http://localhost:8080" — used for verification links
@@ -37,6 +38,9 @@ type loginBody struct {
 
 // Register handles POST /api/v1/auth/register
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
+	if !h.Throttle.take(w, h.Throttle.clientKey(r, "register"), h.Throttle.Limits.RegisterIP()) {
+		return
+	}
 	var body registerBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		jsonError(w, "invalid request body", http.StatusBadRequest)
@@ -104,18 +108,26 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 
 // Login handles POST /api/v1/auth/login
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
+	if !h.Throttle.take(w, h.Throttle.clientKey(r, "login"), h.Throttle.Limits.LoginIP()) {
+		return
+	}
 	var body loginBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		jsonError(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
+	failKey := "login-fail|" + strings.ToLower(strings.TrimSpace(body.Email))
+	if h.Throttle.locked(w, failKey, h.Throttle.Limits.LoginFailed()) {
+		return
+	}
 	u, err := h.DB.GetUserByEmail(body.Email)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
 	if !passwordMatches(u, body.Password) {
+		h.Throttle.fail(failKey, h.Throttle.Limits.LoginFailed())
 		jsonError(w, "invalid credentials", http.StatusUnauthorized)
 		return
 	}
@@ -157,12 +169,17 @@ func (h *AuthHandler) TOTPLogin(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "session expired — please log in again", http.StatusUnauthorized)
 		return
 	}
+	twoFAKey := "2fa-fail|" + claims.Sub
+	if h.Throttle.locked(w, twoFAKey, h.Throttle.Limits.TwoFactorFailed()) {
+		return
+	}
 	u, err := h.DB.GetUserByID(claims.Sub)
 	if err != nil || u == nil {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	if !u.TOTPEnabled || !serverauth.VerifyTOTP(u.TOTPSecret, body.Code) {
+		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
 		jsonError(w, "invalid authenticator code", http.StatusUnauthorized)
 		return
 	}
@@ -247,11 +264,17 @@ func (h *AuthHandler) ConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "no pending TOTP setup — call /api/v1/auth/setup-totp first", http.StatusBadRequest)
 		return
 	}
+	twoFAKey := "2fa-fail|" + u.ID
+	if h.Throttle.locked(w, twoFAKey, h.Throttle.Limits.TwoFactorFailed()) {
+		return
+	}
 	if err := checkReplaceTOTP(fresh, body.Password, body.CurrentCode); err != nil {
+		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
 		jsonError(w, err.Error(), http.StatusUnauthorized)
 		return
 	}
 	if !serverauth.VerifyTOTP(fresh.PendingTOTPSecret, body.Code) {
+		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
 		jsonError(w, "invalid code", http.StatusUnauthorized)
 		return
 	}
@@ -282,7 +305,12 @@ func (h *AuthHandler) DisableTOTP(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	twoFAKey := "2fa-fail|" + u.ID
+	if h.Throttle.locked(w, twoFAKey, h.Throttle.Limits.TwoFactorFailed()) {
+		return
+	}
 	if bcrypt.CompareHashAndPassword([]byte(fresh.PasswordHash), []byte(body.Password)) != nil {
+		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
 		jsonError(w, "incorrect password", http.StatusUnauthorized)
 		return
 	}
@@ -452,6 +480,9 @@ func (h *AuthHandler) CreateToken(w http.ResponseWriter, r *http.Request) {
 	u := serverauth.GetUser(r)
 	if u == nil {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !h.Throttle.take(w, "tokens|"+u.ID, h.Throttle.Limits.TokensPerUser()) {
 		return
 	}
 	var body createTokenBody

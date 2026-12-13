@@ -24,7 +24,7 @@ func createTokenRequest(body string, user *models.User, parent *models.Token) *h
 // The handler is driven with a nil DB: a request from an API token for a
 // token stronger than itself must be refused before any database access.
 func TestCreateTokenRefusesAStrongerChildBeforeDatabase(t *testing.T) {
-	h := &AuthHandler{}
+	h := &AuthHandler{Throttle: testThrottle()}
 	user := &models.User{ID: "u1"}
 	soon := time.Now().UTC().Add(24 * time.Hour)
 	readWrite := &models.Token{ID: "t1", Scopes: []string{"read", "write"}}

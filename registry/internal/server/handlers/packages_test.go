@@ -145,7 +145,7 @@ func publishRequest(t *testing.T, manifest string, tarball []byte, user *models.
 // The handler is driven with a nil DB: every case below must be rejected
 // before any database access happens.
 func TestPublishRejectsBeforeDatabase(t *testing.T) {
-	h := &PackageHandler{}
+	h := &PackageHandler{Throttle: testThrottle()}
 	user := &models.User{ID: "u1"}
 	good := makeTarball(t, goodEntries())
 	okManifest := `{"org":"acme","name":"lib","version":"1.0.0"}`

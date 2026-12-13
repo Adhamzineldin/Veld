@@ -10,9 +10,11 @@ import (
 	"time"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/clientip"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/db"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/email"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/handlers"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/ratelimit"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/storage"
 )
 
@@ -24,20 +26,32 @@ type Config struct {
 	JWTSecret   string       // HMAC secret for session JWTs (min 16 chars)
 	BaseURL     string       // public base URL for email links, e.g. "https://registry.example.com"
 	Email       email.Config // optional SMTP settings
+	// TrustedProxies are the addresses or CIDR ranges of reverse proxies whose
+	// X-Forwarded-For is believed. Empty trusts none.
+	TrustedProxies []string
+	// RateLimits are the allowances; a zero count takes its default.
+	RateLimits ratelimit.Limits
+	// Now is the clock the rate limits read; nil means the wall clock.
+	Now func() time.Time
 }
 
 // Server is the assembled registry HTTP server.
 type Server struct {
-	cfg   Config
-	db    *db.DB
-	store storage.Backend
-	mux   *http.ServeMux
+	cfg      Config
+	db       *db.DB
+	store    storage.Backend
+	mux      *http.ServeMux
+	throttle *handlers.Throttle
 }
 
 // New creates and initialises a Server.
 func New(cfg Config) (*Server, error) {
 	if cfg.JWTSecret == "" || len(cfg.JWTSecret) < 16 {
 		return nil, fmt.Errorf("JWT_SECRET must be at least 16 characters")
+	}
+	throttle, err := newThrottle(cfg)
+	if err != nil {
+		return nil, err
 	}
 	database, err := db.Open(cfg.DSN)
 	if err != nil {
@@ -48,10 +62,23 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("open storage: %w", err)
 	}
 
-	s := &Server{cfg: cfg, db: database, store: store, mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, db: database, store: store, mux: http.NewServeMux(), throttle: throttle}
 	s.registerRoutes()
 	handlers.WarmUp()
 	return s, nil
+}
+
+// newThrottle builds the rate limiter and the trusted-proxy rules from cfg.
+func newThrottle(cfg Config) (*handlers.Throttle, error) {
+	clients, err := clientip.New(cfg.TrustedProxies)
+	if err != nil {
+		return nil, fmt.Errorf("trusted proxies: %w", err)
+	}
+	return &handlers.Throttle{
+		Limiter: ratelimit.New(cfg.Now),
+		Limits:  cfg.RateLimits.WithDefaults(),
+		Clients: clients,
+	}, nil
 }
 
 // shutdownGrace is how long a shutdown waits for open requests to finish.
@@ -100,9 +127,9 @@ func (s *Server) Close() { s.db.Close() }
 // ── Route registration ─────────────────────────────────────────────────────────
 
 func (s *Server) registerRoutes() {
-	authH := &handlers.AuthHandler{DB: s.db, JWTSecret: s.cfg.JWTSecret, Email: s.cfg.Email, BaseURL: s.cfg.BaseURL}
+	authH := &handlers.AuthHandler{DB: s.db, JWTSecret: s.cfg.JWTSecret, Email: s.cfg.Email, BaseURL: s.cfg.BaseURL, Throttle: s.throttle}
 	orgH := &handlers.OrgHandler{DB: s.db}
-	pkgH := &handlers.PackageHandler{DB: s.db, Storage: s.store}
+	pkgH := &handlers.PackageHandler{DB: s.db, Storage: s.store, Throttle: s.throttle}
 	webH := &handlers.WebHandler{}
 
 	// ── Authorization matrix ────────────────────────────────────────────────

@@ -18,8 +18,9 @@ import (
 
 // PackageHandler handles package and version endpoints.
 type PackageHandler struct {
-	DB      *db.DB
-	Storage storage.Backend
+	DB       *db.DB
+	Storage  storage.Backend
+	Throttle *Throttle
 }
 
 // ListPackages handles GET /api/v1/packages
@@ -88,6 +89,9 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if tok := serverauth.GetToken(r); tok != nil && !h.Throttle.take(w, "publish|"+tok.ID, h.Throttle.Limits.PublishRule()) {
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+(1<<20))
 	if err := r.ParseMultipartForm(maxUploadBytes); err != nil {
 		jsonError(w, "invalid multipart form", http.StatusBadRequest)
