@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"mime/multipart"
 	"net/http"
 	"strings"
 	"time"
@@ -101,7 +100,7 @@ func (h *PackageHandler) ListVersions(w http.ResponseWriter, r *http.Request) {
 
 // Publish handles POST /api/v1/packages (multipart: manifest JSON + tarball file)
 func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
-	u, manifest, file, ok := h.parsePublish(w, r)
+	u, manifest, org, file, ok := h.parsePublish(w, r)
 	if !ok {
 		return
 	}
@@ -112,10 +111,6 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 	}
 	manifest.Dependencies = validated.Dependencies
 
-	org, ok := publishOrg(w, r, h.DB, u, manifest.OrgName)
-	if !ok {
-		return
-	}
 	pkg, isNew, ok := h.preparePackage(w, org, u, manifest, uploaded)
 	if !ok {
 		return
@@ -139,56 +134,6 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 	}
 
 	jsonCreated(w, publishResponse(org.Name, pkg.Name, pv, pv.TarballSize, pv.TarballSHA, outcome))
-}
-
-// parsePublish checks the caller and the multipart form, and reads the
-// manifest and the tarball part. On refusal it has written the response.
-// The caller closes the returned file.
-func (h *PackageHandler) parsePublish(w http.ResponseWriter, r *http.Request) (*models.User, *models.PublishRequest, multipart.File, bool) {
-	u := serverauth.GetUser(r)
-	if u == nil {
-		jsonError(w, "unauthorized", http.StatusUnauthorized)
-		return nil, nil, nil, false
-	}
-	if !serverauth.TokenHasScope(r, serverauth.ScopeWrite) {
-		jsonError(w, "token missing 'write' scope", http.StatusForbidden)
-		return nil, nil, nil, false
-	}
-	if tok := serverauth.GetToken(r); tok != nil && !h.Throttle.take(w, "publish|"+tok.ID, h.Throttle.Limits.PublishRule()) {
-		return nil, nil, nil, false
-	}
-	if h.RequireVerifiedEmail && !u.EmailVerified {
-		jsonError(w, "verify your email before publishing", http.StatusForbidden)
-		return nil, nil, nil, false
-	}
-
-	// The form may carry 1 MB of field overhead on top of the tarball.
-	r.Body = http.MaxBytesReader(w, r.Body, h.Limits.UploadBytes+(1<<20))
-	if err := r.ParseMultipartForm(h.Limits.UploadBytes); err != nil {
-		jsonError(w, "invalid multipart form", http.StatusBadRequest)
-		return nil, nil, nil, false
-	}
-
-	var manifest models.PublishRequest
-	if err := json.Unmarshal([]byte(r.FormValue("manifest")), &manifest); err != nil {
-		jsonError(w, "invalid manifest JSON", http.StatusBadRequest)
-		return nil, nil, nil, false
-	}
-	if manifest.OrgName == "" || manifest.PkgName == "" || manifest.Version == "" {
-		jsonError(w, "manifest must include org, name, version", http.StatusBadRequest)
-		return nil, nil, nil, false
-	}
-	if err := ValidateNames(manifest.OrgName, manifest.PkgName, manifest.Version); err != nil {
-		jsonError(w, err.Error(), http.StatusBadRequest)
-		return nil, nil, nil, false
-	}
-
-	file, _, err := r.FormFile("tarball")
-	if err != nil {
-		jsonError(w, "tarball file is required", http.StatusBadRequest)
-		return nil, nil, nil, false
-	}
-	return u, &manifest, file, true
 }
 
 // publishOrg finds the organization of the publish and checks that the caller
@@ -320,7 +265,7 @@ type publishCommit struct {
 // again unless another live version uses it. Identical bytes share one blob.
 // The quota counts every live version's size, so two versions with identical
 // bytes count twice even though one file is stored.
-func (h *PackageHandler) commitVersion(file multipart.File, c publishCommit) (*models.PackageVersion, error) {
+func (h *PackageHandler) commitVersion(file uploadFile, c publishCommit) (*models.PackageVersion, error) {
 	org, pkg, manifest, audit := c.Org, c.Pkg, c.Manifest, c.Audit
 	sha, size, err := digestUpload(file)
 	if err != nil {
@@ -385,7 +330,7 @@ func (h *PackageHandler) writePublishError(w http.ResponseWriter, org *models.Or
 }
 
 // digestUpload returns the sha256 hex digest and byte size of the upload.
-func digestUpload(file multipart.File) (string, int64, error) {
+func digestUpload(file uploadFile) (string, int64, error) {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return "", 0, err
 	}
@@ -398,7 +343,7 @@ func digestUpload(file multipart.File) (string, int64, error) {
 }
 
 // rewind returns the upload from its first byte.
-func rewind(file multipart.File) (io.ReadCloser, error) {
+func rewind(file uploadFile) (io.ReadCloser, error) {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
