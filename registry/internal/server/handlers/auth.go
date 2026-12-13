@@ -94,12 +94,11 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[email] register: SMTP not configured — skipping verification email for %s", u.Email)
 	}
 
-	jwt, err := serverauth.IssueJWT(u.ID, serverauth.PurposeSession, h.JWTSecret, serverauth.SessionTTL)
+	jwt, err := h.startSession(w, r, u)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
-	h.setSessionCookie(w, r, jwt)
 	jsonCreated(w, map[string]interface{}{"user": u, "token": jwt})
 }
 
@@ -123,7 +122,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	// If TOTP is enabled, return partial session requiring second factor
 	if u.TOTPEnabled {
-		partial, err := serverauth.IssueJWT(u.ID, serverauth.PurposeSecondFactor, h.JWTSecret, serverauth.SecondFactorTTL)
+		partial, err := serverauth.IssueJWT(u.ID, "", serverauth.PurposeSecondFactor, h.JWTSecret, serverauth.SecondFactorTTL)
 		if err != nil {
 			jsonError(w, "server error", http.StatusInternalServerError)
 			return
@@ -135,12 +134,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jwt, err := serverauth.IssueJWT(u.ID, serverauth.PurposeSession, h.JWTSecret, serverauth.SessionTTL)
+	jwt, err := h.startSession(w, r, u)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
-	h.setSessionCookie(w, r, jwt)
 	jsonOK(w, map[string]interface{}{"user": u, "token": jwt})
 }
 
@@ -168,17 +166,22 @@ func (h *AuthHandler) TOTPLogin(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid authenticator code", http.StatusUnauthorized)
 		return
 	}
-	jwt, err := serverauth.IssueJWT(u.ID, serverauth.PurposeSession, h.JWTSecret, serverauth.SessionTTL)
+	jwt, err := h.startSession(w, r, u)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
-	h.setSessionCookie(w, r, jwt)
 	jsonOK(w, map[string]interface{}{"user": u, "token": jwt})
 }
 
 // Logout handles POST /api/v1/auth/logout
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
+	if sid := serverauth.SessionIDFromRequest(r, h.JWTSecret); sid != "" {
+		if err := h.DB.RevokeSession(sid); err != nil {
+			jsonError(w, "server error", http.StatusInternalServerError)
+			return
+		}
+	}
 	h.setCookie(w, r, "", -1)
 	jsonOK(w, map[string]string{"message": "logged out"})
 }

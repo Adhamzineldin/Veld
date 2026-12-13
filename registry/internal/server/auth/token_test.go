@@ -11,15 +11,15 @@ import (
 const testSecret = "0123456789abcdef0123456789abcdef"
 
 func TestVerifyJWT(t *testing.T) {
-	session, err := IssueJWT("u1", PurposeSession, testSecret, time.Hour)
+	session, err := IssueJWT("u1", "s1", PurposeSession, testSecret, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondFactor, err := IssueJWT("u1", PurposeSecondFactor, testSecret, time.Hour)
+	secondFactor, err := IssueJWT("u1", "", PurposeSecondFactor, testSecret, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expired, err := IssueJWT("u1", PurposeSession, testSecret, -time.Minute)
+	expired, err := IssueJWT("u1", "s1", PurposeSession, testSecret, -time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,5 +71,15 @@ func TestParseScopes(t *testing.T) {
 	}
 	if _, err := ParseScopes([]string{"read", "superuser"}); !errors.Is(err, ErrUnknownScope) {
 		t.Fatalf("ParseScopes(unknown) = %v, want %v", err, ErrUnknownScope)
+	}
+}
+
+func TestSessionTokenWithoutSessionIDIsRefused(t *testing.T) {
+	noSession, err := IssueJWT("u1", "", PurposeSession, testSecret, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyJWT(noSession, testSecret, PurposeSession); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("VerifyJWT error = %v, want ErrNoSession", err)
 	}
 }

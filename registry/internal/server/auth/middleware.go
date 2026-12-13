@@ -13,8 +13,9 @@ import (
 type contextKey string
 
 const (
-	ContextUser  contextKey = "user"
-	ContextToken contextKey = "token"
+	ContextUser    contextKey = "user"
+	ContextToken   contextKey = "token"
+	ContextSession contextKey = "session"
 )
 
 // SessionCookie is the browser session cookie name.
@@ -25,6 +26,9 @@ type Store interface {
 	GetUserByID(id string) (*models.User, error)
 	GetTokenByHash(hash string) (*models.Token, error)
 	TouchToken(id string)
+	// SessionActive reports whether session id belongs to userID, is not
+	// revoked and has not expired at now.
+	SessionActive(id, userID string, now time.Time) (bool, error)
 }
 
 // Requirement is what a route demands from its caller. Routes declare it in
@@ -46,7 +50,16 @@ var (
 	ErrUnauthenticated   = errors.New("unauthenticated")
 	ErrInsufficientScope = errors.New("token lacks the required scope")
 	ErrSessionRequired   = errors.New("this action requires an interactive login, not an API token")
+	ErrSessionEnded      = errors.New("the login session has ended")
 )
+
+// caller is who a request acts as: a user, and either an API token or the
+// login session the request was made with.
+type caller struct {
+	user    *models.User
+	token   *models.Token
+	session string
+}
 
 // Authenticator turns request credentials into a user and an optional token.
 type Authenticator struct {
@@ -64,21 +77,24 @@ func NewAuthenticator(store Store, secret string) *Authenticator {
 func (a *Authenticator) Require(req Requirement) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			user, tok, err := a.authenticate(r)
+			c, err := a.authenticate(r)
 			if err == nil {
-				err = authorize(req, user, tok)
+				err = authorize(req, c.user, c.token)
 			}
 			if err != nil {
 				writeAuthError(w, err)
 				return
 			}
 			ctx := r.Context()
-			if user != nil {
-				ctx = context.WithValue(ctx, ContextUser, user)
+			if c.user != nil {
+				ctx = context.WithValue(ctx, ContextUser, c.user)
 			}
-			if tok != nil {
-				ctx = context.WithValue(ctx, ContextToken, tok)
-				a.store.TouchToken(tok.ID)
+			if c.token != nil {
+				ctx = context.WithValue(ctx, ContextToken, c.token)
+				a.store.TouchToken(c.token.ID)
+			}
+			if c.session != "" {
+				ctx = context.WithValue(ctx, ContextSession, c.session)
 			}
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
@@ -105,46 +121,79 @@ func authorize(req Requirement, user *models.User, tok *models.Token) error {
 // authenticate resolves the request's credential. No credential gives
 // (nil, nil, nil); an invalid credential is always an error, so a bad token
 // is never silently treated as anonymous.
-func (a *Authenticator) authenticate(r *http.Request) (*models.User, *models.Token, error) {
+func (a *Authenticator) authenticate(r *http.Request) (caller, error) {
+	credential := credentialOf(r)
+	switch {
+	case credential == "":
+		return caller{}, nil
+	case strings.HasPrefix(credential, tokenPrefix):
+		return a.fromAPIToken(credential)
+	default:
+		return a.fromSession(credential)
+	}
+}
+
+// credentialOf returns the request's bearer credential, or the session
+// cookie's value. It is "" when the request carries none. A malformed
+// Authorization header yields a value that fails verification.
+func credentialOf(r *http.Request) string {
 	if header := r.Header.Get("Authorization"); header != "" {
 		credential, ok := strings.CutPrefix(header, "Bearer ")
 		if !ok || credential == "" {
-			return nil, nil, ErrUnauthenticated
+			return "malformed"
 		}
-		if strings.HasPrefix(credential, tokenPrefix) {
-			return a.fromAPIToken(credential)
-		}
-		user, err := a.fromSession(credential)
-		return user, nil, err
+		return credential
 	}
-	if cookie, err := r.Cookie(SessionCookie); err == nil && cookie.Value != "" {
-		user, err := a.fromSession(cookie.Value)
-		return user, nil, err
+	if cookie, err := r.Cookie(SessionCookie); err == nil {
+		return cookie.Value
 	}
-	return nil, nil, nil
+	return ""
 }
 
-func (a *Authenticator) fromSession(jwt string) (*models.User, error) {
+// SessionIDFromRequest returns the login session the request's JWT names, if
+// the JWT is valid. Logout uses it; it never fails a request.
+func SessionIDFromRequest(r *http.Request, secret string) string {
+	credential := credentialOf(r)
+	if credential == "" || strings.HasPrefix(credential, tokenPrefix) {
+		return ""
+	}
+	claims, err := VerifyJWT(credential, secret, PurposeSession)
+	if err != nil {
+		return ""
+	}
+	return claims.Sid
+}
+
+// fromSession accepts a session JWT only while its login session is live.
+func (a *Authenticator) fromSession(jwt string) (caller, error) {
 	claims, err := VerifyJWT(jwt, a.secret, PurposeSession)
 	if err != nil {
-		return nil, errors.Join(ErrUnauthenticated, err)
+		return caller{}, errors.Join(ErrUnauthenticated, err)
 	}
-	return a.user(claims.Sub)
+	active, err := a.store.SessionActive(claims.Sid, claims.Sub, a.now())
+	if err != nil || !active {
+		return caller{}, errors.Join(ErrUnauthenticated, ErrSessionEnded)
+	}
+	user, err := a.user(claims.Sub)
+	if err != nil {
+		return caller{}, err
+	}
+	return caller{user: user, session: claims.Sid}, nil
 }
 
-func (a *Authenticator) fromAPIToken(plain string) (*models.User, *models.Token, error) {
+func (a *Authenticator) fromAPIToken(plain string) (caller, error) {
 	tok, err := a.store.GetTokenByHash(HashToken(plain))
 	if err != nil || tok == nil {
-		return nil, nil, ErrUnauthenticated
+		return caller{}, ErrUnauthenticated
 	}
 	if tok.ExpiresAt != nil && !a.now().Before(*tok.ExpiresAt) {
-		return nil, nil, errors.Join(ErrUnauthenticated, ErrTokenExpired)
+		return caller{}, errors.Join(ErrUnauthenticated, ErrTokenExpired)
 	}
 	user, err := a.user(tok.UserID)
 	if err != nil {
-		return nil, nil, err
+		return caller{}, err
 	}
-	return user, tok, nil
+	return caller{user: user, token: tok}, nil
 }
 
 func (a *Authenticator) user(id string) (*models.User, error) {
@@ -193,4 +242,11 @@ func TokenAllowsOrg(r *http.Request, orgID string) bool {
 func TokenHasScope(r *http.Request, scope Scope) bool {
 	tok := GetToken(r)
 	return tok == nil || grants(tok.Scopes, scope)
+}
+
+// GetSessionID returns the login session the request was made with ("" for
+// API tokens and anonymous requests).
+func GetSessionID(r *http.Request) string {
+	s, _ := r.Context().Value(ContextSession).(string)
+	return s
 }
