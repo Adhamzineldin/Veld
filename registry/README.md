@@ -51,8 +51,10 @@ The schema is created automatically on first start.
 createdb veld
 export VELD_DSN='postgres://veld:secret@localhost:5432/veld?sslmode=disable'
 export VELD_SECRET="$(openssl rand -hex 32)"
-go run ./cmd/veld-registry --addr :8080
+go run ./cmd/veld-registry --addr :8080 --registration open
 ```
+
+Sign-up is closed by default, so the first run needs `--registration open` (or `REGISTRATION_MODE=open`) to create the first user. Set it back to `closed` once the users exist.
 
 Terminate TLS in front of the registry (the CLI requires `https` except for localhost).
 Create a user with `POST /api/v1/auth/register`, an org with `POST /api/v1/orgs`, and an API token
@@ -69,8 +71,11 @@ org (others get 404). An org owner or admin sets it with `PATCH /api/v1/packages
 docker build -t veld-registry .
 docker run -p 8080:8080 -v veld-data:/data \
   -e VELD_DSN='postgres://veld:secret@db:5432/veld?sslmode=disable' \
-  -e VELD_SECRET="$(openssl rand -hex 32)" veld-registry
+  -e VELD_SECRET="$(openssl rand -hex 32)" \
+  -e REGISTRATION_MODE=open veld-registry
 ```
+
+`REGISTRATION_MODE=open` lets the first user register; remove it once the users exist.
 
 ## Tests
 
