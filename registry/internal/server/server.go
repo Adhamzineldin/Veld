@@ -10,6 +10,7 @@ import (
 	"time"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/blobs"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/db"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/email"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/handlers"
@@ -102,7 +103,7 @@ func (s *Server) Close() { s.db.Close() }
 func (s *Server) registerRoutes() {
 	authH := &handlers.AuthHandler{DB: s.db, JWTSecret: s.cfg.JWTSecret, Email: s.cfg.Email, BaseURL: s.cfg.BaseURL}
 	orgH := &handlers.OrgHandler{DB: s.db}
-	pkgH := &handlers.PackageHandler{DB: s.db, Storage: s.store}
+	pkgH := &handlers.PackageHandler{DB: s.db, Blobs: blobs.New(s.db, s.store)}
 	webH := &handlers.WebHandler{}
 
 	// ── Authorization matrix ────────────────────────────────────────────────

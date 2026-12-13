@@ -440,16 +440,6 @@ func (d *DB) CountPackages() (int, error) {
 
 // ── Package Versions ──────────────────────────────────────────────────────────
 
-func (d *DB) CreatePackageVersion(v *models.PackageVersion) error {
-	_, err := d.conn.Exec(`
-		INSERT INTO package_versions(id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,published_by,published_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		v.ID, v.PackageID, v.Version, v.TarballKey, v.TarballSHA,
-		v.TarballSize, v.Manifest, v.PublishedBy, v.PublishedAt,
-	)
-	return err
-}
-
 const versionSelectCols = `
 	SELECT id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,deprecated,published_by,published_at,deleted_at
 	FROM package_versions`
@@ -507,23 +497,6 @@ func (d *DB) DeprecatePackageVersion(packageID, version, message string) error {
 		message, packageID, version,
 	)
 	return err
-}
-
-// DeletePackageVersion marks a version deleted. The row stays as a tombstone:
-// UNIQUE (package_id, version) then refuses any later publish of the same
-// number, so a lockfile's sha256 for it can never match different bytes.
-// It reports false when no live version matched (already deleted, for
-// example by a concurrent delete).
-func (d *DB) DeletePackageVersion(packageID, version string) (bool, error) {
-	res, err := d.conn.Exec(
-		`UPDATE package_versions SET deleted_at = NOW()
-		 WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL`, packageID, version,
-	)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n == 1, err
 }
 
 // ── Tokens ────────────────────────────────────────────────────────────────────

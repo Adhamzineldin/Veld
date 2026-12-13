@@ -2,25 +2,32 @@ package handlers
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"time"
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/blobs"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/db"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
-	"github.com/Adhamzineldin/Veld/registry/internal/server/storage"
 )
 
 // PackageHandler handles package and version endpoints.
 type PackageHandler struct {
-	DB      *db.DB
-	Storage storage.Backend
+	DB    *db.DB
+	Blobs *blobs.Store
 }
+
+// errVersionExists means the version was published, or deleted, before this
+// upload could be recorded.
+var errVersionExists = errors.New("version already exists")
 
 // ListPackages handles GET /api/v1/packages
 func (h *PackageHandler) ListPackages(w http.ResponseWriter, r *http.Request) {
@@ -185,67 +192,81 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Every upload writes its own file (the version id is in the key), so a
-	// concurrent publish of the same version can never overwrite or delete
-	// the file of the one that wins the insert.
-	versionID := serverauth.GenerateID()
-	tarballKey := fmt.Sprintf("%s/%s/%s-%s.tar.gz", org.Name, manifest.PkgName, manifest.Version, versionID)
-	hasher := sha256.New()
-	pr, pw := io.Pipe()
-	errCh := make(chan error, 1)
-	var size int64
-
-	go func() {
-		n, err := h.Storage.Put(tarballKey, pr)
-		size = n
-		pr.CloseWithError(err)
-		errCh <- err
-	}()
-
-	mw := io.MultiWriter(pw, hasher)
-	if _, err := io.Copy(mw, file); err != nil {
-		pw.CloseWithError(err)
-		jsonError(w, "upload error", http.StatusInternalServerError)
+	pv, err := h.commitVersion(file, pkg, manifest, u.ID)
+	if errors.Is(err, errVersionExists) {
+		jsonError(w, fmt.Sprintf("version %s already published", manifest.Version), http.StatusConflict)
 		return
 	}
-	pw.Close()
-	if err := <-errCh; err != nil {
+	if err != nil {
+		log.Printf("publish %s/%s@%s: %v", org.Name, pkg.Name, manifest.Version, err)
 		jsonError(w, "storage error", http.StatusInternalServerError)
-		return
-	}
-
-	sha := hex.EncodeToString(hasher.Sum(nil))
-	manifestJSON, _ := json.Marshal(manifest)
-
-	pv := &models.PackageVersion{
-		ID:          versionID,
-		PackageID:   pkg.ID,
-		Version:     manifest.Version,
-		TarballKey:  tarballKey,
-		TarballSHA:  sha,
-		TarballSize: size,
-		Manifest:    string(manifestJSON),
-		PublishedBy: u.ID,
-		PublishedAt: time.Now().UTC(),
-	}
-	if err := h.DB.CreatePackageVersion(pv); err != nil {
-		if delErr := h.Storage.Delete(tarballKey); delErr != nil {
-			log.Printf("publish: could not remove unused upload %s: %v", tarballKey, delErr)
-		}
-		if db.IsUniqueViolation(err) {
-			jsonError(w, fmt.Sprintf("version %s already published", manifest.Version), http.StatusConflict)
-			return
-		}
-		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
 
 	jsonCreated(w, map[string]interface{}{
 		"package": fmt.Sprintf("@%s/%s", org.Name, pkg.Name),
 		"version": pv.Version,
-		"size":    size,
-		"sha256":  sha,
+		"size":    pv.TarballSize,
+		"sha256":  pv.TarballSHA,
 	})
+}
+
+// commitVersion stores the upload under its sha256 blob key and records the
+// version in the same locked transaction. Identical bytes share one blob.
+func (h *PackageHandler) commitVersion(file multipart.File, pkg *models.Package, manifest models.PublishRequest, publisherID string) (*models.PackageVersion, error) {
+	sha, size, err := digestUpload(file)
+	if err != nil {
+		return nil, err
+	}
+	key, err := blobs.Key(sha)
+	if err != nil {
+		return nil, err
+	}
+	manifestJSON, err := json.Marshal(manifest)
+	if err != nil {
+		return nil, err
+	}
+	pv := &models.PackageVersion{
+		ID:          serverauth.GenerateID(),
+		PackageID:   pkg.ID,
+		Version:     manifest.Version,
+		TarballKey:  key,
+		TarballSHA:  sha,
+		TarballSize: size,
+		Manifest:    string(manifestJSON),
+		PublishedBy: publisherID,
+		PublishedAt: time.Now().UTC(),
+	}
+	err = h.Blobs.Commit(key, sha, func() (io.ReadCloser, error) { return rewind(file) },
+		func(tx *sql.Tx) error { return h.DB.InsertPackageVersionTx(tx, pv) })
+	if db.IsUniqueViolation(err) {
+		return nil, errVersionExists
+	}
+	if err != nil {
+		return nil, err
+	}
+	return pv, nil
+}
+
+// digestUpload returns the sha256 hex digest and byte size of the upload.
+func digestUpload(file multipart.File) (string, int64, error) {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return "", 0, err
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, file)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// rewind returns the upload from its first byte.
+func rewind(file multipart.File) (io.ReadCloser, error) {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return io.NopCloser(file), nil
 }
 
 // Download handles GET /api/v1/packages/{org}/{name}/{version}/download
@@ -269,19 +290,24 @@ func (h *PackageHandler) Download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rc, err := h.Storage.Get(ver.TarballKey)
-	if err != nil {
+	// The blob is verified against the recorded sha256 before any byte is
+	// sent: a corrupt file is a 500, never the corrupt bytes.
+	data, err := h.Blobs.Read(ver.TarballKey, ver.TarballSHA, ver.TarballSize)
+	if errors.Is(err, blobs.ErrNotFound) {
 		jsonError(w, "file not found in storage", http.StatusNotFound)
 		return
 	}
-	defer rc.Close()
+	if err != nil {
+		log.Printf("download: %s@%s: %v", pkg.Name, ver.Version, err)
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-%s.tar.gz"`, pkg.Name, ver.Version))
 	w.Header().Set("X-Veld-SHA256", ver.TarballSHA)
 	w.Header().Set("X-Veld-Size", fmt.Sprintf("%d", ver.TarballSize))
-	if _, err := io.Copy(w, rc); err != nil {
-		// Headers are sent; the client sees a short body and its sha256 check fails.
+	if _, err := w.Write(data); err != nil {
 		log.Printf("download: %s@%s cut off: %v", pkg.Name, ver.Version, err)
 	}
 }
@@ -370,9 +396,16 @@ func (h *PackageHandler) DeleteVersion(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "version not found", http.StatusNotFound)
 		return
 	}
-	// Tombstone first: once the row is marked, nothing serves the file, so a
-	// failed file removal only leaves an orphan on disk, never a broken version.
-	deleted, err := h.DB.DeletePackageVersion(pkg.ID, ver.Version)
+	// The tombstone and the file removal share one locked transaction: a
+	// concurrent publish of the same bytes cannot slip in between the reference
+	// check and the removal. A failed file removal leaves an orphan, never a
+	// broken version.
+	var deleted bool
+	err = h.Blobs.Retire(ver.TarballKey, func(tx *sql.Tx) error {
+		var merr error
+		deleted, merr = h.DB.TombstonePackageVersionTx(tx, pkg.ID, ver.Version)
+		return merr
+	})
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
@@ -380,9 +413,6 @@ func (h *PackageHandler) DeleteVersion(w http.ResponseWriter, r *http.Request) {
 	if !deleted { // a concurrent delete got there first
 		jsonError(w, "version not found", http.StatusNotFound)
 		return
-	}
-	if err := h.Storage.Delete(ver.TarballKey); err != nil {
-		log.Printf("delete: version %s is deleted but its file %s was not removed: %v", ver.Version, ver.TarballKey, err)
 	}
 	jsonNoContent(w)
 }
