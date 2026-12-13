@@ -27,6 +27,7 @@ const (
 	maxDescriptionSize = 2000
 	maxDependencies    = 256
 	maxRangeLength     = 128
+	maxEntryNameBytes  = 4096 // longest entry path (PATH_MAX on Linux)
 )
 
 var (
@@ -154,6 +155,9 @@ func ValidatePackage(org, name, version string, tarball io.Reader) (*PackageMani
 }
 
 func checkEntryName(n string) error {
+	if len(n) > maxEntryNameBytes {
+		return fmt.Errorf("tarball entry name is longer than %d bytes", maxEntryNameBytes)
+	}
 	if n == "" || strings.HasPrefix(n, "/") || strings.Contains(n, "\\") ||
 		strings.Contains(n, ":") || strings.ContainsRune(n, 0) {
 		return fmt.Errorf("unsafe tarball entry name %q", n)

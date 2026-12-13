@@ -53,6 +53,7 @@ func hostileArchives() []hostileArchive {
 		{"directory with absolute path", oneEntry("/abs/", tar.TypeDir)},
 		{"directory with drive letter", oneEntry("C:/x/", tar.TypeDir)},
 		{"directory with backslash", oneEntry(`contracts\dir\`, tar.TypeDir)},
+		{"name longer than a path", oneEntry("contracts/"+strings.Repeat("a", maxEntryNameBytes), tar.TypeReg)},
 		{"symlink", oneEntry("contracts/link.veld", tar.TypeSymlink)},
 		{"hard link", oneEntry("contracts/link.veld", tar.TypeLink)},
 		{"character device", oneEntry("contracts/dev.veld", tar.TypeChar)},
