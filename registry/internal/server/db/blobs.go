@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
@@ -42,17 +43,23 @@ func (d *DB) InsertPackageVersionTx(tx *sql.Tx, v *models.PackageVersion) error 
 }
 
 // TombstonePackageVersionTx marks a version deleted inside tx, as
-// DeletePackageVersion does. It reports false when no live version matched.
-func (d *DB) TombstonePackageVersionTx(tx *sql.Tx, packageID, version string) (bool, error) {
-	res, err := tx.Exec(
+// DeletePackageVersion does. It returns the tarball key the row pointed at when
+// the mark is written, read in the same statement, and false when no live
+// version matched.
+func (d *DB) TombstonePackageVersionTx(tx *sql.Tx, packageID, version string) (string, bool, error) {
+	var key string
+	err := tx.QueryRow(
 		`UPDATE package_versions SET deleted_at = NOW()
-		 WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL`, packageID, version,
-	)
-	if err != nil {
-		return false, err
+		 WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL
+		 RETURNING tarball_key`, packageID, version,
+	).Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
 	}
-	n, err := res.RowsAffected()
-	return n == 1, err
+	if err != nil {
+		return "", false, err
+	}
+	return key, true, nil
 }
 
 // CountLiveVersionsWithKey counts the live (not deleted) versions whose tarball

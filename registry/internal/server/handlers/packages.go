@@ -401,10 +401,10 @@ func (h *PackageHandler) DeleteVersion(w http.ResponseWriter, r *http.Request) {
 	// check and the removal. A failed file removal leaves an orphan, never a
 	// broken version.
 	var deleted bool
-	err = h.Blobs.Retire(ver.TarballKey, func(tx *sql.Tx) error {
-		var merr error
-		deleted, merr = h.DB.TombstonePackageVersionTx(tx, pkg.ID, ver.Version)
-		return merr
+	err = h.Blobs.Retire(ver.TarballKey, func(tx *sql.Tx) (string, error) {
+		key, ok, merr := h.DB.TombstonePackageVersionTx(tx, pkg.ID, ver.Version)
+		deleted = ok
+		return key, merr
 	})
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)

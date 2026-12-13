@@ -147,12 +147,21 @@ func (s *Store) Release(key string) error {
 	})
 }
 
-// Retire runs mark in a locked transaction that commits, then releases the
-// blob at key. The file goes only after the mark is committed, so a failure
-// can leave an orphan file, never a live version without its file. A failed
-// release is logged; the version is already deleted when Retire returns nil.
-func (s *Store) Retire(key string, mark func(tx *sql.Tx) error) error {
-	if err := s.db.WithKeyLock(key, mark); err != nil {
+// Retire runs mark in a transaction locked on lockKey that commits, then
+// releases the blob under the key mark returns. mark returns "" when it retired
+// nothing, and then nothing is released. The release key comes from mark, not
+// from the caller, so a row that a migration repointed is released under its
+// current key. The file goes only after the mark is committed, so a failure can
+// leave an orphan file, never a live version without its file. A failed release
+// is logged; the version is already deleted when Retire returns nil.
+func (s *Store) Retire(lockKey string, mark func(tx *sql.Tx) (string, error)) error {
+	var key string
+	err := s.db.WithKeyLock(lockKey, func(tx *sql.Tx) error {
+		var merr error
+		key, merr = mark(tx)
+		return merr
+	})
+	if err != nil || key == "" {
 		return err
 	}
 	if err := s.Release(key); err != nil {

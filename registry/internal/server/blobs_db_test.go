@@ -398,3 +398,43 @@ func containsName(list []string, want string) bool {
 	}
 	return false
 }
+
+// An unpublish that read a legacy key before the migration moved the version
+// must release the blob the row points at once the tombstone commits. The
+// stale key is passed in on purpose: it is what the handler held.
+func TestRetireReleasesTheBlobTheRowPointsAtAfterAMigration(t *testing.T) {
+	e := servertest.New(t)
+	owner := e.Register("owner@example.com", "owner", "correct horse battery")
+	e.CreateOrg(owner, "acme")
+	e.PublishOK(owner, "acme", "lib", "1.0.0")
+	legacy := moveToLegacy(t, e, "1.0.0")
+
+	d, err := db.Open(e.DSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	backend, err := storage.NewLocal(e.StorageDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := blobs.New(d, backend)
+	if rep, err := store.MigrateLegacy(context.Background()); err != nil || rep.Migrated != 1 {
+		t.Fatalf("migrate: report %+v, err %v; want 1 migrated", rep, err)
+	}
+	var pkgID string
+	if err := e.DB().QueryRow(`SELECT id FROM packages WHERE name = 'lib'`).Scan(&pkgID); err != nil {
+		t.Fatal(err)
+	}
+
+	err = store.Retire(legacy, func(tx *sql.Tx) (string, error) {
+		key, _, merr := d.TombstonePackageVersionTx(tx, pkgID, "1.0.0")
+		return key, merr
+	})
+	if err != nil {
+		t.Fatalf("Retire: %v", err)
+	}
+	if left := blobFiles(t, e); len(left) != 0 {
+		t.Fatalf("blob files after the only version was unpublished: %v, want none", left)
+	}
+}
