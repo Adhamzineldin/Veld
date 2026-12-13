@@ -17,6 +17,7 @@ import (
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/blobs"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/db"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/email"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
 )
 
@@ -31,6 +32,9 @@ type PackageHandler struct {
 	// OrgQuotaBytes caps the tarball bytes one organization may hold; 0 means no quota.
 	OrgQuotaBytes int64
 	Throttle      *Throttle
+	// Email is the SMTP setting used for deprecation notices to dependents' owners;
+	// when it is not enabled no notice is sent.
+	Email email.Config
 	// EnforceVersionCheck refuses a publish whose breaking change has no major
 	// version bump. Off, such a publish is stored and reported with a warning.
 	EnforceVersionCheck bool
@@ -514,6 +518,7 @@ func (h *PackageHandler) DeprecateVersion(w http.ResponseWriter, r *http.Request
 		jsonOK(w, map[string]string{"message": "deprecation cleared"})
 		return
 	}
+	h.notifyDeprecation(pkg, []string{ver.Version}, message, ver.SunsetAt)
 	jsonOK(w, map[string]string{"message": "deprecated"})
 }
 

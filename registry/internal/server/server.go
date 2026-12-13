@@ -198,6 +198,7 @@ func (s *Server) registerRoutes() {
 		Limits:               s.cfg.Limits,
 		RequireVerifiedEmail: s.cfg.Email.Enabled(),
 		OrgQuotaBytes:        s.cfg.OrgQuotaBytes,
+		Email:                s.cfg.Email,
 		Throttle:             s.throttle,
 		EnforceVersionCheck:  s.cfg.EnforceVersionCheck,
 	}

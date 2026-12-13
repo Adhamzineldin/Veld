@@ -280,6 +280,22 @@ sunset. That is the only way to undo a deprecation. The answer says `deprecation
 Nothing is deprecated automatically. Publishing a new major version answers with a
 `suggestion` that gives the one command to deprecate the older majors.
 
+### Notice to dependents
+
+When e-mail is configured, a deprecation (one version or a range) sends one e-mail to the owners
+of each organization that has a live package version depending on a deprecated version, found
+through the dependents index. A dependency range that does not accept the deprecated version
+(`^2.0` against a deprecated 1.0.0) is not told; a range the registry cannot read is.
+
+- The deprecating organization itself is never mailed.
+- Only owners with a verified e-mail address are mailed.
+- A person who owns several affected organizations gets one e-mail for the deprecation.
+- The same versions with the same message are never mailed to a person twice (the table
+  `deprecation_notices` remembers them); a changed message is a new deprecation. A mail that
+  fails to send gives its claim back, so a repeat of the deprecation mails again.
+- Without SMTP settings nothing is sent and nothing is recorded. Clearing a deprecation sends nothing.
+- Mail goes out in the background; it never changes the answer to the deprecation request.
+
 - A deprecated version's download carries `Deprecation: true`, `Sunset` (when a sunset is set)
   and `Link: <...>; rel="successor-version"` (the newest stable version).
 - Every download and version listing carries `X-Veld-Latest`: the newest version that is

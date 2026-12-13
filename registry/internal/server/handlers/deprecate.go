@@ -60,6 +60,7 @@ func (h *PackageHandler) DeprecateRange(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
+	h.notifyDeprecation(pkg, matched, message, sunset)
 	jsonOK(w, map[string]interface{}{"versions": matched, "count": len(matched)})
 }
 
