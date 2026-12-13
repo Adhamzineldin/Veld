@@ -44,5 +44,6 @@ Each workstream takes its own range so that branches merged in parallel do not c
 | 0500-0599   | T5 content-addressed storage  |
 | 0600-0699   | T6 versioning, yank, dependents |
 | 0700-0799   | T7 operations                 |
+| 0850-0899   | Organization invitations      |
 
 Use the next free number in your range. Do not take a number from another range.

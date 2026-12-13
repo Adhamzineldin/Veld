@@ -326,6 +326,7 @@ func envLimits(fromFile ratelimit.Limits) (ratelimit.Limits, error) {
 		{"RATE_TOKENS_PER_ACCOUNT", &l.TokensPerAccount},
 		{"RATE_PUBLISH_PER_TOKEN", &l.PublishPerToken},
 		{"RATE_RESEND_VERIFICATION", &l.ResendVerification},
+		{"RATE_INVITATIONS_PER_ACCOUNT", &l.Invitations},
 	}
 	for _, s := range settings {
 		v := os.Getenv(s.env)

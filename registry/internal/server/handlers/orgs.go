@@ -8,11 +8,17 @@ import (
 
 	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/db"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/email"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
 )
 
 // OrgHandler handles organization endpoints.
-type OrgHandler struct{ DB *db.DB }
+type OrgHandler struct {
+	DB       *db.DB
+	Email    email.Config
+	BaseURL  string
+	Throttle *Throttle
+}
 
 type createOrgBody struct {
 	Name        string `json:"name"`
@@ -115,25 +121,42 @@ type addMemberBody struct {
 	Role     string `json:"role"`
 }
 
-// AddMember handles POST /api/v1/orgs/{org}/members. It adds a member or
-// changes an existing member's role, under the rules in auth.MembershipChange.
+// AddMember handles POST /api/v1/orgs/{org}/members. For someone who is not a
+// member it creates an invitation (202 with the invitation): the person joins
+// only by accepting it. For an existing member it changes the role, under the
+// rules in auth.MembershipChange, as before.
 func (h *OrgHandler) AddMember(w http.ResponseWriter, r *http.Request) {
-	var body addMemberBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		jsonError(w, "invalid request body", http.StatusBadRequest)
+	username, role, ok := readInviteBody(w, r)
+	if !ok {
 		return
 	}
-	if body.Username == "" {
-		jsonError(w, "username is required", http.StatusBadRequest)
+	if h.isMember(w, r, username) {
+		h.changeMember(w, r, username, role,
+			func() { jsonOK(w, map[string]string{"message": "member saved"}) })
 		return
 	}
-	role, err := serverauth.ParseRole(body.Role)
-	if err != nil {
-		jsonError(w, err.Error(), http.StatusBadRequest)
-		return
+	h.invite(w, r, username, role, http.StatusAccepted)
+}
+
+// isMember reports whether username already belongs to the org of the request.
+// It stays quiet unless the caller may manage the org, so that refusals and
+// lookups of unknown users come from the shared paths in the same order.
+func (h *OrgHandler) isMember(w http.ResponseWriter, r *http.Request, username string) bool {
+	u := serverauth.GetUser(r)
+	org, err := h.DB.GetOrgByName(r.PathValue("org"))
+	if u == nil || err != nil || org == nil || !serverauth.TokenAllowsOrg(r, org.ID) {
+		return false
 	}
-	h.changeMember(w, r, body.Username, role,
-		func() { jsonOK(w, map[string]string{"message": "member saved"}) })
+	role, err := h.DB.GetOrgMember(org.ID, u.ID)
+	if err != nil || role == nil || serverauth.CheckManager(serverauth.Role(role.Role)) != nil {
+		return false
+	}
+	target, err := h.DB.GetUserByUsername(username)
+	if err != nil || target == nil {
+		return false
+	}
+	m, err := h.DB.GetOrgMember(org.ID, target.ID)
+	return err == nil && m != nil
 }
 
 // RemoveMember handles DELETE /api/v1/orgs/{org}/members/{username}.

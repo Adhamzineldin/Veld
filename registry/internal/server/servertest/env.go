@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"sync"
 	"testing"
 	"time"
 
@@ -47,6 +48,8 @@ type Env struct {
 	testDSN  string           // connection string of the test database
 	adminDSN string           // the DSN that can create and drop databases
 	limits   ratelimit.Limits // the rate limits of the running server
+	mu       sync.Mutex
+	sessions map[string]Session // last session per lower-case username, for AddMember
 }
 
 // generous is the rate limit of servers from New: high enough that the API
@@ -60,6 +63,7 @@ var generous = ratelimit.Limits{
 	TokensPerAccount:   1 << 20,
 	PublishPerToken:    1 << 20,
 	ResendVerification: 1 << 20,
+	Invitations:        1 << 20,
 }
 
 // New creates an empty database and starts the registry server on it.

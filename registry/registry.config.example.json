@@ -20,7 +20,8 @@
     "two_factor_failures_per_account": 5,
     "tokens_per_account_per_hour": 20,
     "publish_per_token_per_hour": 30,
-    "resend_verification_per_account_per_hour": 5
+    "resend_verification_per_account_per_hour": 5,
+    "invitations_per_account_per_hour": 20
   },
   "version_check_enforce": false,
   "smtp": {
