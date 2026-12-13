@@ -64,6 +64,14 @@ docker run -p 8080:8080 -v veld-data:/data \
 go vet ./... && go test ./...
 ```
 
+The database tests (`internal/server/*_db_test.go`) run the server in-process against PostgreSQL.
+They skip unless `VELD_TEST_DSN` names a server whose role can create databases. Each test creates
+its own database (name prefix `VELD_TEST_DB_PREFIX`, default `veld_test_`) and drops it afterwards:
+
+```bash
+VELD_TEST_DSN='postgres://veld:veld@127.0.0.1:45432/veld?sslmode=disable' go test ./...
+```
+
 The end-to-end test (`apps/veld/tests/registry_e2e.rs`, the tests named `*_against_the_real_registry`)
 builds this server and drives the real `veld` binary against it. It needs `go` and PostgreSQL, in
 one of two ways:
