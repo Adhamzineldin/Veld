@@ -203,6 +203,7 @@ veld-registry admin create-user --email you@example.com --username admin < passw
 veld-registry verify --dsn "$VELD_DSN" --storage /data/packages
 veld-registry migrate-storage --dry-run --dsn "$VELD_DSN" --storage /data/packages
 veld-registry migrate-storage --dsn "$VELD_DSN" --storage /data/packages
+veld-registry admin seed-demo --yes-load-demo-data --dsn "$VELD_DSN" --storage /data/packages
 ```
 
 - `admin create-user` makes an account without the HTTP API, so it works while registration is
@@ -219,6 +220,17 @@ veld-registry migrate-storage --dsn "$VELD_DSN" --storage /data/packages
   real run applies pending schema migrations first, like the server. It is safe to run again (it
   finds only what is left) and exits 1 when any version is left. In the container:
   `docker compose exec -T registry veld-registry migrate-storage --dry-run`.
+- `admin seed-demo` loads demo data for the graduation demo, only when given `--yes-load-demo-data`;
+  without the flag it refuses and does nothing. The server never runs it at start-up. It creates three
+  accounts (`demo-owner`, `demo-dev`, `demo-partner`, e-mails `owner@demo.invalid`, `dev@demo.invalid`,
+  `partner@demo.invalid`, all with the password `demo-password-2024`), the organizations `demo-platform`
+  and `demo-partner`, the library `@demo-platform/common-types` (1.0.0, 1.1.0, 2.0.0), the services
+  `orders-service` and `payments-service` (1.0.0 and 1.1.0) and the partner's `storefront-service`,
+  with their dependencies and `consumes`. It deprecates `common-types` below 2.0.0, yanks
+  `payments-service` 1.0.0 and records deployments in `staging` and `production`. It works through
+  the registry's own HTTP API (on a loopback port, for the length of the command), so every rule
+  applies. Running it again keeps what exists and prints `already there` for it. The shared password
+  is public: use a throw-away registry, never a real one. It sends no e-mail.
 - Exit status: 0 on success and for `-h`, 2 for a bad command-line flag (as before), 1 for any other error.
 
 In the container: `docker compose exec -T registry veld-registry verify`.
