@@ -117,6 +117,22 @@ It checks every stored tarball that has not been deleted against the sha256 and 
 at publish. It prints each problem (`missing:` or `corrupt:`) and exits non-zero if there is
 any. Run it after a restore, after a disk problem, and from cron as a health check.
 
+## Clean up orphaned package files
+
+A crash between writing a tarball and recording its version can leave a file in the package
+folder that no version refers to. It costs disk space and harms nothing else. The command lists
+such files by default and deletes only when told to:
+
+```bash
+docker compose exec -T registry veld-registry admin orphan-blobs            # list: count and size, changes nothing
+docker compose exec -T registry veld-registry admin orphan-blobs --delete   # delete what the listing showed
+```
+
+A file counts as an orphan only when no version row holds its key (live, yanked or deleted) and it
+was last written more than `--min-age` ago (default `1h`), so a publish in progress is never
+touched. Deleting takes the same per-file lock a publish takes and re-checks it, so it is safe
+while the registry is serving. Look at the list first; run `verify` afterwards.
+
 ## Seed a demo
 
 ```bash

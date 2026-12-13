@@ -809,13 +809,17 @@ type Stats struct {
 	Versions int `json:"versions"`
 }
 
+// GetStats counts the registry for the public statistics page. Packages and
+// versions are counted only for public packages, so the numbers never reveal
+// how many private packages exist.
 func (d *DB) GetStats() (Stats, error) {
 	s := Stats{}
 	err := d.conn.QueryRow(`SELECT
 		(SELECT COUNT(*) FROM users),
 		(SELECT COUNT(*) FROM orgs),
-		(SELECT COUNT(*) FROM packages),
-		(SELECT COUNT(*) FROM package_versions WHERE deleted_at IS NULL)`,
+		(SELECT COUNT(*) FROM packages WHERE visibility = 'public'),
+		(SELECT COUNT(*) FROM package_versions v JOIN packages p ON p.id = v.package_id
+			WHERE v.deleted_at IS NULL AND p.visibility = 'public')`,
 	).Scan(&s.Users, &s.Orgs, &s.Packages, &s.Versions)
 	return s, err
 }

@@ -27,6 +27,7 @@ See `registry.config.example.json`.
 | Setting | Flag | Env | Config key | Default |
 |---|---|---|---|---|
 | Listen address | `--addr` | `VELD_ADDR` | `addr` | `:8080` |
+| Config file (a named file that cannot be read or parsed stops start-up; none at all is fine) | `--config` | `VELD_CONFIG` | | `registry.config.json` or `veld/registry.config.json` if present |
 | PostgreSQL DSN (required) | `--dsn` | `VELD_DSN` | `dsn` | |
 | Tarball directory | `--storage` | `VELD_STORAGE` | `storage` | `./packages` |
 | JWT secret, 16+ chars (required) | `--secret` | `VELD_SECRET` | `secret` | |
@@ -79,6 +80,12 @@ only (API tokens get 403); **read/write/delete/admin** is an API token with that
 holds every scope). Org routes also check the caller's role in the org, and an org-bound token only
 works on its own org. A refused request is 401 (no or bad credential), 403 (role or scope too low)
 or 404 (hidden or missing). Rate-limited routes answer 429 with `Retry-After`.
+An unknown path under `/api/` answers JSON 404, and a known path with the wrong method answers JSON 405
+with an `Allow` header. A request that crashes inside the server answers JSON 500 with `error` and
+`request_id` (the same ID is in the log line). Every `/api/` answer carries `Cache-Control: no-store`
+except a successful package download, which keeps its own caching. `GET /stats` counts public packages
+(and their versions) only. A publish checks the caller is an owner or admin of the target org before it
+unpacks or validates the upload: a non-member gets 403 for any upload.
 
 | Method and path | Auth | What it does |
 |---|---|---|
@@ -223,6 +230,14 @@ veld-registry admin seed-demo --yes-load-demo-data --dsn "$VELD_DSN" --storage /
   publish. It prints each `missing:` or `corrupt:` problem and exits 1 if there is any.
 - `verify` never creates or migrates the schema: a database that has no schema, or is behind this
   binary, is an error. Start the server once (`serve`) to migrate it first.
+- `admin orphan-blobs` finds stored tarballs that no version row refers to (live, yanked or deleted),
+  left behind when a crash hit between writing a file and recording its version. By default it only
+  lists them (one line each, then the count and total size) and changes nothing. With `--delete` it
+  removes them, one at a time under the same per-blob lock a publish takes, re-checking under the lock
+  that no version row has claimed the file meanwhile, so it cannot race a publish. `--min-age`
+  (default `1h`) skips files written more recently, so a file being written right now is never
+  listed. It opens the database read-only and never migrates the schema. Only `*.tar.gz` files and
+  leftover `.tmp-*` files in the storage folder are considered; nothing else is touched.
 - `migrate-storage` moves tarballs stored under their old path keys to content-addressed blob keys
   (see Tarball storage). Each file is checked against its recorded sha256 first; a missing or
   mismatched file stays on its old key, keeps serving, and is counted as left. `--dry-run` reports what

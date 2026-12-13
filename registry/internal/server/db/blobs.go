@@ -121,3 +121,30 @@ func (d *DB) VersionHasKey(id, key string) (bool, error) {
 	).Scan(&n)
 	return n > 0, err
 }
+
+// ListTarballKeys returns every tarball key any version row holds: live,
+// deleted or yanked. A file under none of these keys belongs to no version.
+func (d *DB) ListTarballKeys() (map[string]bool, error) {
+	rows, err := d.conn.Query(`SELECT DISTINCT tarball_key FROM package_versions`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keys := map[string]bool{}
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		keys[k] = true
+	}
+	return keys, rows.Err()
+}
+
+// CountVersionsWithKey counts the version rows, in any state, that hold key.
+// It runs inside the locked transaction of the caller.
+func (d *DB) CountVersionsWithKey(tx *sql.Tx, key string) (int, error) {
+	var n int
+	err := tx.QueryRow(`SELECT count(*) FROM package_versions WHERE tarball_key=$1`, key).Scan(&n)
+	return n, err
+}

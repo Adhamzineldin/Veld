@@ -18,7 +18,10 @@ func runVerify(args []string, stdout, stderr io.Writer) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	cfg := s.resolveStore()
+	cfg, err := s.resolveStore()
+	if err != nil {
+		return err
+	}
 	if cfg.DSN == "" {
 		return errors.New("database DSN is required (--dsn, VELD_DSN or \"dsn\" in registry.config.json)")
 	}

@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Backend is the interface for tarball storage.
@@ -112,4 +114,48 @@ func (l *Local) Size(key string) (int64, error) {
 		return 0, err
 	}
 	return fi.Size(), nil
+}
+
+// Lister is the optional part of a backend that can enumerate its files. The
+// operator command that finds orphaned blobs needs it; serving does not.
+type Lister interface {
+	// Walk calls fn for every regular file, in lexical order, with its key
+	// (slash-separated, relative to the root), size and modification time.
+	Walk(fn func(key string, size int64, modTime time.Time) error) error
+	// ModTime returns the modification time of key.
+	ModTime(key string) (time.Time, error)
+}
+
+// Walk implements Lister.
+func (l *Local) Walk(fn func(key string, size int64, modTime time.Time) error) error {
+	return filepath.WalkDir(l.root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(l.root, p)
+		if err != nil {
+			return err
+		}
+		return fn(filepath.ToSlash(rel), info.Size(), info.ModTime())
+	})
+}
+
+// ModTime implements Lister.
+func (l *Local) ModTime(key string) (time.Time, error) {
+	p, err := l.path(key)
+	if err != nil {
+		return time.Time{}, err
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return fi.ModTime(), nil
 }

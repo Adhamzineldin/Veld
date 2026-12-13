@@ -149,7 +149,9 @@ func publishRequest(t *testing.T, manifest string, tarball []byte, user *models.
 }
 
 // The handler is driven with a nil DB: every case below must be rejected
-// before any database access happens.
+// before any database access happens. Cases that need the target org (a
+// missing tarball, an invalid package) run after the membership check, so
+// they are in TestPublishMemberInvalidUploads (publish_membership_db_test.go).
 func TestPublishRejectsBeforeDatabase(t *testing.T) {
 	h := &PackageHandler{Limits: DefaultLimits(), Throttle: testThrottle()}
 	user := &models.User{ID: "u1"}
@@ -169,10 +171,6 @@ func TestPublishRejectsBeforeDatabase(t *testing.T) {
 		{"missing fields", user, nil, `{"org":"acme"}`, good, http.StatusBadRequest},
 		{"traversal name", user, nil, `{"org":"acme","name":"../x","version":"1.0.0"}`, good, http.StatusBadRequest},
 		{"bad semver", user, nil, `{"org":"acme","name":"lib","version":"one"}`, good, http.StatusBadRequest},
-		{"no tarball", user, nil, okManifest, nil, http.StatusBadRequest},
-		{"not gzip", user, nil, okManifest, []byte("junk"), http.StatusUnprocessableEntity},
-		{"name mismatch", user, nil, `{"org":"acme","name":"other","version":"1.0.0"}`, good, http.StatusUnprocessableEntity},
-		{"v1 package", user, nil, okManifest, makeTarball(t, []entry{{name: "veld.config.json", body: "{}"}}), http.StatusUnprocessableEntity},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

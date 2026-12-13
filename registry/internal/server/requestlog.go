@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -35,14 +37,19 @@ func requestLog(logger *slog.Logger, next http.Handler) http.Handler {
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		start := time.Now()
 		defer func() {
-			// A panic is logged as a 500 and then re-raised, so net/http still
-			// recovers it and drops the connection. Its value is not logged.
+			// A panic is logged as a 500. When no response has started it is
+			// answered with a JSON 500 carrying the request ID and the server
+			// carries on; once the response has begun it is re-raised, so
+			// net/http drops the connection. The panic value is never logged
+			// or sent.
 			p := recover()
-			if p != nil && !rec.wrote {
+			started := rec.wrote
+			if p != nil && !started && p != http.ErrAbortHandler {
 				rec.status = http.StatusInternalServerError
+				writePanicResponse(rec, id, r)
 			}
 			logRequest(logger, id, r, rec, start)
-			if p != nil {
+			if p != nil && (started || p == http.ErrAbortHandler) {
 				panic(p)
 			}
 		}()
@@ -97,3 +104,18 @@ func (s *statusRecorder) Write(p []byte) (int, error) {
 }
 
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+// writePanicResponse answers a request whose handler panicked before it wrote
+// anything: JSON 500 with the request ID, so a caller can quote it.
+func writePanicResponse(w http.ResponseWriter, id string, r *http.Request) {
+	h := w.Header()
+	for _, k := range []string{"Content-Length", "Content-Encoding", "Content-Disposition", "ETag", "Last-Modified", "Allow"} {
+		h.Del(k)
+	}
+	h.Set("Content-Type", "application/json")
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		h.Set("Cache-Control", "no-store")
+	}
+	w.WriteHeader(http.StatusInternalServerError)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": "internal error", "request_id": id})
+}

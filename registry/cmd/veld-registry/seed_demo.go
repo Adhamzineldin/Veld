@@ -24,7 +24,10 @@ func seedDemo(args []string, stdout, stderr io.Writer) error {
 		return errors.New("seed-demo adds demo accounts (shared password) and packages to the database; " +
 			"run it only on a throw-away registry, and pass --yes-load-demo-data to confirm")
 	}
-	cfg := s.resolveStore()
+	cfg, err := s.resolveStore()
+	if err != nil {
+		return err
+	}
 	if cfg.DSN == "" {
 		return errors.New("database DSN is required (--dsn, VELD_DSN or \"dsn\" in registry.config.json)")
 	}

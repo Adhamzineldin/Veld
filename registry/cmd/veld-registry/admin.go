@@ -10,7 +10,7 @@ import (
 	"github.com/Adhamzineldin/Veld/registry/internal/server"
 )
 
-const adminUsage = "usage: veld-registry admin create-user --email ADDRESS --username NAME < password-file, or: veld-registry admin seed-demo --yes-load-demo-data"
+const adminUsage = "usage: veld-registry admin create-user --email ADDRESS --username NAME < password-file, or: veld-registry admin orphan-blobs [--min-age 1h] [--delete], or: veld-registry admin seed-demo --yes-load-demo-data"
 
 // runAdmin dispatches the operator subcommands.
 func runAdmin(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -20,6 +20,8 @@ func runAdmin(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	switch args[0] {
 	case "create-user":
 		return createUser(args[1:], stdin, stdout, stderr)
+	case "orphan-blobs":
+		return orphanBlobs(args[1:], stdout, stderr)
 	case "seed-demo":
 		return seedDemo(args[1:], stdout, stderr)
 	default:
@@ -43,7 +45,10 @@ func createUser(args []string, stdin io.Reader, stdout, stderr io.Writer) error 
 	if email == "" || username == "" {
 		return errors.New("--email and --username are required; " + adminUsage)
 	}
-	cfg := s.resolveStore()
+	cfg, err := s.resolveStore()
+	if err != nil {
+		return err
+	}
 	if cfg.DSN == "" {
 		return errors.New("database DSN is required (--dsn, VELD_DSN or \"dsn\" in registry.config.json)")
 	}
