@@ -10,8 +10,9 @@
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-src="$(to_posix "${1:-}")"
-[ -n "$src" ] && [ -d "$src" ] || die "usage: restore.sh <backup-folder> --yes"
+[ -n "${1:-}" ] || die "usage: restore.sh <backup-folder> --yes"
+src="$(to_posix "$1")"
+[ -d "$src" ] || die "usage: restore.sh <backup-folder> --yes (no folder at $1)"
 [ "${2:-}" = "--yes" ] || die "this replaces the database and package files; re-run with --yes"
 
 echo "restore: checking the manifest"
