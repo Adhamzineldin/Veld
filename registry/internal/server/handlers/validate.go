@@ -15,12 +15,10 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Limits applied while inspecting an uploaded package. The registry never
-// extracts a package to disk; it only streams through it.
+// Package limits that are not configurable. The registry never extracts a
+// package to disk; it only streams through it. The size and file-count
+// limits come from the configuration (see Limits).
 const (
-	maxUploadBytes     = 32 << 20  // compressed upload
-	maxUnpackedBytes   = 128 << 20 // total decompressed bytes
-	maxEntries         = 5000
 	maxManifestBytes   = 256 << 10
 	manifestFileName   = "veld-package.toml"
 	supportedLanguage  = "2"
@@ -67,16 +65,35 @@ func ValidateNames(org, name, version string) error {
 	return nil
 }
 
+// Limits bound an uploaded package. Every field must be positive; the server
+// fills unset values with DefaultLimits.
+type Limits struct {
+	UploadBytes   int64 // the compressed upload, as sent
+	UnpackedBytes int64 // total decompressed bytes of all entries
+	Files         int   // tar entries, directories included
+}
+
+// DefaultLimits is used when the configuration sets no value: 5 MB upload,
+// 20 MB unpacked, 1,000 files.
+func DefaultLimits() Limits {
+	return Limits{UploadBytes: 5 << 20, UnpackedBytes: 20 << 20, Files: 1000}
+}
+
+// Valid reports whether every limit is positive.
+func (l Limits) Valid() bool {
+	return l.UploadBytes > 0 && l.UnpackedBytes > 0 && l.Files > 0
+}
+
 // ValidatePackage treats the tarball as opaque except for the v2 manifest: it
 // must contain veld-package.toml whose identity matches the publish form and
 // whose file checksums match the archive. Nothing is extracted.
-func ValidatePackage(org, name, version string, tarball io.Reader) (*PackageManifest, error) {
+func ValidatePackage(org, name, version string, tarball io.Reader, lim Limits) (*PackageManifest, error) {
 	gz, err := gzip.NewReader(tarball)
 	if err != nil {
 		return nil, errors.New("tarball is not valid gzip")
 	}
 	defer gz.Close()
-	tr := tar.NewReader(io.LimitReader(gz, maxUnpackedBytes+1))
+	tr := tar.NewReader(io.LimitReader(gz, lim.UnpackedBytes+1))
 
 	var manifest *PackageManifest
 	sums := map[string]string{}
@@ -91,7 +108,7 @@ func ValidatePackage(org, name, version string, tarball io.Reader) (*PackageMani
 			return nil, errors.New("tarball is corrupt or exceeds the size limit")
 		}
 		entries++
-		if entries > maxEntries {
+		if entries > lim.Files {
 			return nil, errors.New("tarball has too many entries")
 		}
 		if hdr.Typeflag == tar.TypeDir {
@@ -128,7 +145,7 @@ func ValidatePackage(org, name, version string, tarball io.Reader) (*PackageMani
 			return nil, errors.New("tarball is corrupt or exceeds the size limit")
 		}
 		total += n
-		if total > maxUnpackedBytes {
+		if total > lim.UnpackedBytes {
 			return nil, errors.New("tarball unpacks to more than the size limit")
 		}
 		sums[hdr.Name] = hex.EncodeToString(h.Sum(nil))

@@ -86,7 +86,12 @@ func Database(t *testing.T) *Env {
 
 // Start runs the registry server on the test database and serves it over
 // HTTP until the test ends.
-func (e *Env) Start() {
+func (e *Env) Start() { e.StartWith(nil) }
+
+// StartWith is Start with a chance to change the server configuration first,
+// for tests of a setting (a limit, the registration mode, SMTP). The
+// defaults are the test defaults: registration open, no SMTP.
+func (e *Env) StartWith(configure func(*server.Config)) {
 	e.t.Helper()
 	dir, err := os.MkdirTemp("", "veld-storage-")
 	if err != nil {
@@ -94,12 +99,16 @@ func (e *Env) Start() {
 	}
 	e.storage = dir
 	e.t.Cleanup(func() { removeEventually(e.t, dir) })
-	srv, err := server.New(server.Config{
+	cfg := server.Config{
 		DSN:         e.testDSN,
 		StoragePath: e.storage,
 		JWTSecret:   JWTSecret,
 		BaseURL:     "http://registry.test",
-	})
+	}
+	if configure != nil {
+		configure(&cfg)
+	}
+	srv, err := server.New(cfg)
 	if err != nil {
 		e.t.Fatalf("start registry: %v", err)
 	}

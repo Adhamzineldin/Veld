@@ -20,6 +20,7 @@ import (
 type PackageHandler struct {
 	DB      *db.DB
 	Storage storage.Backend
+	Limits  Limits // what one upload may be; see DefaultLimits
 }
 
 // ListPackages handles GET /api/v1/packages
@@ -88,8 +89,9 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+(1<<20))
-	if err := r.ParseMultipartForm(maxUploadBytes); err != nil {
+	// The form may carry 1 MB of field overhead on top of the tarball.
+	r.Body = http.MaxBytesReader(w, r.Body, h.Limits.UploadBytes+(1<<20))
+	if err := r.ParseMultipartForm(h.Limits.UploadBytes); err != nil {
 		jsonError(w, "invalid multipart form", http.StatusBadRequest)
 		return
 	}
@@ -117,7 +119,21 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	validated, err := ValidatePackage(manifest.OrgName, manifest.PkgName, manifest.Version, file)
+	// The form limit above also allows field overhead, so the tarball's own size is checked here.
+	uploaded, err := file.Seek(0, io.SeekEnd)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
+	if uploaded > h.Limits.UploadBytes {
+		jsonError(w, fmt.Sprintf("tarball is larger than the %d-byte upload limit", h.Limits.UploadBytes), http.StatusBadRequest)
+		return
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
+	validated, err := ValidatePackage(manifest.OrgName, manifest.PkgName, manifest.Version, file, h.Limits)
 	if err != nil {
 		jsonError(w, "invalid package: "+err.Error(), http.StatusUnprocessableEntity)
 		return

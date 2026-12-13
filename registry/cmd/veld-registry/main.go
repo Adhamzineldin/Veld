@@ -23,7 +23,11 @@ type fileConfig struct {
 	StoragePath string `json:"storage"`
 	JWTSecret   string `json:"secret"`
 	BaseURL     string `json:"base_url"`
-	SMTP        struct {
+	// Package limits; absent means the default (see handlers.DefaultLimits).
+	MaxUploadBytes   *int64 `json:"max_upload_bytes"`
+	MaxUnpackedBytes *int64 `json:"max_unpacked_bytes"`
+	MaxPackageFiles  *int64 `json:"max_package_files"`
+	SMTP             struct {
 		Host     string `json:"host"`
 		Port     int    `json:"port"`
 		Username string `json:"username"`
@@ -67,6 +71,7 @@ func run() error {
 	flag.StringVar(&flagDSN, "dsn", "", "PostgreSQL DSN")
 	flag.StringVar(&flagStorage, "storage", "", "tarball storage directory (default ./packages)")
 	flag.StringVar(&flagSecret, "secret", "", "JWT signing secret (min 16 chars)")
+	limitFlags := defineLimitFlags()
 	flag.Parse()
 
 	cfgPath := configFile
@@ -79,8 +84,13 @@ func run() error {
 		}
 	}
 	fc := loadFile(cfgPath)
+	limits, err := packageLimits(flagsSet(), *limitFlags, fc)
+	if err != nil {
+		return err
+	}
 
 	cfg := server.Config{
+		Limits:      limits,
 		Addr:        first(flagAddr, os.Getenv("VELD_ADDR"), fc.Addr, ":8080"),
 		DSN:         first(flagDSN, os.Getenv("VELD_DSN"), fc.DSN),
 		StoragePath: first(flagStorage, os.Getenv("VELD_STORAGE"), fc.StoragePath, "./packages"),

@@ -16,7 +16,7 @@ description = "optional"
 "contracts/invoices.veld" = "<64 hex chars>"
 ```
 
-It also enforces size limits (32 MB upload, 128 MB unpacked, 5000 entries), rejects non-regular
+It also enforces size limits (5 MB upload, 20 MB unpacked, 1,000 files; see the table below), rejects non-regular
 entries and unsafe paths, and checks the publisher is an owner or admin of the org.
 
 ## Configuration
@@ -32,6 +32,9 @@ See `registry.config.example.json`.
 | JWT secret, 16+ chars (required) | `--secret` | `VELD_SECRET` | `secret` | |
 | Public URL for email links | | `VELD_BASE_URL` | `base_url` | |
 | SMTP | | `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | `smtp.*` | disabled |
+| Largest upload | `--max-upload-bytes` | `MAX_UPLOAD_BYTES` | `max_upload_bytes` | `5242880` (5 MB) |
+| Largest unpacked package | `--max-unpacked-bytes` | `MAX_UNPACKED_BYTES` | `max_unpacked_bytes` | `20971520` (20 MB) |
+| Most files per package | `--max-package-files` | `MAX_PACKAGE_FILES` | `max_package_files` | `1000` |
 
 `--config path` selects a config file; otherwise `registry.config.json` in the working directory is used.
 The schema is created automatically on first start.
