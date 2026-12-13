@@ -18,6 +18,9 @@ type Limits struct {
 	// ResendVerification is per account and hour. The environment variable
 	// RATE_RESEND_VERIFICATION overrides the file value.
 	ResendVerification int `json:"resend_verification_per_account_per_hour"`
+	// Invitations is per account and hour. The environment variable
+	// RATE_INVITATIONS_PER_ACCOUNT overrides the file value.
+	Invitations int `json:"invitations_per_account_per_hour"`
 }
 
 // FailureWindow is the window over which failed logins and failed 2FA codes count.
@@ -32,6 +35,7 @@ const (
 	DefaultTokensPerAccount   = 20
 	DefaultPublishPerToken    = 30
 	DefaultResendVerification = 5
+	DefaultInvitations        = 20
 )
 
 // WithDefaults returns l with every zero count replaced by its default.
@@ -44,6 +48,7 @@ func (l Limits) WithDefaults() Limits {
 		TokensPerAccount:   orDefault(l.TokensPerAccount, DefaultTokensPerAccount),
 		PublishPerToken:    orDefault(l.PublishPerToken, DefaultPublishPerToken),
 		ResendVerification: orDefault(l.ResendVerification, DefaultResendVerification),
+		Invitations:        orDefault(l.Invitations, DefaultInvitations),
 	}
 }
 
@@ -77,6 +82,9 @@ func (l Limits) ResendVerificationRule() Rule {
 	return Rule{Limit: l.ResendVerification, Window: time.Hour}
 }
 
+// InvitationsRule is the rule for creating organization invitations, per account.
+func (l Limits) InvitationsRule() Rule { return Rule{Limit: l.Invitations, Window: time.Hour} }
+
 // PublishRule is the rule for publishing with one API token.
 func (l Limits) PublishRule() Rule { return Rule{Limit: l.PublishPerToken, Window: time.Hour} }
 
@@ -95,6 +103,7 @@ func (l Limits) Validate() error {
 		{"tokens_per_account_per_hour", l.TokensPerAccount},
 		{"publish_per_token_per_hour", l.PublishPerToken},
 		{"resend_verification_per_account_per_hour", l.ResendVerification},
+		{"invitations_per_account_per_hour", l.Invitations},
 	}
 	for _, c := range counts {
 		if c.n < 0 {
