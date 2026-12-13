@@ -283,7 +283,7 @@ func (h *AuthHandler) ConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid code", http.StatusUnauthorized)
 		return
 	}
-	if err := h.DB.ConfirmTOTP(u.ID, pendingStep); err != nil {
+	if err := h.DB.ConfirmTOTP(u.ID, pendingStep, db.AuditEntry{IP: clientIP(r)}); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
@@ -319,7 +319,7 @@ func (h *AuthHandler) DisableTOTP(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "incorrect password", http.StatusUnauthorized)
 		return
 	}
-	if err := h.DB.DisableTOTP(u.ID); err != nil {
+	if err := h.DB.DisableTOTP(u.ID, db.AuditEntry{IP: clientIP(r)}); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
@@ -542,7 +542,7 @@ func (h *AuthHandler) CreateToken(w http.ResponseWriter, r *http.Request) {
 		tok.ParentID = parent.ID
 	}
 
-	if err := h.DB.CreateToken(tok); err != nil {
+	if err := h.DB.CreateToken(tok, db.AuditEntry{IP: clientIP(r)}); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
@@ -584,9 +584,9 @@ func (h *AuthHandler) DeleteToken(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var err error
 	if parent := serverauth.GetToken(r); parent != nil {
-		err = h.DB.DeleteChildToken(id, u.ID, parent.ID)
+		err = h.DB.DeleteChildToken(id, u.ID, parent.ID, db.AuditEntry{IP: clientIP(r)})
 	} else {
-		err = h.DB.DeleteToken(id, u.ID)
+		err = h.DB.DeleteToken(id, u.ID, db.AuditEntry{IP: clientIP(r)})
 	}
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)

@@ -109,14 +109,20 @@ func (d *DB) SetPendingTOTPSecret(userID, secret string) error {
 	return err
 }
 
-// ConfirmTOTP promotes pending_totp_secret to totp_secret, enables TOTP and
-// records step, the time step the confirming code was generated in.
-func (d *DB) ConfirmTOTP(userID string, step int64) error {
-	_, err := d.conn.Exec(`
-		UPDATE users SET totp_secret=pending_totp_secret, pending_totp_secret='', totp_enabled=true,
-			totp_last_step=$2
-		WHERE id=$1`, userID, step)
-	return err
+// ConfirmTOTP promotes pending_totp_secret to totp_secret, enables TOTP,
+// records step as the last accepted time step, and audits the enable in the
+// same transaction.
+func (d *DB) ConfirmTOTP(userID string, step int64, ev AuditEntry) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`
+			UPDATE users SET totp_secret=pending_totp_secret, pending_totp_secret='', totp_enabled=true,
+				totp_last_step=$2
+			WHERE id=$1`, userID, step); err != nil {
+			return err
+		}
+		ev.ActorID, ev.Action = userID, ActionTOTPEnable
+		return recordAudit(tx, ev)
+	})
 }
 
 // AdvanceTOTPStep records step as the user's last accepted TOTP step. It reports
@@ -131,12 +137,29 @@ func (d *DB) AdvanceTOTPStep(userID string, step int64) (bool, error) {
 	return n == 1, err
 }
 
-// DisableTOTP clears the TOTP secret and disables TOTP for a user.
-func (d *DB) DisableTOTP(userID string) error {
-	_, err := d.conn.Exec(
-		`UPDATE users SET totp_enabled=false, totp_secret='', pending_totp_secret='' WHERE id=$1`, userID,
-	)
-	return err
+// DisableTOTP clears the TOTP secret and disables TOTP for a user. The audit
+// row is written only when TOTP was actually on.
+func (d *DB) DisableTOTP(userID string, ev AuditEntry) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		var wasEnabled bool
+		err := tx.QueryRow(`SELECT totp_enabled FROM users WHERE id=$1 FOR UPDATE`, userID).Scan(&wasEnabled)
+		if err == sql.ErrNoRows { // the account was deleted: nothing to disable
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(
+			`UPDATE users SET totp_enabled=false, totp_secret='', pending_totp_secret='' WHERE id=$1`, userID,
+		); err != nil {
+			return err
+		}
+		if !wasEnabled {
+			return nil
+		}
+		ev.ActorID, ev.Action = userID, ActionTOTPDisable
+		return recordAudit(tx, ev)
+	})
 }
 
 // CreateEmailVerificationToken stores a one-time email verification token.
@@ -269,85 +292,124 @@ func (d *DB) ListOrgMembers(orgID string) ([]*models.OrgMember, error) {
 // of owners. A non-nil error refuses the change and is returned unchanged.
 type MemberCheck func(actorRole, targetRole string, owners int) error
 
+// withLockedOrg runs fn in one transaction that first locks the org row.
+// Membership changes to one org therefore run one after the other, and each
+// sees the state the previous one left behind.
+func (d *DB) withLockedOrg(orgID string, fn func(tx *sql.Tx) error) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		var locked string
+		if err := tx.QueryRow(`SELECT id FROM orgs WHERE id=$1 FOR UPDATE`, orgID).Scan(&locked); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}
+
+// roleOf returns the user's role in the org, "" when the user is not a member.
+func roleOf(tx *sql.Tx, orgID, userID string) (string, error) {
+	var r string
+	err := tx.QueryRow(`SELECT role FROM org_members WHERE org_id=$1 AND user_id=$2`, orgID, userID).Scan(&r)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return r, err
+}
+
 // ChangeMember reads the roles and the owner count, runs check, and applies
-// the change (nextRole "" removes the member) in one transaction that first
-// locks the org row. Concurrent changes to one org therefore run one after
-// the other, and each sees the owner count the previous one left, so two
-// owners removing each other at once can never leave the org without one.
-func (d *DB) ChangeMember(orgID, actorID, targetID, nextRole string, check MemberCheck) (err error) {
-	tx, err := d.conn.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() {
+// the change (nextRole "" removes the member) in one locked transaction.
+// Two owners removing each other at once can never leave the org without one.
+// A change that moves a member to another role, adds or removes one, is
+// audited in the same transaction; a no-op is not.
+func (d *DB) ChangeMember(orgID, actorID, targetID, nextRole string, check MemberCheck, ev AuditEntry) error {
+	return d.withLockedOrg(orgID, func(tx *sql.Tx) error {
+		actorRole, err := roleOf(tx, orgID, actorID)
 		if err != nil {
-			_ = tx.Rollback() // the error being returned is the one that matters
+			return err
 		}
-	}()
-	var locked string
-	if err = tx.QueryRow(`SELECT id FROM orgs WHERE id=$1 FOR UPDATE`, orgID).Scan(&locked); err != nil {
-		return err
-	}
-	role := func(userID string) (string, error) {
-		var r string
-		e := tx.QueryRow(`SELECT role FROM org_members WHERE org_id=$1 AND user_id=$2`, orgID, userID).Scan(&r)
-		if errors.Is(e, sql.ErrNoRows) {
-			return "", nil
+		targetRole, err := roleOf(tx, orgID, targetID)
+		if err != nil {
+			return err
 		}
-		return r, e
-	}
-	actorRole, err := role(actorID)
-	if err != nil {
+		var owners int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=$1 AND role='owner'`, orgID).Scan(&owners); err != nil {
+			return err
+		}
+		if err := check(actorRole, targetRole, owners); err != nil {
+			return err
+		}
+		if err := writeMemberRole(tx, orgID, targetID, nextRole); err != nil {
+			return err
+		}
+		if targetRole == nextRole {
+			return nil
+		}
+		return recordAudit(tx, memberEntry(ev, orgID, actorID, targetRole, nextRole))
+	})
+}
+
+// writeMemberRole sets the user's role in the org; "" removes the membership.
+func writeMemberRole(tx *sql.Tx, orgID, userID, role string) error {
+	if role == "" {
+		_, err := tx.Exec(`DELETE FROM org_members WHERE org_id=$1 AND user_id=$2`, orgID, userID)
 		return err
 	}
-	targetRole, err := role(targetID)
-	if err != nil {
-		return err
-	}
-	var owners int
-	if err = tx.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id=$1 AND role='owner'`, orgID).Scan(&owners); err != nil {
-		return err
-	}
-	if err = check(actorRole, targetRole, owners); err != nil {
-		return err
-	}
-	if nextRole == "" {
-		_, err = tx.Exec(`DELETE FROM org_members WHERE org_id=$1 AND user_id=$2`, orgID, targetID)
-	} else {
-		_, err = tx.Exec(`
-			INSERT INTO org_members(org_id,user_id,role) VALUES($1,$2,$3)
-			ON CONFLICT(org_id,user_id) DO UPDATE SET role=EXCLUDED.role`, orgID, targetID, nextRole)
-	}
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err := tx.Exec(`
+		INSERT INTO org_members(org_id,user_id,role) VALUES($1,$2,$3)
+		ON CONFLICT(org_id,user_id) DO UPDATE SET role=EXCLUDED.role`, orgID, userID, role)
+	return err
+}
+
+// TransferCheck decides whether a transfer of ownership may happen, given the
+// actor's and the target's current roles ("" = not a member) and whether they
+// are the same user. A non-nil error refuses the transfer.
+type TransferCheck func(actorRole, targetRole string, self bool) error
+
+// TransferOwnership makes targetID the owner and actorID an admin, under the
+// org's row lock, so concurrent transfers run one after the other and each
+// one checks the roles the previous one left. The target is promoted before
+// the actor steps down, so the org never lacks an owner. It is audited in the
+// same transaction.
+func (d *DB) TransferOwnership(orgID, actorID, targetID string, check TransferCheck, ev AuditEntry) error {
+	return d.withLockedOrg(orgID, func(tx *sql.Tx) error {
+		actorRole, err := roleOf(tx, orgID, actorID)
+		if err != nil {
+			return err
+		}
+		targetRole, err := roleOf(tx, orgID, targetID)
+		if err != nil {
+			return err
+		}
+		if err := check(actorRole, targetRole, actorID == targetID); err != nil {
+			return err
+		}
+		if err := writeMemberRole(tx, orgID, targetID, "owner"); err != nil {
+			return err
+		}
+		if err := writeMemberRole(tx, orgID, actorID, "admin"); err != nil {
+			return err
+		}
+		ev.ActorID, ev.OrgID, ev.Action = actorID, orgID, ActionOwnerTransfer
+		ev.Detail = map[string]any{"previous_role": targetRole}
+		return recordAudit(tx, ev)
+	})
 }
 
 // CreateOrgWithOwner creates the org and makes ownerID its owner in one
-// transaction: either both rows exist or neither does.
-func (d *DB) CreateOrgWithOwner(o *models.Org, ownerID string) (err error) {
-	tx, err := d.conn.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback() // the error being returned is the one that matters
+// transaction, with its audit row: either all of them exist or none does.
+func (d *DB) CreateOrgWithOwner(o *models.Org, ownerID string, ev AuditEntry) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(
+			`INSERT INTO orgs(id,name,display_name,description,created_at) VALUES($1,$2,$3,$4,$5)`,
+			o.ID, o.Name, o.DisplayName, o.Description, o.CreatedAt,
+		); err != nil {
+			return err
 		}
-	}()
-	if _, err = tx.Exec(
-		`INSERT INTO orgs(id,name,display_name,description,created_at) VALUES($1,$2,$3,$4,$5)`,
-		o.ID, o.Name, o.DisplayName, o.Description, o.CreatedAt,
-	); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(
-		`INSERT INTO org_members(org_id,user_id,role) VALUES($1,$2,'owner')`, o.ID, ownerID,
-	); err != nil {
-		return err
-	}
-	return tx.Commit()
+		if _, err := tx.Exec(`INSERT INTO org_members(org_id,user_id,role) VALUES($1,$2,'owner')`, o.ID, ownerID); err != nil {
+			return err
+		}
+		ev.ActorID, ev.OrgID, ev.Action, ev.Target = ownerID, o.ID, ActionOrgCreate, o.Name
+		return recordAudit(tx, ev)
+	})
 }
 
 // ── Packages ──────────────────────────────────────────────────────────────────
@@ -454,10 +516,6 @@ func (d *DB) CountPackages() (int, error) {
 
 // ── Package Versions ──────────────────────────────────────────────────────────
 
-func (d *DB) CreatePackageVersion(v *models.PackageVersion) error {
-	return insertVersion(d.conn, v)
-}
-
 const versionSelectCols = `
 	SELECT id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,deprecated,published_by,published_at,deleted_at
 	FROM package_versions`
@@ -509,41 +567,66 @@ func (d *DB) ListPackageVersions(packageID string) ([]*models.PackageVersion, er
 	return out, rows.Err()
 }
 
-func (d *DB) DeprecatePackageVersion(packageID, version, message string) error {
-	_, err := d.conn.Exec(
-		`UPDATE package_versions SET deprecated=$1 WHERE package_id=$2 AND version=$3`,
-		message, packageID, version,
-	)
-	return err
+func (d *DB) DeprecatePackageVersion(packageID, version, message string, ev AuditEntry) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(
+			`UPDATE package_versions SET deprecated=$1 WHERE package_id=$2 AND version=$3`,
+			message, packageID, version,
+		)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		ev.Action = ActionVersionDeprecate
+		return recordAudit(tx, ev)
+	})
 }
 
 // DeletePackageVersion marks a version deleted. The row stays as a tombstone:
 // UNIQUE (package_id, version) then refuses any later publish of the same
 // number, so a lockfile's sha256 for it can never match different bytes.
 // It reports false when no live version matched (already deleted, for
-// example by a concurrent delete).
-func (d *DB) DeletePackageVersion(packageID, version string) (bool, error) {
-	res, err := d.conn.Exec(
-		`UPDATE package_versions SET deleted_at = NOW()
-		 WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL`, packageID, version,
-	)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n == 1, err
+// example by a concurrent delete); nothing is audited then.
+func (d *DB) DeletePackageVersion(packageID, version string, ev AuditEntry) (bool, error) {
+	deleted := false
+	err := d.inTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(
+			`UPDATE package_versions SET deleted_at = NOW()
+			 WHERE package_id=$1 AND version=$2 AND deleted_at IS NULL`, packageID, version,
+		)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n != 1 {
+			return err
+		}
+		deleted = true
+		ev.Action = ActionVersionDelete
+		return recordAudit(tx, ev)
+	})
+	return deleted, err
 }
 
 // ── Tokens ────────────────────────────────────────────────────────────────────
 
-func (d *DB) CreateToken(t *models.Token) error {
+func (d *DB) CreateToken(t *models.Token, ev AuditEntry) error {
 	scopes, _ := json.Marshal(t.Scopes)
-	_, err := d.conn.Exec(`
-		INSERT INTO tokens(id,user_id,org_id,parent_token_id,name,token_hash,scopes,expires_at,created_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		t.ID, t.UserID, nullStr(t.OrgID), nullStr(t.ParentID), t.Name, t.TokenHash, string(scopes), t.ExpiresAt, t.CreatedAt,
-	)
-	return err
+	return d.inTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`
+			INSERT INTO tokens(id,user_id,org_id,parent_token_id,name,token_hash,scopes,expires_at,created_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+			t.ID, t.UserID, nullStr(t.OrgID), nullStr(t.ParentID), t.Name, t.TokenHash, string(scopes), t.ExpiresAt, t.CreatedAt,
+		); err != nil {
+			return err
+		}
+		// The hash and the plain value never reach the audit row.
+		ev.ActorID, ev.OrgID, ev.Action, ev.Target = t.UserID, t.OrgID, ActionTokenCreate, t.ID
+		ev.Detail = map[string]any{"name": t.Name, "scopes": t.Scopes, "parent_token_id": t.ParentID}
+		return recordAudit(tx, ev)
+	})
 }
 
 func (d *DB) GetTokenByHash(hash string) (*models.Token, error) {
@@ -602,19 +685,33 @@ func (d *DB) listTokens(where string, args ...any) ([]*models.Token, error) {
 	return out, rows.Err()
 }
 
-func (d *DB) DeleteToken(id, userID string) error {
-	_, err := d.conn.Exec(
-		`DELETE FROM tokens WHERE id=$1 AND user_id=$2`, id, userID,
-	)
-	return err
+func (d *DB) DeleteToken(id, userID string, ev AuditEntry) error {
+	return d.deleteToken(`id=$1 AND user_id=$2`, []any{id, userID}, userID, ev)
 }
 
 // DeleteChildToken deletes token id only if the API token parentID created it.
-func (d *DB) DeleteChildToken(id, userID, parentID string) error {
-	_, err := d.conn.Exec(
-		`DELETE FROM tokens WHERE id=$1 AND user_id=$2 AND parent_token_id=$3`, id, userID, parentID,
-	)
-	return err
+func (d *DB) DeleteChildToken(id, userID, parentID string, ev AuditEntry) error {
+	return d.deleteToken(`id=$1 AND user_id=$2 AND parent_token_id=$3`, []any{id, userID, parentID}, userID, ev)
+}
+
+// deleteToken deletes the token that where selects and records it, in one
+// transaction. Nothing matching means nothing deleted and nothing audited.
+func (d *DB) deleteToken(where string, args []any, actorID string, ev AuditEntry) error {
+	return d.inTx(func(tx *sql.Tx) error {
+		var id, name string
+		var orgID sql.NullString
+		err := tx.QueryRow(`DELETE FROM tokens WHERE `+where+` RETURNING id, org_id, name`, args...).
+			Scan(&id, &orgID, &name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		ev.ActorID, ev.OrgID, ev.Action, ev.Target = actorID, orgID.String, ActionTokenDelete, id
+		ev.Detail = map[string]any{"name": name}
+		return recordAudit(tx, ev)
+	})
 }
 
 func (d *DB) TouchToken(id string) {

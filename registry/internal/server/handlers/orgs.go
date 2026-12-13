@@ -46,7 +46,7 @@ func (h *OrgHandler) CreateOrg(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:         time.Now().UTC(),
 		DefaultVisibility: "public",
 	}
-	if err := h.DB.CreateOrgWithOwner(org, u.ID); err != nil {
+	if err := h.DB.CreateOrgWithOwner(org, u.ID, db.AuditEntry{IP: clientIP(r)}); err != nil {
 		if db.IsUniqueViolation(err) {
 			jsonError(w, "org name already taken", http.StatusConflict)
 			return
@@ -142,6 +142,52 @@ func (h *OrgHandler) RemoveMember(w http.ResponseWriter, r *http.Request) {
 		func() { jsonNoContent(w) })
 }
 
+// orgFor resolves the org named in the path, which the caller's credential
+// must be allowed on. It answers the error itself and returns ok=false when
+// the request must stop.
+func (h *OrgHandler) orgFor(w http.ResponseWriter, r *http.Request) (*models.Org, bool) {
+	org, err := h.DB.GetOrgByName(r.PathValue("org"))
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return nil, false
+	}
+	if org == nil || !serverauth.TokenAllowsOrg(r, org.ID) {
+		jsonError(w, "org not found", http.StatusNotFound)
+		return nil, false
+	}
+	return org, true
+}
+
+// targetUser resolves the user named username. It answers the error itself
+// and returns ok=false when the request must stop.
+func (h *OrgHandler) targetUser(w http.ResponseWriter, username string) (*models.User, bool) {
+	target, err := h.DB.GetUserByUsername(username)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return nil, false
+	}
+	if target == nil {
+		jsonError(w, "user not found", http.StatusNotFound)
+		return nil, false
+	}
+	return target, true
+}
+
+// callerRole is the role of userID in orgID, RoleNone for a non-member. It
+// answers a database failure itself and returns ok=false when the request
+// must stop.
+func (h *OrgHandler) callerRole(w http.ResponseWriter, orgID, userID string) (serverauth.Role, bool) {
+	m, err := h.DB.GetOrgMember(orgID, userID)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return serverauth.RoleNone, false
+	}
+	if m == nil {
+		return serverauth.RoleNone, true
+	}
+	return serverauth.Role(m.Role), true
+}
+
 // changeMember checks a membership change against auth.MembershipChange and
 // applies it, both inside one locked transaction (db.ChangeMember). Every
 // member mutation goes through here.
@@ -152,32 +198,32 @@ func (h *OrgHandler) changeMember(w http.ResponseWriter, r *http.Request, userna
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	org, err := h.DB.GetOrgByName(r.PathValue("org"))
-	if err != nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
+	org, ok := h.orgFor(w, r)
+	if !ok {
 		return
 	}
-	if org == nil || !serverauth.TokenAllowsOrg(r, org.ID) {
-		jsonError(w, "org not found", http.StatusNotFound)
+	// Only owners and admins manage members. The check runs before the target
+	// lookup, so a caller who may not manage members cannot probe usernames.
+	role, ok := h.callerRole(w, org.ID, u.ID)
+	if !ok {
 		return
 	}
-	target, err := h.DB.GetUserByUsername(username)
-	if err != nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
+	if err := serverauth.CheckManager(role); err != nil {
+		jsonError(w, err.Error(), http.StatusForbidden)
 		return
 	}
-	if target == nil {
-		jsonError(w, "user not found", http.StatusNotFound)
+	target, ok := h.targetUser(w, username)
+	if !ok {
 		return
 	}
 	var refused error
-	err = h.DB.ChangeMember(org.ID, u.ID, target.ID, string(next), func(actor, current string, owners int) error {
+	err := h.DB.ChangeMember(org.ID, u.ID, target.ID, string(next), func(actor, current string, owners int) error {
 		change := serverauth.MembershipChange{
 			Actor: serverauth.Role(actor), Current: serverauth.Role(current), Next: next, Owners: owners,
 		}
 		refused = change.Check()
 		return refused
-	})
+	}, db.AuditEntry{Target: target.Username, IP: clientIP(r)})
 	switch {
 	case refused != nil && errors.Is(refused, serverauth.ErrLastOwner):
 		jsonError(w, refused.Error(), http.StatusConflict)
@@ -209,4 +255,58 @@ func membersForViewer(r *http.Request, orgID string, members []*models.OrgMember
 		out[i] = &c
 	}
 	return out
+}
+
+type transferBody struct {
+	Username string `json:"username"`
+}
+
+// Transfer handles POST /api/v1/orgs/{org}/transfer {"username"}. The caller,
+// an owner, hands the organization to an existing member and becomes an admin.
+func (h *OrgHandler) Transfer(w http.ResponseWriter, r *http.Request) {
+	u := serverauth.GetUser(r)
+	if u == nil {
+		jsonError(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var body transferBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Username == "" {
+		jsonError(w, "username is required", http.StatusBadRequest)
+		return
+	}
+	org, ok := h.orgFor(w, r)
+	if !ok {
+		return
+	}
+	// The owner check comes before the target lookup, so a caller who is not
+	// an owner cannot tell an unknown username from a known one.
+	role, ok := h.callerRole(w, org.ID, u.ID)
+	if !ok {
+		return
+	}
+	if !role.AtLeast(serverauth.RoleOwner) {
+		jsonError(w, serverauth.ErrTransferForbidden.Error(), http.StatusForbidden)
+		return
+	}
+	target, ok := h.targetUser(w, body.Username)
+	if !ok {
+		return
+	}
+	var refused error
+	err := h.DB.TransferOwnership(org.ID, u.ID, target.ID, func(actor, current string, self bool) error {
+		refused = serverauth.CheckTransfer(serverauth.Role(actor), serverauth.Role(current), self)
+		return refused
+	}, db.AuditEntry{Target: target.Username, IP: clientIP(r)})
+	switch {
+	case errors.Is(refused, serverauth.ErrTransferForbidden):
+		jsonError(w, refused.Error(), http.StatusForbidden)
+	case errors.Is(refused, serverauth.ErrTransferNotMember):
+		jsonError(w, refused.Error(), http.StatusConflict)
+	case errors.Is(refused, serverauth.ErrTransferSelf):
+		jsonError(w, refused.Error(), http.StatusBadRequest)
+	case err != nil:
+		jsonError(w, "server error", http.StatusInternalServerError)
+	default:
+		jsonOK(w, map[string]string{"message": "ownership transferred"})
+	}
 }

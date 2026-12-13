@@ -18,11 +18,6 @@ func (e *QuotaError) Error() string {
 		e.Used, e.Limit, e.Needed)
 }
 
-// execer is what both *sql.DB and *sql.Tx can run statements on.
-type execer interface {
-	Exec(query string, args ...any) (sql.Result, error)
-}
-
 // orgUsage sums the size of the organization's versions that are not deleted.
 // A deleted version frees its space; its tombstone row keeps no bytes counted.
 func orgUsage(q interface {
@@ -45,7 +40,7 @@ func (d *DB) OrgStorageUsed(orgID string) (int64, error) {
 // organization past limit bytes; a limit of 0 means no quota. The organization
 // row is locked for the check and the insert, so two publishes into the same
 // organization cannot both pass the check.
-func (d *DB) CreatePackageVersionWithinQuota(v *models.PackageVersion, orgID string, limit int64) (err error) {
+func (d *DB) CreatePackageVersionWithinQuota(v *models.PackageVersion, orgID string, limit int64, ev AuditEntry) (err error) {
 	tx, err := d.conn.Begin()
 	if err != nil {
 		return err
@@ -68,6 +63,10 @@ func (d *DB) CreatePackageVersionWithinQuota(v *models.PackageVersion, orgID str
 		}
 	}
 	if err = insertVersion(tx, v); err != nil {
+		return err
+	}
+	ev.Action = ActionPackagePublish
+	if err = recordAudit(tx, ev); err != nil {
 		return err
 	}
 	return tx.Commit()

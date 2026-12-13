@@ -186,6 +186,7 @@ func (s *Server) registerRoutes() {
 		Throttle:     s.throttle,
 	}
 	orgH := &handlers.OrgHandler{DB: s.db}
+	auditH := &handlers.AuditHandler{DB: s.db}
 	pkgH := &handlers.PackageHandler{
 		DB:                   s.db,
 		Storage:              s.store,
@@ -243,8 +244,10 @@ func (s *Server) registerRoutes() {
 		{"POST /api/v1/orgs", &adminScope, orgH.CreateOrg},
 		{"GET /api/v1/orgs/{org}", &public, orgH.GetOrg},
 		{"PATCH /api/v1/orgs/{org}", &adminScope, orgH.UpdateOrg},
+		{"GET /api/v1/orgs/{org}/audit", &adminScope, auditH.List},
 		{"POST /api/v1/orgs/{org}/members", &adminScope, orgH.AddMember},
 		{"DELETE /api/v1/orgs/{org}/members/{username}", &adminScope, orgH.RemoveMember},
+		{"POST /api/v1/orgs/{org}/transfer", &adminScope, orgH.Transfer},
 
 		// Packages
 		{"GET /api/v1/packages", &public, pkgH.ListPackages},

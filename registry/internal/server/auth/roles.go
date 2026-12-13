@@ -50,13 +50,22 @@ type MembershipChange struct {
 	Owners  int  // number of owners before the change
 }
 
+// CheckManager is the first membership rule: only owners and admins manage
+// members. It is checked before the target of a change is looked at.
+func CheckManager(actor Role) error {
+	if !actor.AtLeast(RoleAdmin) {
+		return fmt.Errorf("%w: owners and admins manage members", ErrMembershipForbidden)
+	}
+	return nil
+}
+
 // Check applies the membership rules (review ch.13 §13.2, F-REG-04):
 //   - only owners and admins manage members;
 //   - only owners may grant, change or remove the owner role;
 //   - the last owner can never be demoted or removed.
 func (c MembershipChange) Check() error {
-	if !c.Actor.AtLeast(RoleAdmin) {
-		return fmt.Errorf("%w: owners and admins manage members", ErrMembershipForbidden)
+	if err := CheckManager(c.Actor); err != nil {
+		return err
 	}
 	touchesOwner := c.Current == RoleOwner || c.Next == RoleOwner
 	if touchesOwner && c.Actor != RoleOwner {
