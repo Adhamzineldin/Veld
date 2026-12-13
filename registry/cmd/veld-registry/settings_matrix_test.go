@@ -14,7 +14,7 @@ import (
 // allEnv lists every environment variable the registry reads. The matrix test
 // clears them all first so the machine's own environment cannot leak in.
 var allEnv = []string{
-	"VELD_ADDR", "VELD_DSN", "VELD_STORAGE", "VELD_SECRET", "VELD_BASE_URL",
+	"VELD_ADDR", "VELD_DSN", "VELD_STORAGE", "VELD_SECRET", "VELD_TOTP_KEY", "VELD_BASE_URL",
 	"CORS_ALLOWED_ORIGINS", "TRUSTED_PROXIES", "VERSION_CHECK_ENFORCE",
 	"REGISTRATION_MODE", "REGISTRATION_DOMAINS",
 	"MAX_UPLOAD_BYTES", "MAX_UNPACKED_BYTES", "MAX_PACKAGE_FILES", "ORG_QUOTA_BYTES",
@@ -52,6 +52,9 @@ func settingCases() []settingCase {
 		{"secret", "flag", []string{"--secret", "k1"}, nil, "", str(func(c server.Config) string { return c.JWTSecret }), "k1"},
 		{"secret", "env", nil, map[string]string{"VELD_SECRET": "k2"}, "", str(func(c server.Config) string { return c.JWTSecret }), "k2"},
 		{"secret", "file", nil, nil, `{"secret":"k3"}`, str(func(c server.Config) string { return c.JWTSecret }), "k3"},
+		{"totp key", "flag", []string{"--totp-key", "t1"}, nil, "", str(func(c server.Config) string { return c.TOTPKey }), "t1"},
+		{"totp key", "env", nil, map[string]string{"VELD_TOTP_KEY": "t2"}, "", str(func(c server.Config) string { return c.TOTPKey }), "t2"},
+		{"totp key", "file", nil, nil, `{"totp_key":"t3"}`, str(func(c server.Config) string { return c.TOTPKey }), "t3"},
 		{"base url", "env", nil, map[string]string{"VELD_BASE_URL": "https://e"}, "", str(func(c server.Config) string { return c.BaseURL }), "https://e"},
 		{"base url", "file", nil, nil, `{"base_url":"https://f"}`, str(func(c server.Config) string { return c.BaseURL }), "https://f"},
 		{"cors", "flag", []string{"--cors-allowed-origins", "https://a, https://b"}, nil, "", func(c server.Config) any { return c.CORSAllowedOrigins }, []string{"https://a", "https://b"}},

@@ -30,6 +30,7 @@ See `registry.config.example.json`.
 | PostgreSQL DSN (required) | `--dsn` | `VELD_DSN` | `dsn` | |
 | Tarball directory | `--storage` | `VELD_STORAGE` | `storage` | `./packages` |
 | JWT secret, 16+ chars (required) | `--secret` | `VELD_SECRET` | `secret` | |
+| Key that encrypts two-factor secrets at rest: 32 bytes as base64 or 64 hex characters (see Two-factor secrets) | `--totp-key` | `VELD_TOTP_KEY` | `totp_key` | none (stored plain, warning at start) |
 | Public URL for email links | | `VELD_BASE_URL` | `base_url` | |
 | SMTP | | `SMTP_HOST`, `SMTP_PORT` (1-65535, default 587), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | `smtp.*` | disabled |
 | CORS allowed origins (comma-separated) | `--cors-allowed-origins` | `CORS_ALLOWED_ORIGINS` | `cors_allowed_origins` | none (same site only) |
@@ -166,6 +167,23 @@ A session cookie that has ended (expired, or ended by logout, `logout-all` or a 
 route where a login is optional is treated as a visitor who is not signed in, and the response clears
 the cookie (`Set-Cookie` with `Max-Age=0`, same attributes as logout). Routes that need a login still
 answer 401, and API tokens are not affected.
+
+## Two-factor secrets
+
+Two-factor (TOTP) secrets are encrypted in the database with AES-256-GCM when a key is set
+(`--totp-key`, `VELD_TOTP_KEY` or `totp_key`: 32 random bytes as base64 or 64 hexadecimal
+characters; `openssl rand -base64 32`). A malformed key stops start-up.
+
+- Key set: new secrets are stored encrypted (the value starts with `enc:v1:`), and at start-up the
+  plain secrets already in the database are encrypted in one transaction. Each value is bound to its
+  account, so a copy in another row does not open.
+- Key unset: secrets stay plain and the server prints a warning at start.
+- A stored encrypted secret with no key, or the wrong key, stops start-up with a message. Two-factor
+  is never switched off silently.
+- Key lost: the secrets cannot be recovered. An operator clears them, and each user sets up
+  two-factor again:
+  `UPDATE users SET totp_enabled=false, totp_secret='', pending_totp_secret='';`
+  (add `WHERE id = ...` to clear one account). Keep the key with the database backups.
 
 ## Audit log
 

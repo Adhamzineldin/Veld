@@ -32,6 +32,8 @@ services:
     environment:
       VELD_DSN: postgres://veld:${POSTGRES_PASSWORD}@postgres:5432/veld?sslmode=disable
       VELD_SECRET: ${VELD_SECRET:?set VELD_SECRET in .env (openssl rand -hex 32)}
+      # Encrypts two-factor secrets in the database (openssl rand -base64 32). Empty: stored plain, with a warning.
+      VELD_TOTP_KEY: ${VELD_TOTP_KEY:-}
       VELD_BASE_URL: ${VELD_BASE_URL:?set VELD_BASE_URL in .env}
       VELD_STORAGE: /data/packages
       # Closed by default: accounts are made with `admin create-user`. Opening

@@ -3,6 +3,7 @@
   "dsn": "postgres://veld:secret@localhost:5432/veld?sslmode=disable",
   "storage": "./packages",
   "secret": "replace-this-with-openssl-rand-hex-32",
+  "totp_key": "replace-this-with-openssl-rand-base64-32",
   "base_url": "https://registry.yourcompany.com",
   "max_upload_bytes": 5242880,
   "max_unpacked_bytes": 20971520,

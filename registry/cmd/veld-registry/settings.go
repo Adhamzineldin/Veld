@@ -16,10 +16,12 @@ import (
 
 // fileConfig is the registry.config.json schema.
 type fileConfig struct {
-	Addr           string           `json:"addr"`
-	DSN            string           `json:"dsn"`
-	StoragePath    string           `json:"storage"`
-	JWTSecret      string           `json:"secret"`
+	Addr        string `json:"addr"`
+	DSN         string `json:"dsn"`
+	StoragePath string `json:"storage"`
+	JWTSecret   string `json:"secret"`
+	// TOTPKey encrypts two-factor secrets at rest: 32 bytes as base64 or hex.
+	TOTPKey        string           `json:"totp_key"`
 	BaseURL        string           `json:"base_url"`
 	TrustedProxies []string         `json:"trusted_proxies"`
 	CORSOrigins    []string         `json:"cors_allowed_origins"`
@@ -73,10 +75,10 @@ func first(candidates ...string) string {
 // bindCore is for every command that opens the database; bindServe adds the
 // settings only the running server uses.
 type settings struct {
-	configFile, addr, dsn, storage, secret, cors string
-	limits                                       limitFlags
-	registration                                 registrationFlags
-	orgQuota                                     int64
+	configFile, addr, dsn, storage, secret, cors, totpKey string
+	limits                                                limitFlags
+	registration                                          registrationFlags
+	orgQuota                                              int64
 
 	fs *flag.FlagSet // set by bind; resolve reads which flags were given
 }
@@ -94,6 +96,7 @@ func (s *settings) bindCore(fs *flag.FlagSet) {
 // bindServe registers the core flags and the server-only ones.
 func (s *settings) bindServe(fs *flag.FlagSet) {
 	s.bindCore(fs)
+	fs.StringVar(&s.totpKey, "totp-key", "", "key (32 bytes, base64 or hex) that encrypts two-factor secrets in the database (default none: stored plain, with a warning)")
 	fs.StringVar(&s.cors, "cors-allowed-origins", "", "comma-separated browser origins allowed to call the API cross-site (default none)")
 	defineLimitFlags(fs, &s.limits)
 	defineRegistrationFlags(fs, &s.registration)
@@ -161,6 +164,7 @@ func (s *settings) resolve() (server.Config, error) {
 	cfg.Limits = limits
 	cfg.OrgQuotaBytes = quota
 	cfg.Registration = handlers.Registration{Mode: mode, Domains: domains}
+	cfg.TOTPKey = first(s.totpKey, os.Getenv("VELD_TOTP_KEY"), fc.TOTPKey)
 	cfg.CORSAllowedOrigins = firstList(s.cors, os.Getenv("CORS_ALLOWED_ORIGINS"), fc.CORSOrigins)
 	cfg.TrustedProxies = trustedProxies(fc.TrustedProxies)
 	cfg.RateLimits = rates
