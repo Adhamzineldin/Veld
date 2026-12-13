@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server/servertest"
@@ -90,6 +91,25 @@ func TestPrivatePackageLifecycleRoutesAre404ToOutsiders(t *testing.T) {
 	}
 	if n := count(t, f.e, `SELECT count(*) FROM deployments`); n != 0 {
 		t.Fatalf("%d deployments recorded by outsiders", n)
+	}
+}
+
+// A stranger cannot tell a private package from one that does not exist: the
+// write routes answer the same for both.
+func TestOutsiderCannotTellAPrivatePackageFromAMissingOne(t *testing.T) {
+	f := newAccessFixture(t, "private")
+	for _, rt := range lifecycleRoutes() {
+		if !rt.write {
+			continue
+		}
+		missing := rt
+		missing.path = strings.Replace(rt.path, "/acme/lib", "/acme/nothing", 1)
+		for who, token := range map[string]string{"stranger": f.stranger.Token, "token bound to another org": f.otherOrgToken} {
+			a, b := f.status(t, rt, token), f.status(t, missing, token)
+			if a != http.StatusNotFound || b != http.StatusNotFound {
+				t.Errorf("%s %s as %s: private %d, missing %d, want 404 for both", rt.method, rt.path, who, a, b)
+			}
+		}
 	}
 }
 

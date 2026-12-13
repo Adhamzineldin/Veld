@@ -535,9 +535,10 @@ func (h *PackageHandler) managedPackage(w http.ResponseWriter, r *http.Request, 
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return nil, false
 	}
-	// A private package is invisible to someone outside its organization:
-	// 404, never the 403 that would confirm it exists.
-	if m == nil && pkg != nil && pkg.Visibility == "private" {
+	// A private package is invisible to someone outside its organization, so
+	// it answers exactly as a package that does not exist: 404, never the 403
+	// that would confirm it is there.
+	if m == nil && (pkg == nil || pkg.Visibility == "private") {
 		jsonError(w, "not found", http.StatusNotFound)
 		return nil, false
 	}
