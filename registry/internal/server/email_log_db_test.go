@@ -17,6 +17,7 @@ import (
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/email"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/handlers"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/servertest"
 )
 
@@ -95,11 +96,12 @@ func TestEmailLogsNeverCarryAddressPasswordOrToken(t *testing.T) {
 	e := servertest.Database(t)
 	smtpHost, smtpPort := startRejectingSMTP(t)
 	srv, err := server.New(server.Config{
-		DSN:         e.DSN(),
-		StoragePath: t.TempDir(),
-		JWTSecret:   servertest.JWTSecret,
-		BaseURL:     "http://registry.test",
-		Email:       email.Config{Host: smtpHost, Port: smtpPort, From: "noreply@veld.test"},
+		DSN:          e.DSN(),
+		StoragePath:  t.TempDir(),
+		JWTSecret:    servertest.JWTSecret,
+		BaseURL:      "http://registry.test",
+		Email:        email.Config{Host: smtpHost, Port: smtpPort, From: "noreply@veld.test"},
+		Registration: handlers.Registration{Mode: handlers.RegistrationOpen},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
