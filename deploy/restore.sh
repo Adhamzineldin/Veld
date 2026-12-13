@@ -38,6 +38,9 @@ echo "restore: replacing package tarballs"
 mkdir -p "$VELD_DATA_DIR/packages"
 find "$VELD_DATA_DIR/packages" -mindepth 1 -delete
 tar -C "$VELD_DATA_DIR/packages" -xf "$src/packages.tar"
+# The registry runs as uid 10001. Extraction keeps the owner recorded in the archive,
+# so when run as root, hand the files back to that user; otherwise publishes fail.
+if [ "$(id -u)" = 0 ]; then chown -R 10001:10001 "$VELD_DATA_DIR/packages"; fi
 
 echo "restore: starting the stack"
 dc up -d
