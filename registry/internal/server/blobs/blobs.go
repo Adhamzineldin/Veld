@@ -196,6 +196,7 @@ func (s *Store) removeIfUnused(tx *sql.Tx, key string) error {
 type MigrateReport struct {
 	Migrated int // versions now stored under their blob key
 	Failed   int // versions left on their legacy key: missing or mismatched file, or a database error
+	Skipped  int // versions removed or moved by someone else while the migration ran
 }
 
 // MigrateLegacy moves every live tarball stored under a legacy key to its blob
@@ -215,6 +216,11 @@ func (s *Store) MigrateLegacy(ctx context.Context) (MigrateReport, error) {
 			return rep, err
 		}
 		if err := s.migrateOne(v); err != nil {
+			if s.changedMeanwhile(v) {
+				log.Printf("migrate blob: version %s of %s was changed during the run; skipped", v.Version, v.TarballKey)
+				rep.Skipped++
+				continue
+			}
 			log.Printf("migrate blob: version %s of %s left on its legacy key: %v", v.Version, v.TarballKey, err)
 			rep.Failed++
 			continue
@@ -222,6 +228,15 @@ func (s *Store) MigrateLegacy(ctx context.Context) (MigrateReport, error) {
 		rep.Migrated++
 	}
 	return rep, nil
+}
+
+// changedMeanwhile reports whether v is no longer live on its legacy key, for
+// example because it was unpublished after the migration listed it. Such a
+// version is not a failure: nothing is missing. When the row cannot be read the
+// answer is false, so the version still counts as failed.
+func (s *Store) changedMeanwhile(v *models.PackageVersion) bool {
+	still, err := s.db.VersionHasKey(v.ID, v.TarballKey)
+	return err == nil && !still
 }
 
 // errVersionMoved means the row changed while it was being migrated, for

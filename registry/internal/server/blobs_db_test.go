@@ -438,3 +438,76 @@ func TestRetireReleasesTheBlobTheRowPointsAtAfterAMigration(t *testing.T) {
 		t.Fatalf("blob files after the only version was unpublished: %v, want none", left)
 	}
 }
+
+// hookBackend runs once, just before the first read of a key, so a test can
+// change the world between the migration listing a version and reading it.
+type hookBackend struct {
+	storage.Backend
+	once sync.Once
+	hook func()
+}
+
+func (h *hookBackend) Get(key string) (io.ReadCloser, error) {
+	h.once.Do(h.hook)
+	return h.Backend.Get(key)
+}
+
+// A version unpublished while the migration runs is skipped, not counted as a
+// failure: nothing is missing, the version was removed on purpose.
+func TestMigrateSkipsAVersionDeletedMidRun(t *testing.T) {
+	e := servertest.New(t)
+	owner := e.Register("owner@example.com", "owner", "correct horse battery")
+	e.CreateOrg(owner, "acme")
+	e.PublishOK(owner, "acme", "lib", "1.0.0")
+	legacy := moveToLegacy(t, e, "1.0.0")
+
+	d, err := db.Open(e.DSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	local, err := storage.NewLocal(e.StorageDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &hookBackend{Backend: local, hook: func() {
+		if _, err := e.DB().Exec(`UPDATE package_versions SET deleted_at = now() WHERE version = '1.0.0'`); err != nil {
+			t.Error(err)
+		}
+		if err := os.Remove(filepath.Join(e.StorageDir(), filepath.FromSlash(legacy))); err != nil {
+			t.Error(err)
+		}
+	}}
+	rep, err := blobs.New(d, backend).MigrateLegacy(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Failed != 0 || rep.Migrated != 0 || rep.Skipped != 1 {
+		t.Fatalf("report %+v; want the deleted version skipped, none failed or migrated", rep)
+	}
+}
+
+// A file that really is missing for a live version is still a failure.
+func TestMigrateStillFailsAMissingFileOfALiveVersion(t *testing.T) {
+	e := servertest.New(t)
+	owner := e.Register("owner@example.com", "owner", "correct horse battery")
+	e.CreateOrg(owner, "acme")
+	e.PublishOK(owner, "acme", "lib", "1.0.0")
+	legacy := moveToLegacy(t, e, "1.0.0")
+	if err := os.Remove(filepath.Join(e.StorageDir(), filepath.FromSlash(legacy))); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(e.DSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	local, err := storage.NewLocal(e.StorageDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := blobs.New(d, local).MigrateLegacy(context.Background())
+	if err != nil || rep.Failed != 1 || rep.Skipped != 0 {
+		t.Fatalf("report %+v, err %v; want one failure", rep, err)
+	}
+}

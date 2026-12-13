@@ -110,3 +110,14 @@ func (d *DB) RepointVersionTx(tx *sql.Tx, id, fromKey, toKey string) (bool, erro
 	n, err := res.RowsAffected()
 	return n == 1, err
 }
+
+// VersionHasKey reports whether the version is live and still points at key. A
+// migration asks it after a failure to tell an unpublished version from a
+// broken one.
+func (d *DB) VersionHasKey(id, key string) (bool, error) {
+	var n int
+	err := d.conn.QueryRow(
+		`SELECT COUNT(*) FROM package_versions WHERE id=$1 AND tarball_key=$2 AND deleted_at IS NULL`, id, key,
+	).Scan(&n)
+	return n > 0, err
+}
