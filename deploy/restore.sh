@@ -10,7 +10,7 @@
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-src="${1:-}"
+src="$(to_posix "${1:-}")"
 [ -n "$src" ] && [ -d "$src" ] || die "usage: restore.sh <backup-folder> --yes"
 [ "${2:-}" = "--yes" ] || die "this replaces the database and package files; re-run with --yes"
 
@@ -35,8 +35,8 @@ mkdir -p "$VELD_DATA_DIR/packages"
 find "$VELD_DATA_DIR/packages" -mindepth 1 -delete
 tar -C "$VELD_DATA_DIR/packages" -xf "$src/packages.tar"
 
-echo "restore: starting the registry"
-dc up -d registry
+echo "restore: starting the stack"
+dc up -d
 wait_healthy registry
 
 echo "restore: verifying stored files"

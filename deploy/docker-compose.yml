@@ -16,7 +16,8 @@ services:
     networks:
       data:
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U veld -d veld"]
+      # TCP, not the socket: during first-start initdb the image answers on the socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U veld -d veld"]
       interval: 5s
       timeout: 3s
       retries: 20

@@ -10,7 +10,7 @@
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-root="${1:-$DEPLOY_DIR/backups}"
+root="$(to_posix "${1:-$DEPLOY_DIR/backups}")"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 out="$root/veld-$stamp"
 mkdir -p "$out"

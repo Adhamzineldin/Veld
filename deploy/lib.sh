@@ -27,12 +27,16 @@ case "$VELD_DATA_DIR" in
   *) VELD_DATA_DIR="$DEPLOY_DIR/$VELD_DATA_DIR" ;;
 esac
 
+# COMPOSE_FILE_PATH: the compose file as docker sees it (C:/x form under Git Bash).
+COMPOSE_FILE_PATH="$DEPLOY_DIR/docker-compose.yml"
+if command -v cygpath >/dev/null 2>&1; then COMPOSE_FILE_PATH="$(cygpath -m "$COMPOSE_FILE_PATH")"; fi
+
 # dc ARGS...: docker compose for this stack only. Never a global prune.
 dc() {
   if [ -n "${VELD_PROJECT:-}" ]; then
-    docker compose --env-file "$VELD_ENV_FILE" -f "$DEPLOY_DIR/docker-compose.yml" -p "$VELD_PROJECT" "$@"
+    docker compose --env-file "$VELD_ENV_FILE" -f "$COMPOSE_FILE_PATH" -p "$VELD_PROJECT" "$@"
   else
-    docker compose --env-file "$VELD_ENV_FILE" -f "$DEPLOY_DIR/docker-compose.yml" "$@"
+    docker compose --env-file "$VELD_ENV_FILE" -f "$COMPOSE_FILE_PATH" "$@"
   fi
 }
 
@@ -47,3 +51,9 @@ wait_healthy() {
   done
   die "$svc did not become healthy"
 }
+
+# to_posix PATH: a Git Bash path for tar, which reads "D:/x" as host:path.
+to_posix() {
+  if command -v cygpath >/dev/null 2>&1; then cygpath -u "$1"; else printf '%s' "$1"; fi
+}
+VELD_DATA_DIR="$(to_posix "$VELD_DATA_DIR")"
