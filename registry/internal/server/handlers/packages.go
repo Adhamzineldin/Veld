@@ -269,6 +269,26 @@ func rewind(file multipart.File) (io.ReadCloser, error) {
 	return io.NopCloser(file), nil
 }
 
+// readTarball returns the verified tarball of ver. A migration can move the
+// file after the row was read and before the file is read, so a file that is
+// missing is looked up once more under the key the row has now. refetch reads
+// the row again; the result is ErrNotFound when the key did not change or the
+// version was deleted meanwhile.
+func readTarball(ver *models.PackageVersion, refetch func() (*models.PackageVersion, error), store *blobs.Store) ([]byte, error) {
+	data, err := store.Read(ver.TarballKey, ver.TarballSHA, ver.TarballSize)
+	if !errors.Is(err, blobs.ErrNotFound) {
+		return data, err
+	}
+	fresh, err := refetch()
+	if err != nil {
+		return nil, err
+	}
+	if fresh == nil || fresh.DeletedAt != nil || fresh.TarballKey == ver.TarballKey {
+		return nil, blobs.ErrNotFound
+	}
+	return store.Read(fresh.TarballKey, fresh.TarballSHA, fresh.TarballSize)
+}
+
 // Download handles GET /api/v1/packages/{org}/{name}/{version}/download
 func (h *PackageHandler) Download(w http.ResponseWriter, r *http.Request) {
 	_, pkg, ok := h.visiblePackage(w, r)
@@ -292,7 +312,9 @@ func (h *PackageHandler) Download(w http.ResponseWriter, r *http.Request) {
 
 	// The blob is verified against the recorded sha256 before any byte is
 	// sent: a corrupt file is a 500, never the corrupt bytes.
-	data, err := h.Blobs.Read(ver.TarballKey, ver.TarballSHA, ver.TarballSize)
+	data, err := readTarball(ver, func() (*models.PackageVersion, error) {
+		return h.DB.GetPackageVersion(pkg.ID, ver.Version)
+	}, h.Blobs)
 	if errors.Is(err, blobs.ErrNotFound) {
 		jsonError(w, "file not found in storage", http.StatusNotFound)
 		return
