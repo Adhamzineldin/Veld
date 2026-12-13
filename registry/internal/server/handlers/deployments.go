@@ -44,7 +44,7 @@ func (h *PackageHandler) RecordDeployment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	u := serverauth.GetUser(r)
-	if err := h.DB.RecordDeployment(pkg.ID, body.Environment, ver.ID, u.ID); err != nil {
+	if err := h.DB.RecordDeployment(pkg.ID, body.Environment, ver.ID, u.ID, packageAudit(r, pkg, nil)); err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}

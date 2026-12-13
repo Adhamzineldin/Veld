@@ -3,7 +3,6 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -92,7 +91,5 @@ func matchingVersions(versions []*models.PackageVersion, rng models.Range) []str
 // rangeAudit is the audit entry of a range deprecation: the target is the
 // package, and the range the caller asked for goes into each row's detail.
 func rangeAudit(r *http.Request, pkg *models.Package, rng string) db.AuditEntry {
-	ev := versionAudit(r, pkg, "", map[string]any{"range": rng})
-	ev.Target = fmt.Sprintf("@%s/%s", r.PathValue("org"), pkg.Name)
-	return ev
+	return packageAudit(r, pkg, map[string]any{"range": rng})
 }

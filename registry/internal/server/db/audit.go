@@ -26,6 +26,7 @@ const (
 	ActionOrgDefaultVis    = "org.default_visibility"
 	ActionVersionYank      = "version.yank"
 	ActionVersionUnyank    = "version.unyank"
+	ActionDeploymentRecord = "deployment.record"
 )
 
 // AuditEntry is what a caller asks the database to record. The database layer

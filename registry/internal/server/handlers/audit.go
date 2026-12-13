@@ -110,3 +110,11 @@ func (h *AuditHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonOK(w, map[string]any{"events": events, "next_cursor": next})
 }
+
+// packageAudit is the audit entry of a change to pkg as a whole, made by the
+// caller of r. The target is written as @org/name.
+func packageAudit(r *http.Request, pkg *models.Package, detail map[string]any) db.AuditEntry {
+	ev := versionAudit(r, pkg, "", detail)
+	ev.Target = fmt.Sprintf("@%s/%s", r.PathValue("org"), pkg.Name)
+	return ev
+}
