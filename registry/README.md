@@ -40,8 +40,10 @@ The schema is created automatically on first start.
 
 Tarballs are content-addressed. An upload is stored once at
 `blobs/sha256/<first two hex digits>/<sha256>.tar.gz` under the tarball directory, and
-the version row points at that key. Identical bytes share one file. Writes are atomic
-(temporary file, then rename). A download reads the whole file and checks its size and
+the version row points at that key. Identical bytes share one file. The upload is
+checked against its sha256 before anything is written, and the write itself is atomic
+(temporary file, then rename). A download that finds its file moved by a migration is
+retried once under the new key. A download reads the whole file and checks its size and
 sha256 against the database before any byte is sent: a mismatch is a logged 500, never
 the corrupt bytes. Versions published before this layout keep their old keys and keep
 working.
