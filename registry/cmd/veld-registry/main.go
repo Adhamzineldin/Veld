@@ -61,7 +61,10 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cfg := s.resolve()
+	cfg, err := s.resolve()
+	if err != nil {
+		return err
+	}
 	if cfg.DSN == "" {
 		return fmt.Errorf("database DSN is required (--dsn, VELD_DSN or \"dsn\" in registry.config.json)")
 	}

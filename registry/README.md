@@ -31,7 +31,7 @@ See `registry.config.example.json`.
 | Tarball directory | `--storage` | `VELD_STORAGE` | `storage` | `./packages` |
 | JWT secret, 16+ chars (required) | `--secret` | `VELD_SECRET` | `secret` | |
 | Public URL for email links | | `VELD_BASE_URL` | `base_url` | |
-| SMTP | | `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | `smtp.*` | disabled |
+| SMTP | | `SMTP_HOST`, `SMTP_PORT` (1-65535, default 587), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | `smtp.*` | disabled |
 
 `--config path` selects a config file; otherwise `registry.config.json` in the working directory is used.
 The schema is created automatically on first start.

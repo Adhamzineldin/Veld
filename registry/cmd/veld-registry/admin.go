@@ -36,7 +36,10 @@ func createUser(args []string, stdin io.Reader, stdout, stderr io.Writer) error 
 	if email == "" || username == "" {
 		return errors.New("--email and --username are required; " + adminUsage)
 	}
-	cfg := s.resolve()
+	cfg, err := s.resolve()
+	if err != nil {
+		return err
+	}
 	if cfg.DSN == "" {
 		return errors.New("database DSN is required (--dsn, VELD_DSN or \"dsn\" in registry.config.json)")
 	}

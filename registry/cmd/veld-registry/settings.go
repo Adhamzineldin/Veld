@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/email"
@@ -79,8 +80,12 @@ func (s *settings) configPath() string {
 
 // resolve merges flags, environment and the config file into a server config.
 // It does not check that required values are present; each command does.
-func (s *settings) resolve() server.Config {
+func (s *settings) resolve() (server.Config, error) {
 	fc := loadFile(s.configPath())
+	port, err := smtpPort(fc.SMTP.Port)
+	if err != nil {
+		return server.Config{}, err
+	}
 	return server.Config{
 		Addr:        first(s.addr, os.Getenv("VELD_ADDR"), fc.Addr, ":8080"),
 		DSN:         first(s.dsn, os.Getenv("VELD_DSN"), fc.DSN),
@@ -89,10 +94,24 @@ func (s *settings) resolve() server.Config {
 		BaseURL:     first(os.Getenv("VELD_BASE_URL"), fc.BaseURL),
 		Email: email.Config{
 			Host:     first(os.Getenv("SMTP_HOST"), fc.SMTP.Host),
-			Port:     fc.SMTP.Port,
+			Port:     port,
 			Username: first(os.Getenv("SMTP_USERNAME"), fc.SMTP.Username),
 			Password: first(os.Getenv("SMTP_PASSWORD"), fc.SMTP.Password),
 			From:     first(os.Getenv("SMTP_FROM"), fc.SMTP.From),
 		},
+	}, nil
+}
+
+// smtpPort returns SMTP_PORT when it is set, else the config file value (0 means
+// the mail package default). A value that is not a port number is an error, not ignored.
+func smtpPort(fromFile int) (int, error) {
+	v, ok := os.LookupEnv("SMTP_PORT")
+	if !ok || v == "" {
+		return fromFile, nil
 	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > 65535 {
+		return 0, fmt.Errorf("SMTP_PORT=%q is not a port number (1-65535)", v)
+	}
+	return n, nil
 }
