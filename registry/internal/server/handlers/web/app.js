@@ -214,7 +214,7 @@ async function loadPackages() {
     const vis = document.getElementById('pkg-vis-filter').value;
     allPkgs = await api('GET', '/packages' + (vis ? '?visibility=' + vis : ''));
     renderPackages(allPkgs);
-  } catch (e) { el.innerHTML = `<div class="alert alert-danger">${e.message}</div>`; }
+  } catch (e) { el.innerHTML = `<div class="alert alert-danger">${esc(e.message)}</div>`; }
 }
 
 function filterPackages(q) {
@@ -242,12 +242,12 @@ function renderPackages(pkgs) {
     <div class="pkg-card" ${act('click', 'openPackage', p.org_name, p.name)}>
       <div class="pkg-card-header">
         <div class="pkg-name"><span class="pkg-scope">@${esc(p.org_name)}/</span>${esc(p.name)}</div>
-        <span class="badge ${p.visibility === 'private' ? 'badge-priv' : 'badge-pub'}">${p.visibility}</span>
+        <span class="badge ${p.visibility === 'private' ? 'badge-priv' : 'badge-pub'}">${esc(p.visibility)}</span>
       </div>
       <div class="pkg-desc">${esc(p.description||'No description provided.')}</div>
       <div class="pkg-footer">
         ${p.latest_version ? `<span class="pkg-version">v${esc(p.latest_version)}</span>` : ''}
-        <span>${p.version_count||0} version${p.version_count!==1?'s':''}</span>
+        <span>${esc(p.version_count||0)} version${p.version_count!==1?'s':''}</span>
         <span>${timeAgo(p.created_at)}</span>
       </div>
     </div>`).join('');
@@ -265,8 +265,8 @@ async function openPackage(org, name) {
 
   try {
     const [pkg, versions] = await Promise.all([
-      api('GET', `/packages/${org}/${name}`),
-      api('GET', `/packages/${org}/${name}/versions`),
+      api('GET', `/packages/${enc(org)}/${enc(name)}`),
+      api('GET', `/packages/${enc(org)}/${enc(name)}/versions`),
     ]);
     S.pkgDetail = { pkg, org, name };
     document.getElementById('detail-desc').textContent = pkg.description || '';
@@ -281,7 +281,7 @@ async function openPackage(org, name) {
       <div class="section-title mb-3">Package info</div>
       <table style="width:100%;border:none">
         <tr><td class="text-muted text-sm" style="padding:5px 0;border:none">Scope</td><td style="padding:5px 0;border:none;font-family:var(--mono);font-size:12px">@${esc(org)}</td></tr>
-        <tr><td class="text-muted text-sm" style="padding:5px 0;border:none">Visibility</td><td style="padding:5px 0;border:none"><span class="badge ${pkg.visibility==='private'?'badge-priv':'badge-pub'}">${pkg.visibility}</span></td></tr>
+        <tr><td class="text-muted text-sm" style="padding:5px 0;border:none">Visibility</td><td style="padding:5px 0;border:none"><span class="badge ${pkg.visibility==='private'?'badge-priv':'badge-pub'}">${esc(pkg.visibility)}</span></td></tr>
         <tr><td class="text-muted text-sm" style="padding:5px 0;border:none">Latest</td><td style="padding:5px 0;border:none;font-family:var(--mono);font-size:12px">${latest ? 'v'+esc(latest.version) : '—'}</td></tr>
         <tr><td class="text-muted text-sm" style="padding:5px 0;border:none">Versions</td><td style="padding:5px 0;border:none">${versions ? versions.length : 0}</td></tr>
         <tr><td class="text-muted text-sm" style="padding:5px 0;border:none">Published</td><td style="padding:5px 0;border:none">${timeAgo(pkg.created_at)}</td></tr>
@@ -332,7 +332,7 @@ async function doDeprecate() {
   const { org, name, version } = S.deprecateTarget;
   const reason = document.getElementById('deprecate-reason').value.trim();
   try {
-    await api('POST', `/packages/${org}/${name}/${version}/deprecate`, { message: reason });
+    await api('POST', `/packages/${enc(org)}/${enc(name)}/${enc(version)}/deprecate`, { message: reason });
     closeModal('modal-deprecate');
     toast(`v${version} deprecated`, 'success');
     openPackage(org, name);
@@ -346,7 +346,7 @@ async function loadOrgs() {
   try {
     S.orgs = await api('GET', '/orgs');
     renderOrgs(S.orgs);
-  } catch (e) { el.innerHTML = `<div class="alert alert-danger">${e.message}</div>`; }
+  } catch (e) { el.innerHTML = `<div class="alert alert-danger">${esc(e.message)}</div>`; }
 }
 
 function renderOrgs(orgs) {
@@ -393,7 +393,7 @@ async function openOrgDetail(id, name, desc) {
   openModal('modal-org-detail');
   orgTab('members', document.querySelector('#modal-org-detail .tab'));
   try {
-    const members = await api('GET', `/orgs/${name}/members`);
+    const members = await api('GET', `/orgs/${enc(name)}/members`);
     renderOrgMembers(members, name);
   } catch (e) { toast(e.message, 'error'); }
 }
@@ -406,12 +406,12 @@ function renderOrgMembers(members, orgName) {
   }
   el.innerHTML = members.map(m => `
     <div class="member-row">
-      <div class="member-avatar">${(m.username||'?')[0].toUpperCase()}</div>
+      <div class="member-avatar">${esc((m.username||'?')[0].toUpperCase())}</div>
       <div class="member-info">
         <div class="member-name">${esc(m.username)}</div>
         <div class="member-email">${esc(m.email||'')}</div>
       </div>
-      <span class="badge badge-${m.role==='owner'?'owner':m.role==='admin'?'admin':'member'}">${m.role}</span>
+      <span class="badge badge-${m.role==='owner'?'owner':m.role==='admin'?'admin':'member'}">${esc(m.role)}</span>
       <button class="btn btn-icon btn-xs" ${act('click', 'removeMember', m.username)}>✕</button>
     </div>`).join('');
 }
@@ -428,7 +428,7 @@ async function loadOrgPackages() {
   const el = document.getElementById('org-packages-list');
   el.innerHTML = '<div class="spinner" style="margin:20px auto"></div>';
   try {
-    const pkgs = await api('GET', `/packages?org=${S.orgDetail.name}`);
+    const pkgs = await api('GET', `/packages?org=${enc(S.orgDetail.name)}`);
     if (!pkgs || !pkgs.length) {
       el.innerHTML = '<div class="empty" style="padding:24px"><div class="empty-sub">No packages in this org yet</div></div>';
     } else {
@@ -436,7 +436,7 @@ async function loadOrgPackages() {
         <div class="version-row">
           <span style="font-weight:600">@${esc(p.org_name)}/${esc(p.name)}</span>
           ${p.latest_version ? `<span class="pkg-version">v${esc(p.latest_version)}</span>` : ''}
-          <span class="text-muted text-xs">${p.version_count} versions</span>
+          <span class="text-muted text-xs">${esc(p.version_count)} versions</span>
         </div>`).join('');
     }
   } catch {}
@@ -447,10 +447,10 @@ async function addMember() {
   const role = document.getElementById('add-member-role').value;
   if (!username || !S.orgDetail) return;
   try {
-    await api('POST', `/orgs/${S.orgDetail.name}/members`, { username, role });
+    await api('POST', `/orgs/${enc(S.orgDetail.name)}/members`, { username, role });
     toast(`${username} added as ${role}`, 'success');
     document.getElementById('add-member-username').value = '';
-    const members = await api('GET', `/orgs/${S.orgDetail.name}/members`);
+    const members = await api('GET', `/orgs/${enc(S.orgDetail.name)}/members`);
     renderOrgMembers(members, S.orgDetail.name);
   } catch (e) { toast(e.message, 'error'); }
 }
@@ -458,9 +458,9 @@ async function addMember() {
 async function removeMember(username) {
   if (!S.orgDetail || !confirm(`Remove ${username} from @${S.orgDetail.name}?`)) return;
   try {
-    await api('DELETE', `/orgs/${S.orgDetail.name}/members/${username}`);
+    await api('DELETE', `/orgs/${enc(S.orgDetail.name)}/members/${enc(username)}`);
     toast(`${username} removed`, 'success');
-    const members = await api('GET', `/orgs/${S.orgDetail.name}/members`);
+    const members = await api('GET', `/orgs/${enc(S.orgDetail.name)}/members`);
     renderOrgMembers(members, S.orgDetail.name);
   } catch (e) { toast(e.message, 'error'); }
 }
@@ -472,7 +472,7 @@ async function loadTokens() {
   try {
     const tokens = await api('GET', '/tokens');
     renderTokens(tokens);
-  } catch (e) { el.innerHTML = `<div class="alert alert-danger">${e.message}</div>`; }
+  } catch (e) { el.innerHTML = `<div class="alert alert-danger">${esc(e.message)}</div>`; }
 }
 
 function renderTokens(tokens) {
@@ -526,7 +526,7 @@ async function createToken() {
 async function deleteToken(id, name) {
   if (!confirm(`Revoke token "${name}"? This cannot be undone.`)) return;
   try {
-    await api('DELETE', '/tokens/' + id);
+    await api('DELETE', '/tokens/' + enc(id));
     toast('Token revoked', 'success');
     loadTokens();
   } catch (e) { toast(e.message, 'error'); }
@@ -653,7 +653,12 @@ function toast(msg, type = 'info') {
 
 // ── Utils ──────────────────────────────────────────────────────────────────────
 function esc(s) {
-  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+// enc makes one URL path segment or query value from an API name.
+function enc(s) {
+  return encodeURIComponent(String(s ?? ''));
 }
 
 function timeAgo(ts) {
