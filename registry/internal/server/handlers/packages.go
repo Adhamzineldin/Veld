@@ -166,6 +166,17 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A version that already exists is a conflict whatever the quota says, so
+	// the existing-version check comes before the quota check.
+	pkg, err := h.DB.GetPackage(org.ID, manifest.PkgName)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	}
+	if pkg != nil && refuseExistingVersion(w, h.DB, pkg.ID, manifest.Version) {
+		return
+	}
+
 	// Refuse before anything is stored when the upload cannot fit; the insert
 	// below repeats the check under a lock, which is the one that decides.
 	if err := h.checkQuota(org.ID, uploaded); err != nil {
@@ -173,12 +184,7 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get or create package record
-	pkg, err := h.DB.GetPackage(org.ID, manifest.PkgName)
-	if err != nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
-		return
-	}
+	// Create the package record on first publish
 	if pkg == nil {
 		pkg = &models.Package{
 			ID:         serverauth.GenerateID(),
@@ -200,22 +206,6 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-	}
-
-	// A fast answer for the common case; the UNIQUE (package_id, version)
-	// constraint at the insert below is what decides a race.
-	existing, err := h.DB.GetPackageVersion(pkg.ID, manifest.Version)
-	if err != nil {
-		jsonError(w, "server error", http.StatusInternalServerError)
-		return
-	}
-	if existing != nil {
-		msg := fmt.Sprintf("version %s already published", manifest.Version)
-		if existing.DeletedAt != nil {
-			msg = fmt.Sprintf("version %s was published and deleted; version numbers are never reused", manifest.Version)
-		}
-		jsonError(w, msg, http.StatusConflict)
-		return
 	}
 
 	// Every upload writes its own file (the version id is in the key), so a
@@ -284,6 +274,26 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		"size":    size,
 		"sha256":  sha,
 	})
+}
+
+// refuseExistingVersion answers 409 when the version is already published or
+// was published and deleted (version numbers are never reused). It reports
+// whether it wrote the response, which is also the case when the lookup fails.
+func refuseExistingVersion(w http.ResponseWriter, database *db.DB, pkgID, version string) bool {
+	existing, err := database.GetPackageVersion(pkgID, version)
+	if err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return true
+	}
+	if existing == nil {
+		return false
+	}
+	msg := fmt.Sprintf("version %s already published", version)
+	if existing.DeletedAt != nil {
+		msg = fmt.Sprintf("version %s was published and deleted; version numbers are never reused", version)
+	}
+	jsonError(w, msg, http.StatusConflict)
+	return true
 }
 
 // Download handles GET /api/v1/packages/{org}/{name}/{version}/download
