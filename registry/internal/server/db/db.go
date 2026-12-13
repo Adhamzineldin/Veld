@@ -31,7 +31,7 @@ func Open(dsn string) (*DB, error) {
 }
 
 // OpenExisting connects to a database that must already hold the full schema.
-// It never creates or changes schema: a database with no ledger, or one missing
+// Every connection is read-only, and it never creates or changes schema: a database with no ledger, or one missing
 // a migration this binary ships, is an error. Operator tools that only read
 // (verify) use it, so running them cannot migrate a live database.
 func OpenExisting(dsn string) (*DB, error) {
@@ -73,7 +73,11 @@ func openWith(dsn string, fsys fs.FS, dir string) (*DB, error) {
 
 // openExistingWith is OpenExisting with the migration source injected, for tests.
 func openExistingWith(dsn string, fsys fs.FS, dir string) (*DB, error) {
-	conn, err := connect(dsn)
+	roDSN, err := readOnlyDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := connect(roDSN)
 	if err != nil {
 		return nil, err
 	}

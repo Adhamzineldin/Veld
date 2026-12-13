@@ -1,6 +1,11 @@
 package db
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"strings"
+)
 
 // Ping checks that the database answers. The readiness probe uses it with a
 // short deadline supplied by the caller.
@@ -39,4 +44,24 @@ func (d *DB) ListLiveTarballs() ([]StoredTarball, error) {
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// readOnlyOption makes PostgreSQL refuse every write on the session.
+const readOnlyOption = "-c default_transaction_read_only=on"
+
+// readOnlyDSN returns dsn with the session set to read-only, so every
+// connection of the pool refuses writes. It handles the URL form
+// (postgres://...) and the key=value form.
+func readOnlyDSN(dsn string) (string, error) {
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		u, err := url.Parse(dsn)
+		if err != nil {
+			return "", fmt.Errorf("parse dsn: %w", err)
+		}
+		q := u.Query()
+		q.Set("options", strings.TrimSpace(q.Get("options")+" "+readOnlyOption))
+		u.RawQuery = q.Encode()
+		return u.String(), nil
+	}
+	return dsn + " options='" + readOnlyOption + "'", nil
 }

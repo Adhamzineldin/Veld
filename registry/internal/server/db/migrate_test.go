@@ -451,3 +451,41 @@ func TestOpenExistingAcceptsAMigratedDatabase(t *testing.T) {
 	}
 	_ = got.Close()
 }
+
+// OpenExisting is for read-only operator tools: every connection it opens
+// refuses writes, whatever the role could do, in both DSN forms.
+func TestOpenExistingRefusesWrites(t *testing.T) {
+	dsn := migrateTestDSN(t)
+	d, err := openEmbedded(dsn)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	_ = d.Close()
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pw, _ := u.User.Password()
+	keyword := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=disable",
+		u.Hostname(), u.Port(), u.User.Username(), pw, strings.TrimPrefix(u.Path, "/"))
+	for name, form := range map[string]string{"url": dsn, "keyword": keyword} {
+		t.Run(name, func(t *testing.T) {
+			ro, err := OpenExisting(form)
+			if err != nil {
+				t.Fatalf("OpenExisting: %v", err)
+			}
+			defer ro.Close()
+			if _, err := ro.conn.Exec(`CREATE TABLE should_not_exist (id int)`); err == nil {
+				t.Fatal("OpenExisting allowed a CREATE TABLE")
+			}
+			if _, err := ro.conn.Exec(`DELETE FROM schema_migrations`); err == nil {
+				t.Fatal("OpenExisting allowed a DELETE")
+			}
+			// Reads still work on every pooled connection.
+			var n int
+			if err := ro.conn.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n == 0 {
+				t.Fatalf("read failed: %d, %v", n, err)
+			}
+		})
+	}
+}
