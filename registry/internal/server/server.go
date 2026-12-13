@@ -24,6 +24,8 @@ type Config struct {
 	JWTSecret   string       // HMAC secret for session JWTs (min 16 chars)
 	BaseURL     string       // public base URL for email links, e.g. "https://registry.example.com"
 	Email       email.Config // optional SMTP settings
+	// OrgQuotaBytes caps the tarball bytes one organization may hold. Zero means no quota.
+	OrgQuotaBytes int64
 	// Limits bound one package upload. Zero fields take handlers.DefaultLimits.
 	Limits handlers.Limits
 	// Registration is who may create an account. The zero value is closed.
@@ -67,6 +69,9 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	cfg.Limits = lim
+	if cfg.OrgQuotaBytes < 0 {
+		return nil, fmt.Errorf("the organization storage quota must not be negative")
+	}
 	reg, err := handlers.NewRegistration(cfg.Registration.Mode, cfg.Registration.Domains)
 	if err != nil {
 		return nil, err
@@ -146,6 +151,7 @@ func (s *Server) registerRoutes() {
 		Storage:              s.store,
 		Limits:               s.cfg.Limits,
 		RequireVerifiedEmail: s.cfg.Email.Enabled(),
+		OrgQuotaBytes:        s.cfg.OrgQuotaBytes,
 	}
 	webH := &handlers.WebHandler{}
 

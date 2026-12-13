@@ -441,13 +441,7 @@ func (d *DB) CountPackages() (int, error) {
 // ── Package Versions ──────────────────────────────────────────────────────────
 
 func (d *DB) CreatePackageVersion(v *models.PackageVersion) error {
-	_, err := d.conn.Exec(`
-		INSERT INTO package_versions(id,package_id,version,tarball_key,tarball_sha,tarball_size,manifest,published_by,published_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		v.ID, v.PackageID, v.Version, v.TarballKey, v.TarballSHA,
-		v.TarballSize, v.Manifest, v.PublishedBy, v.PublishedAt,
-	)
-	return err
+	return insertVersion(d.conn, v)
 }
 
 const versionSelectCols = `

@@ -7,6 +7,7 @@
   "max_upload_bytes": 5242880,
   "max_unpacked_bytes": 20971520,
   "max_package_files": 1000,
+  "org_quota_bytes": 1073741824,
   "registration": "closed",
   "registration_domains": [],
   "smtp": {

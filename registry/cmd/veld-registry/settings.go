@@ -112,3 +112,6 @@ func splitList(s string) []string {
 	}
 	return out
 }
+
+// defaultOrgQuotaBytes is the storage quota of one organization: 1 GB.
+const defaultOrgQuotaBytes = 1 << 30

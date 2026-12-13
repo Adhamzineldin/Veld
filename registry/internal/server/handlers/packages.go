@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -24,6 +25,8 @@ type PackageHandler struct {
 	// RequireVerifiedEmail refuses publishing by an unverified user. It is
 	// set only when email is configured: without email there is no way to verify.
 	RequireVerifiedEmail bool
+	// OrgQuotaBytes caps the tarball bytes one organization may hold; 0 means no quota.
+	OrgQuotaBytes int64
 }
 
 // ListPackages handles GET /api/v1/packages
@@ -163,6 +166,13 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Refuse before anything is stored when the upload cannot fit; the insert
+	// below repeats the check under a lock, which is the one that decides.
+	if err := h.checkQuota(org.ID, uploaded); err != nil {
+		writeQuotaError(w, err)
+		return
+	}
+
 	// Get or create package record
 	pkg, err := h.DB.GetPackage(org.ID, manifest.PkgName)
 	if err != nil {
@@ -251,12 +261,17 @@ func (h *PackageHandler) Publish(w http.ResponseWriter, r *http.Request) {
 		PublishedBy: u.ID,
 		PublishedAt: time.Now().UTC(),
 	}
-	if err := h.DB.CreatePackageVersion(pv); err != nil {
+	if err := h.DB.CreatePackageVersionWithinQuota(pv, org.ID, h.OrgQuotaBytes); err != nil {
 		if delErr := h.Storage.Delete(tarballKey); delErr != nil {
 			log.Printf("publish: could not remove unused upload %s: %v", tarballKey, delErr)
 		}
 		if db.IsUniqueViolation(err) {
 			jsonError(w, fmt.Sprintf("version %s already published", manifest.Version), http.StatusConflict)
+			return
+		}
+		var quota *db.QuotaError
+		if errors.As(err, &quota) {
+			writeQuotaError(w, err)
 			return
 		}
 		jsonError(w, "server error", http.StatusInternalServerError)
