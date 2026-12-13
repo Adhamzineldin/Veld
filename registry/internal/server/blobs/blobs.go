@@ -224,8 +224,6 @@ func (s *Store) MigrateLegacy(ctx context.Context) (MigrateReport, error) {
 	return rep, nil
 }
 
-// migrateOne moves one legacy version. It returns an error when the version is
-// left where it was.
 // errVersionMoved means the row changed while it was being migrated, for
 // example because its version was deleted. Nothing is left behind: the blob
 // written for it is released when the commit fails.

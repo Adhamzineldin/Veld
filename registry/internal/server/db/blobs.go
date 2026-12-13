@@ -42,10 +42,12 @@ func (d *DB) InsertPackageVersionTx(tx *sql.Tx, v *models.PackageVersion) error 
 	return err
 }
 
-// TombstonePackageVersionTx marks a version deleted inside tx, as
-// DeletePackageVersion does. It returns the tarball key the row pointed at when
-// the mark is written, read in the same statement, and false when no live
-// version matched.
+// TombstonePackageVersionTx marks a version deleted inside tx. The row stays as
+// a tombstone: UNIQUE (package_id, version) then refuses any later publish of
+// the same number, so a lockfile's sha256 for it can never match different
+// bytes. It returns the tarball key the row pointed at when the mark is
+// written, read in the same statement, and false when no live version matched
+// (already deleted, for example by a concurrent delete).
 func (d *DB) TombstonePackageVersionTx(tx *sql.Tx, packageID, version string) (string, bool, error) {
 	var key string
 	err := tx.QueryRow(
