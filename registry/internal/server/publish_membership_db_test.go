@@ -1,7 +1,9 @@
 package server_test
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"mime/multipart"
 	"net/http"
 	"testing"
@@ -64,4 +66,65 @@ func TestPublishNonMemberTarballFirstIsRefused(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("status %d, want 403", resp.StatusCode)
 	}
+}
+
+// For a member the upload is still validated as before: the cases that used to
+// be checked with no database (before the membership check existed) answer the
+// same statuses.
+func TestPublishMemberInvalidUploads(t *testing.T) {
+	e := servertest.New(t)
+	owner := e.Register("owner@example.com", "owner", "correct horse battery")
+	e.CreateOrg(owner, "acme")
+	good := servertest.Tarball(t, "acme", "lib", "1.0.0", "model A { id: string }\n")
+	cases := []struct {
+		name          string
+		org, pkg, ver string
+		tarball       []byte
+		want          int
+	}{
+		{"not gzip", "acme", "lib", "1.0.0", []byte("junk"), http.StatusUnprocessableEntity},
+		{"name mismatch", "acme", "other", "1.0.0", good, http.StatusUnprocessableEntity},
+		{"v1 package", "acme", "lib", "1.0.0", v1Tarball(t), http.StatusUnprocessableEntity},
+	}
+	for _, c := range cases {
+		r, err := e.PostPackage(owner.Token, c.org, c.pkg, c.ver, c.tarball)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Status != c.want {
+			t.Errorf("%s: status %d, want %d: %s", c.name, r.Status, c.want, r.Body)
+		}
+	}
+	// No tarball part at all.
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("manifest", `{"org":"acme","name":"lib","version":"1.0.0"}`)
+	_ = mw.Close()
+	req, _ := http.NewRequest(http.MethodPost, e.URL+"/api/v1/packages", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+owner.Token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("no tarball: status %d, want 400", resp.StatusCode)
+	}
+}
+
+// v1Tarball is an archive of the old format (veld.config.json, no manifest).
+func v1Tarball(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	body := "{}"
+	if err := tw.WriteHeader(&tar.Header{Name: "veld.config.json", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = tw.Write([]byte(body))
+	_ = tw.Close()
+	_ = gz.Close()
+	return buf.Bytes()
 }
