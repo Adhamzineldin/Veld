@@ -163,6 +163,15 @@ func (h *AuthHandler) TOTPLogin(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "session expired — please log in again", http.StatusUnauthorized)
 		return
 	}
+	if changed, err := h.DB.CredentialsChangedAt(claims.Sub); err != nil {
+		jsonError(w, "server error", http.StatusInternalServerError)
+		return
+	} else if claims.Iat <= changed {
+		// The password changed or the user signed out everywhere after this
+		// token was issued.
+		jsonError(w, "session expired — please log in again", http.StatusUnauthorized)
+		return
+	}
 	att := h.Throttle.begin(w, twoFactorKey(claims.Sub), h.Throttle.Limits.TwoFactorFailed())
 	if att == nil {
 		return
