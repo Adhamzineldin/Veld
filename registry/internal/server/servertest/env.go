@@ -33,22 +33,30 @@ const (
 
 var prefixRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,30}$`)
 
-// Env is one registry server, its httptest listener and its own database.
+// Env is one test database. Start runs a registry server on it.
 type Env struct {
 	t        *testing.T
-	URL      string // base URL of the server, no trailing slash
+	URL      string // base URL of the running server, no trailing slash
 	DBName   string
 	admin    *sql.DB // a connection to the test database, for direct inspection
-	srv      *server.Server
 	ts       *httptest.Server
 	testDSN  string // connection string of the test database
 	adminDSN string // the DSN that can create and drop databases
 }
 
-// New creates an empty database, starts the registry server on it and
-// registers the cleanup that stops the server and drops the database. It
-// skips the test when VELD_TEST_DSN is unset.
+// New creates an empty database and starts the registry server on it.
 func New(t *testing.T) *Env {
+	t.Helper()
+	e := Database(t)
+	e.Start()
+	return e
+}
+
+// Database creates an empty database for the test and registers the cleanup
+// that drops it. It skips the test when VELD_TEST_DSN is unset. No server
+// runs yet: call Start after any setup that must come before the server
+// migrates the schema.
+func Database(t *testing.T) *Env {
 	t.Helper()
 	dsn := os.Getenv(dsnEnv)
 	if dsn == "" {
@@ -62,31 +70,37 @@ func New(t *testing.T) *Env {
 		t.Fatalf("create test database: %v", err)
 	}
 	e := &Env{t: t, DBName: name, testDSN: testDSN, adminDSN: dsn}
-	t.Cleanup(func() { e.dropDatabase() })
-
-	srv, err := server.New(server.Config{
-		DSN:         testDSN,
-		StoragePath: t.TempDir(),
-		JWTSecret:   JWTSecret,
-		BaseURL:     "http://registry.test",
-	})
-	if err != nil {
-		t.Fatalf("start registry: %v", err)
-	}
-	e.srv = srv
-	e.ts = httptest.NewServer(srv.Handler())
-	e.URL = e.ts.URL
 	t.Cleanup(func() {
-		e.ts.Close()
-		srv.Close()
-		if e.admin != nil {
-			_ = e.admin.Close()
+		if err := dropDatabase(dsn, name); err != nil {
+			t.Errorf("drop test database %s: %v", name, err)
 		}
 	})
 	if e.admin, err = sql.Open("postgres", testDSN); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = e.admin.Close() })
 	return e
+}
+
+// Start runs the registry server on the test database and serves it over
+// HTTP until the test ends.
+func (e *Env) Start() {
+	e.t.Helper()
+	srv, err := server.New(server.Config{
+		DSN:         e.testDSN,
+		StoragePath: e.t.TempDir(),
+		JWTSecret:   JWTSecret,
+		BaseURL:     "http://registry.test",
+	})
+	if err != nil {
+		e.t.Fatalf("start registry: %v", err)
+	}
+	e.ts = httptest.NewServer(srv.Handler())
+	e.URL = e.ts.URL
+	e.t.Cleanup(func() {
+		e.ts.Close()
+		srv.Close()
+	})
 }
 
 // DB returns a connection to the test's database, for checks the HTTP API
@@ -95,12 +109,6 @@ func (e *Env) DB() *sql.DB { return e.admin }
 
 // DSN returns the connection string of the test's database.
 func (e *Env) DSN() string { return e.testDSN }
-
-func (e *Env) dropDatabase() {
-	if err := dropDatabase(e.adminDSN, e.DBName); err != nil {
-		e.t.Errorf("drop test database %s: %v", e.DBName, err)
-	}
-}
 
 // testDatabaseDSN returns the DSN of a new database name built from the
 // admin DSN, with the prefix from the environment.
@@ -126,21 +134,19 @@ func testDatabaseDSN(adminDSN string) (string, string, error) {
 }
 
 func createDatabase(adminDSN, name string) error {
-	db, err := sql.Open("postgres", adminDSN)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	_, err = db.Exec(`CREATE DATABASE "` + name + `"`)
-	return err
+	return adminExec(adminDSN, `CREATE DATABASE "`+name+`"`)
 }
 
 func dropDatabase(adminDSN, name string) error {
+	return adminExec(adminDSN, `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
+}
+
+func adminExec(adminDSN, stmt string) error {
 	db, err := sql.Open("postgres", adminDSN)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	_, err = db.Exec(`DROP DATABASE IF EXISTS "` + name + `" WITH (FORCE)`)
+	_, err = db.Exec(stmt)
 	return err
 }
