@@ -73,18 +73,10 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(body.Password), bcrypt.DefaultCost)
+	u, err := newAccount(emailAddr, username, body.Password)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
-	}
-
-	u := &models.User{
-		ID:           serverauth.GenerateID(),
-		Email:        emailAddr,
-		Username:     username,
-		PasswordHash: string(hash),
-		CreatedAt:    time.Now().UTC(),
 	}
 	if err := h.DB.CreateUser(u); err != nil {
 		if db.IsUniqueViolation(err) {

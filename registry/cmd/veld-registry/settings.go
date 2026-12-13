@@ -1,20 +1,192 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
 
+	"github.com/Adhamzineldin/Veld/registry/internal/server"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/email"
 	"github.com/Adhamzineldin/Veld/registry/internal/server/handlers"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/ratelimit"
 )
 
-// flagsSet returns the names of the flags given on the command line.
-func flagsSet() map[string]bool {
+// fileConfig is the registry.config.json schema.
+type fileConfig struct {
+	Addr           string           `json:"addr"`
+	DSN            string           `json:"dsn"`
+	StoragePath    string           `json:"storage"`
+	JWTSecret      string           `json:"secret"`
+	BaseURL        string           `json:"base_url"`
+	TrustedProxies []string         `json:"trusted_proxies"`
+	CORSOrigins    []string         `json:"cors_allowed_origins"`
+	RateLimits     ratelimit.Limits `json:"rate_limits"`
+	// Package limits; absent means the default (see handlers.DefaultLimits).
+	MaxUploadBytes   *int64 `json:"max_upload_bytes"`
+	MaxUnpackedBytes *int64 `json:"max_unpacked_bytes"`
+	MaxPackageFiles  *int64 `json:"max_package_files"`
+	OrgQuotaBytes    *int64 `json:"org_quota_bytes"`
+	// Registration mode (open, domain or closed) and, for domain, its domains.
+	Registration        string   `json:"registration"`
+	RegistrationDomains []string `json:"registration_domains"`
+	// VersionCheckEnforce refuses a service publish whose breaking change has no
+	// major version bump. Off by default: such a publish is only reported.
+	VersionCheckEnforce bool `json:"version_check_enforce"`
+	SMTP                struct {
+		Host     string `json:"host"`
+		Port     int    `json:"port"`
+		Username string `json:"username"`
+		Password string `json:"password"`
+		From     string `json:"from"`
+	} `json:"smtp"`
+}
+
+func loadFile(path string) fileConfig {
+	var c fileConfig
+	if path == "" {
+		return c
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return c
+	}
+	if err := json.Unmarshal(data, &c); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not parse %s: %v\n", path, err)
+	}
+	return c
+}
+
+func first(candidates ...string) string {
+	for _, c := range candidates {
+		if c != "" {
+			return c
+		}
+	}
+	return ""
+}
+
+// settings are the flags of the registry commands. Each setting falls back to
+// its environment variable, then to the config file, then to its default.
+// bindCore is for every command that opens the database; bindServe adds the
+// settings only the running server uses.
+type settings struct {
+	configFile, addr, dsn, storage, secret, cors string
+	limits                                       limitFlags
+	registration                                 registrationFlags
+	orgQuota                                     int64
+
+	fs *flag.FlagSet // set by bind; resolve reads which flags were given
+}
+
+// bindCore registers the flags every command shares.
+func (s *settings) bindCore(fs *flag.FlagSet) {
+	s.fs = fs
+	fs.StringVar(&s.configFile, "config", "", "path to registry.config.json (auto-detected if omitted)")
+	fs.StringVar(&s.addr, "addr", "", "listen address (default :8080)")
+	fs.StringVar(&s.dsn, "dsn", "", "PostgreSQL DSN")
+	fs.StringVar(&s.storage, "storage", "", "tarball storage directory (default ./packages)")
+	fs.StringVar(&s.secret, "secret", "", "JWT signing secret (min 16 chars)")
+}
+
+// bindServe registers the core flags and the server-only ones.
+func (s *settings) bindServe(fs *flag.FlagSet) {
+	s.bindCore(fs)
+	fs.StringVar(&s.cors, "cors-allowed-origins", "", "comma-separated browser origins allowed to call the API cross-site (default none)")
+	defineLimitFlags(fs, &s.limits)
+	defineRegistrationFlags(fs, &s.registration)
+	fs.Int64Var(&s.orgQuota, "org-quota-bytes", 0, "tarball bytes one organization may hold, 0 for no quota (default 1073741824)")
+}
+
+// flagsGiven returns the names of the flags given on the command line.
+func (s *settings) flagsGiven() map[string]bool {
 	set := map[string]bool{}
-	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if s.fs != nil {
+		s.fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	}
 	return set
+}
+
+// configPath returns the explicit config file, or the first default one that exists.
+func (s *settings) configPath() string {
+	if s.configFile != "" {
+		return s.configFile
+	}
+	for _, c := range []string{"registry.config.json", "veld/registry.config.json"} {
+		if _, err := os.Stat(c); err == nil {
+			return c
+		}
+	}
+	return ""
+}
+
+// resolveCore merges flags, environment and the config file into the settings
+// the operator commands need: address, database, storage, secret and base URL.
+// It does not check that required values are present; each command does.
+func (s *settings) resolveCore(fc fileConfig) server.Config {
+	return server.Config{
+		Addr:        first(s.addr, os.Getenv("VELD_ADDR"), fc.Addr, ":8080"),
+		DSN:         first(s.dsn, os.Getenv("VELD_DSN"), fc.DSN),
+		StoragePath: first(s.storage, os.Getenv("VELD_STORAGE"), fc.StoragePath, "./packages"),
+		JWTSecret:   first(s.secret, os.Getenv("VELD_SECRET"), fc.JWTSecret),
+		BaseURL:     first(os.Getenv("VELD_BASE_URL"), fc.BaseURL),
+	}
+}
+
+// resolve merges flags, environment and the config file into the full server
+// config. A setting that is not a valid value is an error, never a default.
+func (s *settings) resolve() (server.Config, error) {
+	fc := loadFile(s.configPath())
+	cfg := s.resolveCore(fc)
+	set := s.flagsGiven()
+	port, err := smtpPort(fc.SMTP.Port)
+	if err != nil {
+		return server.Config{}, err
+	}
+	quota, err := pickInt64(set["org-quota-bytes"], s.orgQuota, "ORG_QUOTA_BYTES", fc.OrgQuotaBytes, defaultOrgQuotaBytes)
+	if err != nil {
+		return server.Config{}, err
+	}
+	limits, err := packageLimits(set, s.limits, fc)
+	if err != nil {
+		return server.Config{}, err
+	}
+	rates, err := envLimits(fc.RateLimits)
+	if err != nil {
+		return server.Config{}, err
+	}
+	mode, domains := registrationSettings(set, s.registration, fc)
+	cfg.Limits = limits
+	cfg.OrgQuotaBytes = quota
+	cfg.Registration = handlers.Registration{Mode: mode, Domains: domains}
+	cfg.CORSAllowedOrigins = firstList(s.cors, os.Getenv("CORS_ALLOWED_ORIGINS"), fc.CORSOrigins)
+	cfg.TrustedProxies = trustedProxies(fc.TrustedProxies)
+	cfg.RateLimits = rates
+	cfg.EnforceVersionCheck = boolSetting("VERSION_CHECK_ENFORCE", fc.VersionCheckEnforce)
+	cfg.Email = email.Config{
+		Host:     first(os.Getenv("SMTP_HOST"), fc.SMTP.Host),
+		Port:     port,
+		Username: first(os.Getenv("SMTP_USERNAME"), fc.SMTP.Username),
+		Password: first(os.Getenv("SMTP_PASSWORD"), fc.SMTP.Password),
+		From:     first(os.Getenv("SMTP_FROM"), fc.SMTP.From),
+	}
+	return cfg, nil
+}
+
+// smtpPort returns SMTP_PORT when it is set, else the config file value (0 means
+// the mail package default). A value that is not a port number is an error, not ignored.
+func smtpPort(fromFile int) (int, error) {
+	v, ok := os.LookupEnv("SMTP_PORT")
+	if !ok || v == "" {
+		return fromFile, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > 65535 {
+		return 0, fmt.Errorf("SMTP_PORT=%q is not a port number (1-65535)", v)
+	}
+	return n, nil
 }
 
 // pickInt64 resolves one whole-number setting in the usual order: the flag
@@ -60,13 +232,11 @@ func packageLimits(set map[string]bool, f limitFlags, fc fileConfig) (handlers.L
 	return handlers.Limits{UploadBytes: upload, UnpackedBytes: unpacked, Files: int(files)}, nil
 }
 
-// defineLimitFlags registers the package-limit flags. Call it before flag.Parse.
-func defineLimitFlags() *limitFlags {
-	var f limitFlags
-	flag.Int64Var(&f.upload, "max-upload-bytes", 0, "largest package upload in bytes (default 5242880)")
-	flag.Int64Var(&f.unpacked, "max-unpacked-bytes", 0, "largest unpacked package in bytes (default 20971520)")
-	flag.Int64Var(&f.files, "max-package-files", 0, "most files in one package (default 1000)")
-	return &f
+// defineLimitFlags registers the package-limit flags on fs.
+func defineLimitFlags(fs *flag.FlagSet, f *limitFlags) {
+	fs.Int64Var(&f.upload, "max-upload-bytes", 0, "largest package upload in bytes (default 5242880)")
+	fs.Int64Var(&f.unpacked, "max-unpacked-bytes", 0, "largest unpacked package in bytes (default 20971520)")
+	fs.Int64Var(&f.files, "max-package-files", 0, "most files in one package (default 1000)")
 }
 
 // registrationFlags are the registration flags as parsed. Unset flags are empty.
@@ -74,12 +244,10 @@ type registrationFlags struct {
 	mode, domains string
 }
 
-// defineRegistrationFlags registers the registration flags. Call it before flag.Parse.
-func defineRegistrationFlags() *registrationFlags {
-	var f registrationFlags
-	flag.StringVar(&f.mode, "registration", "", "who may create an account: open, domain or closed (default closed)")
-	flag.StringVar(&f.domains, "registration-domains", "", "comma-separated email domains for registration mode domain")
-	return &f
+// defineRegistrationFlags registers the registration flags on fs.
+func defineRegistrationFlags(fs *flag.FlagSet, f *registrationFlags) {
+	fs.StringVar(&f.mode, "registration", "", "who may create an account: open, domain or closed (default closed)")
+	fs.StringVar(&f.domains, "registration-domains", "", "comma-separated email domains for registration mode domain")
 }
 
 // registrationSettings resolves the registration mode and domains: the flag,
@@ -115,3 +283,75 @@ func splitList(s string) []string {
 
 // defaultOrgQuotaBytes is the storage quota of one organization: 1 GB.
 const defaultOrgQuotaBytes = 1 << 30
+
+// trustedProxies is TRUSTED_PROXIES (comma-separated) when set, else the file's list.
+func trustedProxies(fromFile []string) []string {
+	v := os.Getenv("TRUSTED_PROXIES")
+	if v == "" {
+		return fromFile
+	}
+	return splitList(v)
+}
+
+// envLimits overrides the file's rate limits with the RATE_* variables. A
+// value that is not a positive whole number is an error, never ignored.
+func envLimits(fromFile ratelimit.Limits) (ratelimit.Limits, error) {
+	l := fromFile
+	settings := []struct {
+		env string
+		dst *int
+	}{
+		{"RATE_LOGIN_PER_IP", &l.LoginPerIP},
+		{"RATE_LOGIN_FAILURES", &l.LoginFailures},
+		{"RATE_REGISTER_PER_IP", &l.RegisterPerIP},
+		{"RATE_2FA_FAILURES", &l.TwoFactorFailures},
+		{"RATE_TOKENS_PER_ACCOUNT", &l.TokensPerAccount},
+		{"RATE_PUBLISH_PER_TOKEN", &l.PublishPerToken},
+	}
+	for _, s := range settings {
+		v := os.Getenv(s.env)
+		if v == "" {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return l, fmt.Errorf("%s must be a positive whole number, got %q", s.env, v)
+		}
+		*s.dst = n
+	}
+	return l, nil
+}
+
+// firstList returns the list from the first source that sets it: the flag, the
+// environment (comma-separated), then the config file.
+func firstList(flagValue, envValue string, fromFile []string) []string {
+	if flagValue != "" {
+		return splitList(flagValue)
+	}
+	if envValue != "" {
+		return splitList(envValue)
+	}
+	return fromFile
+}
+
+// boolSetting reads a boolean from the environment variable env when it is
+// set to a valid value, and from the config file otherwise.
+func boolSetting(env string, fromFile bool) bool {
+	raw := os.Getenv(env)
+	if raw == "" {
+		return fromFile
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: %s=%q is not a boolean; using the config file value\n", env, raw)
+		return fromFile
+	}
+	return v
+}
+
+// resolveStore resolves only what the operator commands (admin, verify) use:
+// the database, storage, secret and addresses. Settings that only the running
+// server reads are not looked at, so a bad value there cannot stop an operator.
+func (s *settings) resolveStore() server.Config {
+	return s.resolveCore(loadFile(s.configPath()))
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -190,4 +191,32 @@ func withTx(ctx context.Context, c *sql.Conn, fn func(*sql.Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// checkMigrated is the read-only counterpart of applyMigrations: it changes
+// nothing and fails when the ledger is missing or any shipped migration is not
+// recorded in it.
+func checkMigrated(ctx context.Context, conn *sql.DB, migs []migration) error {
+	var ledger sql.NullString
+	if err := conn.QueryRowContext(ctx, `SELECT to_regclass('schema_migrations')::text`).Scan(&ledger); err != nil {
+		return fmt.Errorf("migrations: inspect: %w", err)
+	}
+	if !ledger.Valid {
+		return errors.New("database has no schema: start the server once (serve) to create it")
+	}
+	c, err := conn.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	applied, err := appliedVersions(ctx, c)
+	if err != nil {
+		return err
+	}
+	for _, m := range migs {
+		if !applied[m.version] {
+			return fmt.Errorf("migration %s is not applied: start the server once (serve) before this command", m.file)
+		}
+	}
+	return nil
 }

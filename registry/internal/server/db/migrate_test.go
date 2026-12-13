@@ -420,3 +420,34 @@ func embeddedLedger(t *testing.T) []ledgerRow {
 	}
 	return rows
 }
+
+func TestOpenExistingRefusesAPendingMigration(t *testing.T) {
+	dsn := migrateTestDSN(t)
+	d, err := openEmbedded(dsn)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	_ = d.Close()
+	c := inspectDB(t, dsn)
+	if _, err := c.Exec(`DELETE FROM schema_migrations WHERE version = (SELECT max(version) FROM schema_migrations)`); err != nil {
+		t.Fatalf("drop ledger row: %v", err)
+	}
+	if got, err := OpenExisting(dsn); err == nil {
+		_ = got.Close()
+		t.Fatal("OpenExisting accepted a database missing a migration")
+	}
+}
+
+func TestOpenExistingAcceptsAMigratedDatabase(t *testing.T) {
+	dsn := migrateTestDSN(t)
+	d, err := openEmbedded(dsn)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	_ = d.Close()
+	got, err := OpenExisting(dsn)
+	if err != nil {
+		t.Fatalf("OpenExisting on a migrated database: %v", err)
+	}
+	_ = got.Close()
+}

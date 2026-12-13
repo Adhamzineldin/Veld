@@ -30,8 +30,16 @@ func Open(dsn string) (*DB, error) {
 	return openWith(dsn, migrationFiles, "migrations")
 }
 
-// openWith is Open with the migration source injected, for tests.
-func openWith(dsn string, fsys fs.FS, dir string) (*DB, error) {
+// OpenExisting connects to a database that must already hold the full schema.
+// It never creates or changes schema: a database with no ledger, or one missing
+// a migration this binary ships, is an error. Operator tools that only read
+// (verify) use it, so running them cannot migrate a live database.
+func OpenExisting(dsn string) (*DB, error) {
+	return openExistingWith(dsn, migrationFiles, "migrations")
+}
+
+// connect opens the pool for dsn and checks that PostgreSQL answers.
+func connect(dsn string) (*sql.DB, error) {
 	conn, err := sql.Open("postgres", dsn)
 	if err != nil {
 		return nil, err
@@ -43,6 +51,15 @@ func openWith(dsn string, fsys fs.FS, dir string) (*DB, error) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("cannot reach postgres: %w", err)
 	}
+	return conn, nil
+}
+
+// openWith is Open with the migration source injected, for tests.
+func openWith(dsn string, fsys fs.FS, dir string) (*DB, error) {
+	conn, err := connect(dsn)
+	if err != nil {
+		return nil, err
+	}
 	migs, err := loadMigrations(fsys, dir)
 	if err == nil {
 		err = applyMigrations(context.Background(), conn, migs)
@@ -50,6 +67,23 @@ func openWith(dsn string, fsys fs.FS, dir string) (*DB, error) {
 	if err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return &DB{conn: conn}, nil
+}
+
+// openExistingWith is OpenExisting with the migration source injected, for tests.
+func openExistingWith(dsn string, fsys fs.FS, dir string) (*DB, error) {
+	conn, err := connect(dsn)
+	if err != nil {
+		return nil, err
+	}
+	migs, err := loadMigrations(fsys, dir)
+	if err == nil {
+		err = checkMigrated(context.Background(), conn, migs)
+	}
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
 	}
 	return &DB{conn: conn}, nil
 }

@@ -5,6 +5,12 @@ import (
 	"net/mail"
 	"regexp"
 	"strings"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	serverauth "github.com/Adhamzineldin/Veld/registry/internal/server/auth"
+	"github.com/Adhamzineldin/Veld/registry/internal/server/models"
 )
 
 // Registration limits. bcrypt reads at most 72 bytes of a password and
@@ -49,4 +55,34 @@ func checkPassword(password string) error {
 		return errors.New("password must be 8 to 72 bytes long")
 	}
 	return nil
+}
+
+// errPasswordHash is the only failure of NewAccount that is not the caller's fault.
+var errPasswordHash = errors.New("could not hash password")
+
+// NewAccount checks the registration fields and returns the account to store,
+// with its password hashed. Registration and the operator's create-user command
+// both use it, so they accept and store the same names.
+func NewAccount(email, username, password string) (*models.User, error) {
+	emailAddr, name, err := normalizeRegistration(email, username, password)
+	if err != nil {
+		return nil, err
+	}
+	return newAccount(emailAddr, name, password)
+}
+
+// newAccount hashes the password of an already checked registration and
+// returns the account to store.
+func newAccount(emailAddr, name, password string) (*models.User, error) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, errPasswordHash
+	}
+	return &models.User{
+		ID:           serverauth.GenerateID(),
+		Email:        emailAddr,
+		Username:     name,
+		PasswordHash: string(hash),
+		CreatedAt:    time.Now().UTC(),
+	}, nil
 }

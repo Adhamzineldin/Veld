@@ -1,0 +1,4 @@
+# SITE_ADDRESS comes from .env: a domain for automatic HTTPS, or http://localhost for plain HTTP.
+{$SITE_ADDRESS} {
+	reverse_proxy registry:8080
+}
