@@ -109,16 +109,19 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	failKey := "login-fail|" + strings.ToLower(strings.TrimSpace(body.Email))
-	if h.Throttle.locked(w, failKey, h.Throttle.Limits.LoginFailed()) {
+	att := h.Throttle.begin(w, failKey, h.Throttle.Limits.LoginFailed())
+	if att == nil {
 		return
 	}
+	failed := false
+	defer att.settle(&failed)
 	u, err := h.DB.GetUserByEmail(body.Email)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return
 	}
 	if !passwordMatches(u, body.Password) {
-		h.Throttle.fail(failKey, h.Throttle.Limits.LoginFailed())
+		failed = true
 		jsonError(w, "invalid credentials", http.StatusUnauthorized)
 		return
 	}
@@ -160,10 +163,12 @@ func (h *AuthHandler) TOTPLogin(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "session expired — please log in again", http.StatusUnauthorized)
 		return
 	}
-	twoFAKey := "2fa-fail|" + claims.Sub
-	if h.Throttle.locked(w, twoFAKey, h.Throttle.Limits.TwoFactorFailed()) {
+	att := h.Throttle.begin(w, twoFactorKey(claims.Sub), h.Throttle.Limits.TwoFactorFailed())
+	if att == nil {
 		return
 	}
+	failed := false
+	defer att.settle(&failed)
 	u, err := h.DB.GetUserByID(claims.Sub)
 	if err != nil || u == nil {
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
@@ -177,7 +182,7 @@ func (h *AuthHandler) TOTPLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !accepted {
-		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
+		failed = true
 		jsonError(w, "invalid authenticator code", http.StatusUnauthorized)
 		return
 	}
@@ -262,14 +267,8 @@ func (h *AuthHandler) ConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "no pending TOTP setup — call /api/v1/auth/setup-totp first", http.StatusBadRequest)
 		return
 	}
-	twoFAKey := "2fa-fail|" + u.ID
-	if h.Throttle.locked(w, twoFAKey, h.Throttle.Limits.TwoFactorFailed()) {
-		return
-	}
-	pendingStep, ok := serverauth.MatchTOTP(fresh.PendingTOTPSecret, body.Code, time.Now())
+	pendingStep, ok := h.pendingCodeStep(w, fresh, body.Code)
 	if !ok {
-		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
-		jsonError(w, "invalid code", http.StatusUnauthorized)
 		return
 	}
 	if err := requireReplaceProof(fresh, body.Password, body.CurrentCode); err != nil {

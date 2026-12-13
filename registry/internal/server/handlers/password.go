@@ -59,31 +59,51 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 // proveIdentity checks the current password and, with 2FA on, the current
 // code. It answers the error itself and returns false when the caller is
 // locked out or a proof is wrong. The password bucket is the login account
-// bucket, so the failures of login and of this endpoint add up.
+// bucket, so the failures of login and of this endpoint add up. Both proofs
+// are counted before they are checked, and the password comes first, so a
+// wrong password never spends a code.
 func (h *AuthHandler) proveIdentity(w http.ResponseWriter, u *models.User, password, code string) bool {
-	passKey := "login-fail|" + strings.ToLower(strings.TrimSpace(u.Email))
-	if h.Throttle.locked(w, passKey, h.Throttle.Limits.LoginFailed()) {
-		return false
-	}
-	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
-		h.Throttle.fail(passKey, h.Throttle.Limits.LoginFailed())
-		jsonError(w, "incorrect password", http.StatusUnauthorized)
+	if !h.provePassword(w, u, password) {
 		return false
 	}
 	if !u.TOTPEnabled {
 		return true
 	}
-	twoFAKey := "2fa-fail|" + u.ID
-	if h.Throttle.locked(w, twoFAKey, h.Throttle.Limits.TwoFactorFailed()) {
+	return h.proveCode(w, u, code)
+}
+
+func (h *AuthHandler) provePassword(w http.ResponseWriter, u *models.User, password string) bool {
+	passKey := "login-fail|" + strings.ToLower(strings.TrimSpace(u.Email))
+	att := h.Throttle.begin(w, passKey, h.Throttle.Limits.LoginFailed())
+	if att == nil {
 		return false
 	}
+	failed := false
+	defer att.settle(&failed)
+	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
+		failed = true
+		jsonError(w, "incorrect password", http.StatusUnauthorized)
+		return false
+	}
+	return true
+}
+
+// proveCode checks and spends a current authenticator code of u, counting a
+// wrong or already used one under the account's 2FA failure rule.
+func (h *AuthHandler) proveCode(w http.ResponseWriter, u *models.User, code string) bool {
+	att := h.Throttle.begin(w, twoFactorKey(u.ID), h.Throttle.Limits.TwoFactorFailed())
+	if att == nil {
+		return false
+	}
+	failed := false
+	defer att.settle(&failed)
 	accepted, err := h.acceptLoginCode(u, code)
 	if err != nil {
 		jsonError(w, "server error", http.StatusInternalServerError)
 		return false
 	}
 	if !accepted {
-		h.Throttle.fail(twoFAKey, h.Throttle.Limits.TwoFactorFailed())
+		failed = true
 		jsonError(w, "invalid authenticator code", http.StatusUnauthorized)
 		return false
 	}
