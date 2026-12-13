@@ -83,7 +83,7 @@ func (d *DB) RevokeSession(id string) error {
 // audit row. The detail holds the number of sessions ended, never the hash.
 func (d *DB) ChangePassword(userID, passwordHash, keepSessionID string, ev AuditEntry) error {
 	return d.inTx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE users SET password_hash=$1, credentials_changed_at=EXTRACT(EPOCH FROM NOW())::BIGINT WHERE id=$2`, passwordHash, userID); err != nil {
+		if _, err := tx.Exec(`UPDATE users SET password_hash=$1, credentials_changed_at=FLOOR(EXTRACT(EPOCH FROM NOW()))::BIGINT WHERE id=$2`, passwordHash, userID); err != nil {
 			return err
 		}
 		res, err := tx.Exec(
@@ -101,7 +101,7 @@ func (d *DB) ChangePassword(userID, passwordHash, keepSessionID string, ev Audit
 // transaction.
 func (d *DB) RevokeAllSessions(userID string, ev AuditEntry) error {
 	return d.inTx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE users SET credentials_changed_at=EXTRACT(EPOCH FROM NOW())::BIGINT WHERE id=$1`, userID); err != nil {
+		if _, err := tx.Exec(`UPDATE users SET credentials_changed_at=FLOOR(EXTRACT(EPOCH FROM NOW()))::BIGINT WHERE id=$1`, userID); err != nil {
 			return err
 		}
 		res, err := tx.Exec(
