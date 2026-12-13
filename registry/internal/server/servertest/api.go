@@ -11,11 +11,15 @@ import (
 	"testing"
 )
 
-// CreateOrg creates an organization owned by the session's user.
-func (e *Env) CreateOrg(s Session, name string) {
+// CreateOrg creates an organization owned by the session's user and returns its id.
+func (e *Env) CreateOrg(s Session, name string) string {
 	e.t.Helper()
 	r, err := e.Do(http.MethodPost, "/api/v1/orgs", s.Token, map[string]string{"name": name})
-	e.must(r, err, http.StatusCreated, "create org "+name)
+	var org struct {
+		ID string `json:"id"`
+	}
+	e.must(r, err, http.StatusCreated, "create org "+name).JSON(e.t, &org)
+	return org.ID
 }
 
 // AddMember adds username to org with role (owner, admin or member).

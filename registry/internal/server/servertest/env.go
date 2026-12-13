@@ -18,6 +18,7 @@ import (
 	"os"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/Adhamzineldin/Veld/registry/internal/server"
 	_ "github.com/lib/pq" // the "postgres" driver used by the server and the helpers
@@ -87,7 +88,12 @@ func Database(t *testing.T) *Env {
 // HTTP until the test ends.
 func (e *Env) Start() {
 	e.t.Helper()
-	e.storage = e.t.TempDir()
+	dir, err := os.MkdirTemp("", "veld-storage-")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.storage = dir
+	e.t.Cleanup(func() { removeEventually(e.t, dir) })
 	srv, err := server.New(server.Config{
 		DSN:         e.testDSN,
 		StoragePath: e.storage,
@@ -154,4 +160,18 @@ func adminExec(adminDSN, stmt string) error {
 	defer db.Close()
 	_, err = db.Exec(stmt)
 	return err
+}
+
+// removeEventually deletes dir, retrying for a few seconds: on Windows a file
+// that was just written can keep its directory busy for a moment.
+func removeEventually(t *testing.T, dir string) {
+	t.Helper()
+	var err error
+	for i := 0; i < 25; i++ {
+		if err = os.RemoveAll(dir); err == nil {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Errorf("remove storage directory %s: %v", dir, err)
 }
