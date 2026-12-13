@@ -100,6 +100,7 @@ func (s *Server) Close() { s.db.Close() }
 // ── Route registration ─────────────────────────────────────────────────────────
 
 func (s *Server) registerRoutes() {
+	s.registerHealth()
 	authH := &handlers.AuthHandler{DB: s.db, JWTSecret: s.cfg.JWTSecret, Email: s.cfg.Email, BaseURL: s.cfg.BaseURL}
 	orgH := &handlers.OrgHandler{DB: s.db}
 	pkgH := &handlers.PackageHandler{DB: s.db, Storage: s.store}
