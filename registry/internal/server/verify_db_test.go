@@ -83,3 +83,18 @@ func TestVerifyRefusesAMissingStorageDirectory(t *testing.T) {
 		t.Fatal("verify created or accepted a storage directory that does not exist")
 	}
 }
+
+func TestVerifyNeverCreatesOrMigratesTheSchema(t *testing.T) {
+	e := servertest.Database(t) // an empty database; no server has migrated it
+	dir := t.TempDir()
+	if _, err := server.VerifyStorage(e.DSN(), dir); err == nil {
+		t.Fatal("verify on an empty database returned no error")
+	}
+	var tables string
+	if err := e.DB().QueryRow(`SELECT coalesce(to_regclass('schema_migrations')::text, '') || coalesce(to_regclass('users')::text, '')`).Scan(&tables); err != nil {
+		t.Fatalf("inspect tables: %v", err)
+	}
+	if tables != "" {
+		t.Fatalf("verify created schema objects: %q", tables)
+	}
+}

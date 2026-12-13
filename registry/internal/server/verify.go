@@ -22,11 +22,12 @@ type VerifyReport struct {
 }
 
 // VerifyStorage checks every live tarball in storageDir against the sha256 and
-// size recorded in the database. It never writes: a missing directory is an
-// error, not something to create. Every problem is collected, not just the first.
+// size recorded in the database. It never writes: it does not create or migrate
+// the schema (a database that is missing it is an error), and a missing directory
+// is an error, not something to create. Every problem is collected, not just the first.
 func VerifyStorage(dsn, storageDir string) (VerifyReport, error) {
 	var rep VerifyReport
-	database, err := db.Open(dsn)
+	database, err := db.OpenExisting(dsn)
 	if err != nil {
 		return rep, fmt.Errorf("open db: %w", err)
 	}
