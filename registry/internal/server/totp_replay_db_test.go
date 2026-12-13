@@ -207,3 +207,31 @@ func mustSecretOf(t *testing.T, e *servertest.Env, userID string) string {
 	}
 	return secret
 }
+
+// A sign-in finished with a second-factor code is a recorded session: it is
+// accepted while the session lives and refused once the session is revoked.
+func TestTOTPLoginCreatesARecordedSession(t *testing.T) {
+	e := servertest.New(t)
+	s, _, _, c1 := twoFactorAccount(t, e, "tsess")
+	r, err := e.Do(http.MethodPost, "/api/v1/auth/totp-login", "", map[string]string{
+		"partial": partialLogin(t, e, "tsess@example.com", replayPW), "code": c1,
+	})
+	if err != nil || r.Status != http.StatusOK {
+		t.Fatalf("totp-login: status %d, err %v", r.Status, err)
+	}
+	var body struct {
+		Token string `json:"token"`
+	}
+	r.JSON(t, &body)
+	if got := meStatus(t, e, body.Token); got != http.StatusOK {
+		t.Fatalf("the new session: status %d, want 200", got)
+	}
+	var n int
+	if err := e.DB().QueryRow(`SELECT count(*) FROM sessions WHERE user_id=$1 AND revoked_at IS NULL`, s.UserID).Scan(&n); err != nil || n < 2 {
+		t.Fatalf("live sessions = %d (%v), want the register session and the totp-login one", n, err)
+	}
+	expectStatus(t, e, http.MethodPost, "/api/v1/auth/logout", body.Token, nil, http.StatusOK)
+	if got := meStatus(t, e, body.Token); got != http.StatusUnauthorized {
+		t.Fatalf("after logout: status %d, want 401", got)
+	}
+}
