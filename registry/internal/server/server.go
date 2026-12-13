@@ -179,6 +179,7 @@ func (s *Server) registerRoutes() {
 
 	// ── Web UI ──────────────────────────────────────────────────────────────
 	// All non-API routes serve the SPA index (hash routing handles the rest client-side)
+	s.mux.HandleFunc("GET /assets/{file}", webH.ServeAsset)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		webH.ServeIndex(w, r)
 	})
