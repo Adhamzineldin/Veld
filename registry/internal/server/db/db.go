@@ -3,7 +3,9 @@ package db
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -200,12 +202,20 @@ func (d *DB) DisableTOTP(userID string, ev AuditEntry) error {
 	})
 }
 
-// CreateEmailVerificationToken stores a one-time email verification token.
+// hashVerificationToken is the form in which a verification token is stored:
+// the SHA-256 of the emailed value, in hex. The emailed value is never stored.
+func hashVerificationToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// CreateEmailVerificationToken stores a one-time email verification token. The
+// database holds only its hash.
 func (d *DB) CreateEmailVerificationToken(token, userID string, expiresAt time.Time) error {
 	_, err := d.conn.Exec(
 		`INSERT INTO email_verification_tokens(token,user_id,expires_at) VALUES($1,$2,$3)
 		 ON CONFLICT(token) DO UPDATE SET user_id=EXCLUDED.user_id, expires_at=EXCLUDED.expires_at`,
-		token, userID, expiresAt,
+		hashVerificationToken(token), userID, expiresAt,
 	)
 	return err
 }
@@ -215,7 +225,7 @@ func (d *DB) GetEmailVerificationToken(token string) (string, time.Time, error) 
 	var userID string
 	var exp time.Time
 	err := d.conn.QueryRow(
-		`SELECT user_id, expires_at FROM email_verification_tokens WHERE token=$1`, token,
+		`SELECT user_id, expires_at FROM email_verification_tokens WHERE token=$1`, hashVerificationToken(token),
 	).Scan(&userID, &exp)
 	if err == sql.ErrNoRows {
 		return "", time.Time{}, nil
@@ -225,7 +235,7 @@ func (d *DB) GetEmailVerificationToken(token string) (string, time.Time, error) 
 
 // DeleteEmailVerificationToken removes a used/expired token.
 func (d *DB) DeleteEmailVerificationToken(token string) error {
-	_, err := d.conn.Exec(`DELETE FROM email_verification_tokens WHERE token=$1`, token)
+	_, err := d.conn.Exec(`DELETE FROM email_verification_tokens WHERE token=$1`, hashVerificationToken(token))
 	return err
 }
 
