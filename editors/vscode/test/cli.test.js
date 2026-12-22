@@ -29,6 +29,19 @@ test("commands run the planned CLI names", () => {
   assert.strictEqual(cli.exportFileName("ir"), "veld-ir.json");
 });
 
+test("validate-on-save can use the first command to run check", () => {
+  const [validate] = cli.RUN_COMMANDS;
+  assert.strictEqual(validate.id, "veld.validate");
+  assert.deepStrictEqual(validate.args, ["check"]);
+});
+
+test("watch and generate modes keep the subcommand and flag as separate arguments", () => {
+  const args = Object.fromEntries(cli.RUN_COMMANDS.map((command) => [command.id, command.args]));
+  assert.deepStrictEqual(cli.WATCH.args, ["generate", "--watch"]);
+  assert.deepStrictEqual(args["veld.generateDryRun"], ["generate", "--dry-run"]);
+  assert.deepStrictEqual(args["veld.generateCheck"], ["generate", "--check"]);
+});
+
 test("the veld.path setting is honoured, blank means PATH", () => {
   assert.strictEqual(cli.executable(undefined), "veld");
   assert.strictEqual(cli.executable("  "), "veld");
