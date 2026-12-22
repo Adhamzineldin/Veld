@@ -35,6 +35,17 @@ test("the veld.path setting is honoured, blank means PATH", () => {
   assert.strictEqual(cli.executable("/opt/veld"), "/opt/veld");
 });
 
+test("the configured executable preserves spaces and Unicode in the path", () => {
+  const executable = String.raw`C:\Program Files\Veld Édition\veld.exe`;
+  assert.strictEqual(cli.executable(` ${executable} `), executable);
+});
+
+test("export keeps a path with spaces and Unicode in one CLI argument", () => {
+  const file = String.raw`C:\Workspaces\Café Store\API exports\contract.json`;
+  assert.deepStrictEqual(cli.exportArgs("openapi", file), ["export", "openapi", "-o", file, "--force"]);
+  assert.deepStrictEqual(cli.exportArgs("ir", file), ["export", "ir", "-o", file]);
+});
+
 test("the check summary line is parsed", () => {
   assert.deepStrictEqual(cli.parseSummary("✗ 1 error, 2 warnings"), { errors: 1, warnings: 2 });
   assert.strictEqual(cli.parseSummary("nothing"), undefined);
