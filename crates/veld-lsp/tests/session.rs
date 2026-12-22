@@ -140,6 +140,14 @@ impl Client {
         )
     }
 
+    fn rename(&mut self, uri: &str, line: u32, character: u32) -> lsp_server::Response {
+        self.request_raw(
+            "textDocument/rename",
+            json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character},
+                   "newName": "quantity"}),
+        )
+    }
+
     fn shutdown(mut self) {
         assert_eq!(self.request("shutdown", Value::Null), Value::Null);
         self.notify("exit", Value::Null);
@@ -172,6 +180,15 @@ fn assert_locations(actual: &Value, expected: &[Value]) {
         sort(actual.as_array().unwrap().clone()),
         sort(expected.to_vec())
     );
+}
+
+fn assert_rename_refused(response: lsp_server::Response, reason: &str) {
+    assert!(response.result.is_none(), "{response:?}");
+    let error = response
+        .error
+        .expect("rename refusal must be a request error");
+    assert_eq!(error.code, -32803);
+    assert_eq!(error.message, reason);
 }
 
 fn project() -> tempfile::TempDir {
@@ -359,30 +376,43 @@ model Other {
         &[location(&child, 13, 22, 28)],
     );
 
-    // Field rename still follows its existing, separate declaration-only path.
-    let prep = c.at("textDocument/prepareRename", &limits, 1, 3);
-    assert_eq!(
-        prep,
-        json!({"range": declaration["range"], "placeholder": "amount"})
+    let reason = "field rename is unavailable because some field uses could be missed";
+    // A client can send rename directly, without preparing it first.
+    let direct = c.rename(&limits, 1, 3);
+    let prep = c.request_raw(
+        "textDocument/prepareRename",
+        json!({"textDocument": {"uri": limits}, "position": {"line": 1, "character": 3}}),
     );
+    assert_eq!(
+        (direct.result.as_ref(), prep.result.as_ref()),
+        (None, None),
+        "a field declaration must refuse both rename and prepareRename"
+    );
+    assert_rename_refused(direct, reason);
+    assert_rename_refused(prep, reason);
+
+    for (uri, line, col) in cursors {
+        assert_rename_refused(c.rename(uri, line, col), "nothing renamable here");
+    }
     let unavailable = c.request_raw(
         "textDocument/prepareRename",
         json!({"textDocument": {"uri": child}, "position": {"line": 8, "character": 40}}),
     );
-    assert_eq!(unavailable.error.unwrap().message, "nothing renamable here");
-    let edit = c.request(
-        "textDocument/rename",
-        json!({"textDocument": {"uri": limits}, "position": {"line": 1, "character": 3},
-               "newName": "quantity"}),
-    );
-    assert_eq!(
-        edit["changes"],
-        json!({(limits.clone()): [{"range": declaration["range"], "newText": "quantity"}]}),
-    );
+    assert_rename_refused(unavailable, "nothing renamable here");
+
+    let orders = uri(&tmp.path().join("app/orders.veld"));
+    assert_locations(&c.references(&orders, 4, 3, false), &[]);
+    assert_rename_refused(c.rename(&orders, 4, 3), reason);
 
     let edited = child_text.replace(" && child.amount < 100", "");
     c.change(&child, 2, &edited);
     assert_locations(&c.references(&limits, 1, 3, false), &uses[..3]);
+    c.change(&limits, 2, &format!("\n{limit_text}"));
+    assert_eq!(
+        c.at("textDocument/definition", &child, 3, 17),
+        location(&limits, 2, 2, 8)
+    );
+    assert_rename_refused(c.rename(&limits, 2, 3), reason);
     c.shutdown();
 }
 

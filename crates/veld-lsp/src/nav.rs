@@ -82,6 +82,8 @@ pub fn references(a: &Analysis, file: FileId, offset: u32, with_def: bool) -> Ve
 pub enum RenameError {
     #[error("nothing renamable here")]
     NotRenamable,
+    #[error("field rename is unavailable because some field uses could be missed")]
+    FieldRenameUnavailable,
     #[error("`{0}` is a reserved word or not a valid identifier")]
     BadName(String),
     #[error("`{0}` is a built-in type name")]
@@ -124,8 +126,8 @@ fn renamable(a: &Analysis, file: FileId, offset: u32) -> Result<Hit, RenameError
                 return Err(RenameError::Prelude(decl.name.clone()));
             }
         }
-        Symbol::Field { .. }
-        | Symbol::Variant { .. }
+        Symbol::Field { .. } => return Err(RenameError::FieldRenameUnavailable),
+        Symbol::Variant { .. }
         | Symbol::Arm { .. }
         | Symbol::Service(_)
         | Symbol::Endpoint { .. }
@@ -216,10 +218,6 @@ fn check_collision(ix: &Index, sym: &Symbol, new: &str) -> Result<(), RenameErro
                     .iter()
                     .any(|x| x.package == pkg && x.name == new)
         }
-        Symbol::Field { decl, .. } => ix
-            .decls
-            .get(*decl)
-            .is_some_and(|d| query::decl_fields(ix, d).iter().any(|f| f.name.name == new)),
         Symbol::Variant { decl, .. } => ix
             .decls
             .get(*decl)
@@ -235,7 +233,9 @@ fn check_collision(ix: &Index, sym: &Symbol, new: &str) -> Result<(), RenameErro
         } => query::service_ast(ix, *service)
             .and_then(|s| s.endpoints.get(*endpoint))
             .is_some_and(|e| e.params.iter().any(|p| p.name.name == new)),
-        Symbol::Module(_) | Symbol::Package(_) | Symbol::Annotation(_) => false,
+        Symbol::Field { .. } | Symbol::Module(_) | Symbol::Package(_) | Symbol::Annotation(_) => {
+            false
+        }
     };
     if taken {
         Err(RenameError::Taken(new.to_string()))
@@ -358,14 +358,19 @@ mod tests {
     }
 
     #[test]
-    fn fields_and_endpoints_rename_at_their_definition() {
+    fn rename_accepts_endpoints_but_refuses_fields() {
         let (tmp, a) = setup();
         let app = a.file_for(&tmp.path().join("app/app.veld")).unwrap();
         let e = rename(&a, app, off(&a, app, "list", 1), "all").unwrap();
         assert_eq!(e.changes.unwrap().values().map(Vec::len).sum::<usize>(), 1);
-        let (range, cur) = prepare_rename(&a, app, off(&a, app, "r: Role", 0)).unwrap();
-        assert_eq!(cur, "r");
-        assert_eq!(range.start.line, 3);
-        assert!(rename(&a, app, off(&a, app, "r: Role", 0), "a").is_err());
+        let field = off(&a, app, "r: Role", 0);
+        assert_eq!(
+            prepare_rename(&a, app, field).unwrap_err(),
+            RenameError::FieldRenameUnavailable
+        );
+        assert_eq!(
+            rename(&a, app, field, "renamed").unwrap_err(),
+            RenameError::FieldRenameUnavailable
+        );
     }
 }
