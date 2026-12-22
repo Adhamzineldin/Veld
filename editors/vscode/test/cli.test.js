@@ -71,13 +71,38 @@ test("veld.toml snippets cover single service, workspace, targets, plugin and re
   }
 });
 
-test("the veld.toml schema is contributed and exists", () => {
+test("the contributed veld.toml schema rejects the legacy targets key", () => {
   const entry = pkg.contributes.tomlValidation[0];
   assert.strictEqual(entry.fileMatch, "veld.toml");
   const schema = read(entry.url);
   assert.strictEqual(schema.title, "veld.toml");
-  assert.deepStrictEqual(schema.properties.targets.items.properties.role.enum, ["client", "server"]);
+  assert.strictEqual(schema.additionalProperties, false);
+  assert.ok(!Object.hasOwn(schema.properties, "targets"));
 });
+
+for (const [role, emitter, framework] of [
+  ["server", "node", "express"],
+  ["client", "typescript", "react"],
+]) {
+  test(`the veld.toml schema supports [${role}] and [[${role}]]`, () => {
+    const schema = read(pkg.contributes.tomlValidation[0].url);
+    const forms = schema.properties[role]?.oneOf;
+    assert.ok(forms, `missing schema forms for ${role}`);
+    const table = forms.find((form) => form.type === "object");
+    const array = forms.find((form) => form.type === "array");
+    assert.ok(table, `missing [${role}] table form`);
+    assert.ok(array, `missing [[${role}]] array form`);
+    assert.strictEqual(array.minItems, 1);
+    assert.deepStrictEqual(array.items, table);
+    assert.ok(table.required.includes("emitter"));
+    assert.strictEqual(table.additionalProperties, false);
+    assert.ok(!Object.hasOwn(table.properties, "role"));
+
+    const rule = table.allOf.find((rule) => rule.if.properties.emitter.const === emitter);
+    assert.ok(rule?.then.properties.framework.enum?.includes(framework),
+      `[${role}] must offer ${framework} for ${emitter}`);
+  });
+}
 
 test("snippet files are contributed", () => {
   const paths = pkg.contributes.snippets.map((s) => s.path);
