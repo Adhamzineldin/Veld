@@ -8,6 +8,7 @@ use veld_compiler::language;
 use veld_compiler::{FileId, Span};
 
 use crate::query::{self, Hit, Symbol};
+use crate::rfind;
 use crate::workspace::Analysis;
 
 /// An LSP location for a span, when its file lives on disk.
@@ -50,13 +51,30 @@ pub fn definition(a: &Analysis, file: FileId, offset: u32) -> Option<Location> {
 
 #[must_use]
 pub fn references(a: &Analysis, file: FileId, offset: u32, with_def: bool) -> Vec<Location> {
-    let Some(hit) = query::symbol_at(&a.index, file, offset) else {
-        return Vec::new();
+    let symbol = if let Some(hit) = query::symbol_at(&a.index, file, offset) {
+        hit.symbol
+    } else {
+        let Some((_, (decl, field))) =
+            rfind::field_uses(a, file, Some(offset)).min_by_key(|(span, _)| span.end - span.start)
+        else {
+            return Vec::new();
+        };
+        Symbol::Field { decl, field }
     };
-    query::occurrences(&a.index, &hit.symbol, with_def)
-        .into_iter()
-        .filter_map(|s| location(a, s))
-        .collect()
+    let mut spans = query::occurrences(&a.index, &symbol, with_def);
+    if let Symbol::Field { decl, field } = symbol {
+        spans.extend(
+            a.index
+                .files
+                .iter()
+                .filter(|f| a.uri(f.id).is_some())
+                .flat_map(|f| rfind::field_uses(a, f.id, None))
+                .filter_map(|(span, origin)| (origin == (decl, field)).then_some(span)),
+        );
+        spans.sort_unstable_by_key(|s| (s.file, s.start, s.end));
+        spans.dedup();
+    }
+    spans.into_iter().filter_map(|s| location(a, s)).collect()
 }
 
 /// Why a rename was refused.

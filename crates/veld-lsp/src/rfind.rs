@@ -153,6 +153,33 @@ pub fn find(a: &Analysis, file: FileId, offset: u32) -> Option<Found> {
 /// Every word of a file. With `only`, the items that do not cover that offset are skipped.
 #[must_use]
 pub fn collect(a: &Analysis, file: FileId, only: Option<u32>) -> Vec<Found> {
+    collect_words(a, file, only, false)
+}
+
+/// Field operands and their original declaring field, excluding names in example objects and
+/// other syntax outside expressions. With `only`, yields just the operands at that offset.
+pub(crate) fn field_uses(
+    a: &Analysis,
+    file: FileId,
+    only: Option<u32>,
+) -> impl Iterator<Item = (Span, (usize, usize))> {
+    collect_words(a, file, only, true)
+        .into_iter()
+        .filter_map(|found| Some((found.span, field_origin(&found.what)?)))
+}
+
+fn field_origin(what: &What) -> Option<(usize, usize)> {
+    match what {
+        What::Local(Local {
+            kind: LocalKind::Field { owner, index },
+            ..
+        })
+        | What::Member { owner, index } => Some((*owner, *index)),
+        _ => None,
+    }
+}
+
+fn collect_words(a: &Analysis, file: FileId, only: Option<u32>, fields_only: bool) -> Vec<Found> {
     let ix = &a.index;
     let Some(f) = ix.file(file) else {
         return Vec::new();
@@ -163,6 +190,7 @@ pub fn collect(a: &Analysis, file: FileId, only: Option<u32>) -> Vec<Found> {
         only,
         vis: visible_in(ix, file),
         out: Vec::new(),
+        fields_only,
     };
     c.run(f);
     c.out
@@ -174,6 +202,7 @@ pub(crate) struct Collector<'a> {
     pub(crate) only: Option<u32>,
     pub(crate) vis: std::collections::BTreeMap<String, usize>,
     pub(crate) out: Vec<Found>,
+    fields_only: bool,
 }
 
 impl Collector<'_> {
@@ -182,7 +211,15 @@ impl Collector<'_> {
     }
 
     pub(crate) fn push(&mut self, what: What, span: Span, def: Option<Span>) {
-        self.out.push(Found { what, span, def });
+        if !self.fields_only {
+            self.out.push(Found { what, span, def });
+        }
+    }
+
+    fn operand(&mut self, what: What, span: Span, def: Option<Span>) {
+        if !self.fields_only || (self.live(span) && field_origin(&what).is_some()) {
+            self.out.push(Found { what, span, def });
+        }
     }
 
     /// The word that starts at byte `start`, as a keyword.
@@ -692,7 +729,7 @@ impl Collector<'_> {
             self.push(What::Lambda(l.clone()), id.span, Some(l.span));
         } else if let Some(l) = scope.get(&id.name) {
             let def = l.def;
-            self.push(What::Local(l.clone()), id.span, def);
+            self.operand(What::Local(l.clone()), id.span, def);
         } else if let Some(&d) = self.vis.get(&id.name)
             && let Some(e) = self.ix.decls.get(d)
             && e.kind == veld_compiler::semantic::DKind::Const
@@ -704,7 +741,9 @@ impl Collector<'_> {
     fn field(&mut self, ty: &Ty, name: &ast::Ident) {
         if let Some(m) = scope::member(self.ix, ty, &name.name) {
             match m.origin {
-                Some((owner, index)) => self.push(What::Member { owner, index }, name.span, m.span),
+                Some((owner, index)) => {
+                    self.operand(What::Member { owner, index }, name.span, m.span);
+                }
                 None => self.push(What::PageMember(name.name.clone()), name.span, None),
             }
         }

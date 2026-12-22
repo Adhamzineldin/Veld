@@ -132,6 +132,14 @@ impl Client {
         )
     }
 
+    fn references(&mut self, uri: &str, line: u32, character: u32, with_decl: bool) -> Value {
+        self.request(
+            "textDocument/references",
+            json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character},
+                   "context": {"includeDeclaration": with_decl}}),
+        )
+    }
+
     fn shutdown(mut self) {
         assert_eq!(self.request("shutdown", Value::Null), Value::Null);
         self.notify("exit", Value::Null);
@@ -141,6 +149,29 @@ impl Client {
 
 fn uri(p: &Path) -> String {
     veld_lsp::uri::path_to_uri(p).unwrap().as_str().to_string()
+}
+
+fn location(uri: &str, line: u32, start: u32, end: u32) -> Value {
+    json!({"uri": uri, "range": {"start": {"line": line, "character": start},
+                                "end": {"line": line, "character": end}}})
+}
+
+fn assert_locations(actual: &Value, expected: &[Value]) {
+    let sort = |mut locations: Vec<Value>| {
+        locations.sort_by_cached_key(|loc| {
+            let start = &loc["range"]["start"];
+            (
+                loc["uri"].as_str().unwrap().to_owned(),
+                start["line"].as_u64().unwrap(),
+                start["character"].as_u64().unwrap(),
+            )
+        });
+        locations
+    };
+    assert_eq!(
+        sort(actual.as_array().unwrap().clone()),
+        sort(expected.to_vec())
+    );
 }
 
 fn project() -> tempfile::TempDir {
@@ -237,12 +268,14 @@ fn hover_definition_references_and_symbols() {
         1
     );
 
-    let refs = c.request(
-        "textDocument/references",
-        json!({"textDocument": {"uri": orders}, "position": {"line": 3, "character": 10},
-               "context": {"includeDeclaration": true}}),
+    assert_locations(
+        &c.references(&orders, 3, 10, true),
+        &[
+            location(&orders, 0, 15, 19),
+            location(&orders, 3, 9, 13),
+            location(&users, 1, 6, 10),
+        ],
     );
-    assert_eq!(refs.as_array().unwrap().len(), 3);
 
     let syms = c.request(
         "textDocument/documentSymbol",
@@ -260,6 +293,96 @@ fn hover_definition_references_and_symbols() {
         json!({"textDocument": {"uri": orders}}),
     );
     assert!(!toks["data"].as_array().unwrap().is_empty());
+    c.shutdown();
+}
+
+#[test]
+fn rule_field_references_follow_inheritance_and_unsaved_edits() {
+    let tmp = project();
+    let limits = tmp.path().join("iam/limits.veld");
+    let child = tmp.path().join("app/child.veld");
+    let limit_text = "model Limit {\n  amount: int\n  rule positive: amount > 0\n}\n";
+    let child_text = r#"use iam:limits.{Limit}
+
+model Child extends Limit {
+  rule bounded: amount < 100
+}
+
+model Holder {
+  child: Child
+  rule enough: len("😀") == 1 && child.amount > 1 && child.amount < 100
+}
+
+model Other {
+  amount: int
+  rule otherPositive: amount > 0
+}
+"#;
+    fs::write(&limits, limit_text).unwrap();
+    fs::write(&child, child_text).unwrap();
+    let (limits, child) = (uri(&limits), uri(&child));
+    let mut c = Client::start(tmp.path());
+    c.open(&limits, limit_text);
+    c.open(&child, child_text);
+    assert_eq!(c.diagnostics(&limits, |_| true), Vec::<Value>::new());
+    assert_eq!(c.diagnostics(&child, |_| true), Vec::<Value>::new());
+
+    let declaration = location(&limits, 1, 2, 8);
+    let uses = [
+        location(&limits, 2, 17, 23),
+        location(&child, 3, 16, 22),
+        location(&child, 8, 39, 45),
+        location(&child, 8, 59, 65),
+    ];
+    let cursors = [
+        (&limits, 2, 18),
+        (&child, 3, 17),
+        (&child, 8, 40),
+        (&child, 8, 60),
+    ];
+    for (uri, line, col) in cursors {
+        assert_eq!(c.at("textDocument/definition", uri, line, col), declaration);
+    }
+
+    let from_declaration = c.references(&limits, 1, 3, false);
+    assert_locations(&from_declaration, &uses);
+    let with_declaration = c.references(&limits, 1, 3, true);
+    let mut expected = uses.to_vec();
+    expected.push(declaration.clone());
+    assert_locations(&with_declaration, &expected);
+    for (uri, line, col) in cursors {
+        assert_eq!(c.references(uri, line, col, false), from_declaration);
+        assert_eq!(c.references(uri, line, col, true), with_declaration);
+    }
+    assert_locations(
+        &c.references(&child, 12, 3, false),
+        &[location(&child, 13, 22, 28)],
+    );
+
+    // Field rename still follows its existing, separate declaration-only path.
+    let prep = c.at("textDocument/prepareRename", &limits, 1, 3);
+    assert_eq!(
+        prep,
+        json!({"range": declaration["range"], "placeholder": "amount"})
+    );
+    let unavailable = c.request_raw(
+        "textDocument/prepareRename",
+        json!({"textDocument": {"uri": child}, "position": {"line": 8, "character": 40}}),
+    );
+    assert_eq!(unavailable.error.unwrap().message, "nothing renamable here");
+    let edit = c.request(
+        "textDocument/rename",
+        json!({"textDocument": {"uri": limits}, "position": {"line": 1, "character": 3},
+               "newName": "quantity"}),
+    );
+    assert_eq!(
+        edit["changes"],
+        json!({(limits.clone()): [{"range": declaration["range"], "newText": "quantity"}]}),
+    );
+
+    let edited = child_text.replace(" && child.amount < 100", "");
+    c.change(&child, 2, &edited);
+    assert_locations(&c.references(&limits, 1, 3, false), &uses[..3]);
     c.shutdown();
 }
 
