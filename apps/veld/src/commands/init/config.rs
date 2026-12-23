@@ -134,6 +134,30 @@ fn client(a: &Answers, client: &Client) -> Option<Planned> {
             },
             vec![("package", format!("com.example.{lower}.client"))],
         ),
+        Client::Kotlin(fw) => (
+            "kotlin-client",
+            "kotlin",
+            fw.clone(),
+            "clients/kotlin",
+            if ws {
+                "clients/kotlin/src/main/kotlin"
+            } else {
+                "kotlin-client/src/main/kotlin"
+            },
+            vec![("package", format!("com.example.{lower}.client"))],
+        ),
+        Client::Swift => (
+            "swift-client",
+            "swift",
+            None,
+            "clients/swift",
+            if ws {
+                "clients/swift/generated"
+            } else {
+                "generated/swift-client"
+            },
+            Vec::new(),
+        ),
     };
     Some(Planned {
         out: a.out(name, default_out),

@@ -328,7 +328,11 @@ mod tests {
             servers,
             clients: match client {
                 Client::None => Vec::new(),
-                c @ (Client::Ts(_) | Client::Java | Client::Rust(_)) => vec![c],
+                c @ (Client::Ts(_)
+                | Client::Java
+                | Client::Rust(_)
+                | Client::Kotlin(_)
+                | Client::Swift) => vec![c],
             },
             base_urls: Vec::new(),
             consumes: Vec::new(),
@@ -368,6 +372,9 @@ mod tests {
             Client::Ts(None),
             Client::Ts(Some("react".into())),
             Client::Java,
+            Client::Kotlin(None),
+            Client::Kotlin(Some("okhttp".into())),
+            Client::Swift,
             Client::None,
         ];
         for s in &servers {

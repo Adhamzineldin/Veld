@@ -251,7 +251,8 @@ The keys `role`, `service` and `services` of today's `[[targets]]` do not exist:
 |---|---|
 | `node`, `typescript` | `src/generated` |
 | `java` | `src/main/java` |
-| `rust` | `generated` |
+| `kotlin` | `src/main/kotlin` |
+| `rust`, `swift` | `generated` |
 | `plugin:<name>` | none: `out` is required (`E0700`) |
 
 The rules for `out` do not change: two targets MUST NOT share or nest their `out` directories (`E0703`), and `out` MUST NOT be the workspace root or a contracts directory (`E0704`). A member with a `node` server and a `typescript` client therefore has to write `out` for at least one of them; the `E0703` message names both targets and the shared directory.

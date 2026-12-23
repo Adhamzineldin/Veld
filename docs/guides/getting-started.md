@@ -92,7 +92,7 @@ declare it. The whole language is in [`spec/language.md`](../../spec/language.md
 `veld.toml` key is in [`spec/config.md`](../../spec/config.md).
 
 Each `[server]` or `[client]` table is one generated output: the table name is the role, and an
-`emitter` (`node`, `typescript`, `java` or `rust`) and the folder `out` it writes into. Veld writes
+`emitter` (`node`, `typescript`, `java`, `rust`, `kotlin` or `swift`) and the folder `out` it writes into. Veld writes
 only inside `out`.
 
 ## 3. Check the contract

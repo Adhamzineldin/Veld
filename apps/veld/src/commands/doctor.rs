@@ -316,11 +316,15 @@ fn tool_lines(project: &Project) -> Vec<Line> {
     let mut node = false;
     let mut java = false;
     let mut rust = false;
+    let mut kotlin = false;
+    let mut swift = false;
     for t in &project.targets {
         if let EmitterRef::Builtin(id) = &t.emitter {
             node |= id == "node" || id == "typescript";
             java |= id == "java";
             rust |= id == "rust";
+            kotlin |= id == "kotlin";
+            swift |= id == "swift";
         }
     }
     if node {
@@ -366,6 +370,22 @@ fn tool_lines(project: &Project) -> Vec<Line> {
             "cargo",
             "to build the Rust targets (install Rust from https://rustup.rs)",
             false,
+        ));
+    }
+    if kotlin {
+        lines.push(tool_line(
+            "kotlinc",
+            "kotlinc",
+            "to compile the Kotlin targets outside Gradle or Android Studio",
+            true,
+        ));
+    }
+    if swift {
+        lines.push(tool_line(
+            "swift",
+            "swift",
+            "to build the Swift targets (install Xcode, or Swift from https://swift.org)",
+            true,
         ));
     }
     lines

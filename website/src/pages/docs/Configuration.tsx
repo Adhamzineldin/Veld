@@ -85,8 +85,8 @@ framework = "react"
           [c('[app] name, uses, owners'), <>An app has clients and no server. <code>uses</code> names the services its clients cover (default: all). Must exist (<code>E0702</code>).</>],
           [c('[library] name, contracts, owners'), 'A shared package. A library has no endpoints and no target (a target there is E0711).'],
           [c('[server] or [client] name'), <>Optional name, used by <code>veld generate &lt;name&gt;</code>, <code>veld setup &lt;name&gt;</code> and as the package name <code>@veld/&lt;name&gt;</code>. Default: the member&apos;s name, or <code>&lt;member&gt;-server</code> and <code>&lt;member&gt;-client</code> when it has one of each. A member with two targets of one role must name each (<code>E0710</code>), and target names are unique in the workspace.</>],
-          [c('[server] or [client] emitter'), <>Required. <code>"node"</code>, <code>"typescript"</code>, <code>"java"</code>, <code>"rust"</code> or <code>"plugin:&lt;name&gt;"</code>. The table name is the role; write <code>[[server]]</code> for more than one target of a role.</>],
-          [c('[server] or [client] out'), <>Output directory, relative to the member. Default: <code>src/generated</code> (node, typescript), <code>src/main/java</code> (java), <code>generated</code> (rust). Two targets must not share one (<code>E0703</code>), and it must not be the workspace root or a contracts directory (<code>E0704</code>).</>],
+          [c('[server] or [client] emitter'), <>Required. <code>"node"</code>, <code>"typescript"</code>, <code>"java"</code>, <code>"rust"</code>, <code>"kotlin"</code>, <code>"swift"</code> or <code>"plugin:&lt;name&gt;"</code>. The table name is the role; write <code>[[server]]</code> for more than one target of a role.</>],
+          [c('[server] or [client] out'), <>Output directory, relative to the member. Default: <code>src/generated</code> (node, typescript), <code>src/main/java</code> (java), <code>src/main/kotlin</code> (kotlin), <code>generated</code> (rust, swift). Two targets must not share one (<code>E0703</code>), and it must not be the workspace root or a contracts directory (<code>E0704</code>).</>],
           [c('[server] or [client] framework'), <>Optional framework, validated by the emitter for the role. Unknown is <code>E0803</code>, and the message lists the valid values.</>],
           [c('[server] clients'), <>Servers: <code>false</code> turns off the generated clients of consumed services.</>],
           [c('[server] or [client] app'), <>The app that consumes the output, for <code>veld setup</code> (relative to the member&apos;s <code>veld.toml</code>).</>],
@@ -116,6 +116,8 @@ framework = "react"
           [c('java'), 'client', 'none', <><code>package</code>, <code>java</code></>],
           [c('rust'), 'server', <>{c('axum')} ({c('"0.8"')}, the default)</>, <><code>crate-name</code>, <code>transport</code>, <code>validate</code>, <code>testing</code>, <code>messaging</code>, <code>capture-violations</code>, <code>sagas</code></>],
           [c('rust'), 'client', <>{c('reqwest')} ({c('"0.13"')}, the default), {c('ureq')} ({c('"2"')}, blocking)</>, <><code>crate-name</code>, <code>validate</code></>],
+          [c('kotlin'), 'client', <>none (the platform's HTTP client), {c('okhttp')}</>, <><code>package</code>, <code>validate</code></>],
+          [c('swift'), 'client', 'none', <><code>module</code>, <code>validate</code></>],
         ]}
       />
       <Table
@@ -124,7 +126,8 @@ framework = "react"
           [c('java'), 'java', <><code>"17"</code>, <code>"21"</code></>, <code>"17"</code>],
           [c('typescript'), 'typescript, node', <><code>"es2020"</code>, <code>"es2022"</code></>, <code>"es2020"</code>],
           [c('framework-version'), 'any emitter whose framework has versions', 'the framework\'s versions', 'the first version'],
-          [c('package'), 'java', 'a valid Java package name', <code>dev.veld.generated.&lt;package&gt;</code>],
+          [c('package'), 'java, kotlin', 'a valid package name', <code>dev.veld.generated.&lt;package&gt;</code>],
+          [c('module'), 'swift', 'the name of the Swift module and package', <code>VeldGenerated</code>],
           [c('crate-name'), 'rust', 'the name of the generated crate', <code>&lt;package&gt;-&lt;role&gt;</code>],
           [c('transport'), 'rust (server)', <>the HTTP transport of the clients inside a server (<code>consumes</code>): <code>reqwest</code>, <code>ureq</code> or <code>none</code> (bring your own <code>veld::client::Transport</code>)</>, <code>reqwest</code>],
           [c('messaging'), 'node, java, rust (servers)', <><code>"kafka"</code>, <code>"rabbitmq"</code> or a list of both: generates the broker adapters. An unknown value, or the option on a target none of whose services publishes or subscribes, is <code>E0802</code>. See <a href="#events-transport">Transports</a></>, 'the memory transport only'],
@@ -132,7 +135,7 @@ framework = "react"
           [c('capture-violations'), 'node, java, rust (servers)', <><code>true</code> adds a capture of the request (parameters, facts, principal and clock in wire form, without <code>@pii</code> and <code>@secret</code> values) to the event of the violation hook. A capture contains whatever the caller sent: keep it off unless the hook sends events somewhere such data may go</>, <code>false</code>],
           [c('runtime-prefix'), 'java (spring)', <>the prefix of the Spring properties of the <a href="#runtime-config">runtime config</a></>, <code>veld</code>],
           [c('package-name'), 'node, typescript', <>the npm package name</>, <code>@veld/&lt;target name&gt;</code>],
-          [c('validate'), 'node, typescript, java', <><code>true</code>, <code>false</code> (skip run-time request validation, keep the types)</>, <code>true</code>],
+          [c('validate'), 'node, typescript, java, rust, kotlin, swift', <><code>true</code>, <code>false</code> (skip run-time request validation, keep the types)</>, <code>true</code>],
           [c('testing'), 'node, java, rust (servers)', <><code>true</code> also writes a test handler for each service with endpoint rules, for <code>veld test --live</code>. It must never be mounted in production (see <a href="#rules-testing">Examples and veld test</a>)</>, <code>false</code>],
           [c('query-options'), 'typescript', <><code>true</code> writes <code>queries.ts</code>: query keys and query options as plain objects, no dependency</>, <code>false</code>],
         ]}

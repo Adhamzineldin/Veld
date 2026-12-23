@@ -302,6 +302,9 @@ pub fn summary(a: &Answers) -> Vec<String> {
             Client::Ts(None) => "TypeScript".to_string(),
             Client::Java => "Java".to_string(),
             Client::Rust(fw) => format!("Rust + {fw}"),
+            Client::Kotlin(Some(fw)) => format!("Kotlin + {fw}"),
+            Client::Kotlin(None) => "Kotlin".to_string(),
+            Client::Swift => "Swift".to_string(),
             Client::None => "none".to_string(),
         })
         .collect();

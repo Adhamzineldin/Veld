@@ -294,6 +294,10 @@ build `veld::Identity::of(&a)` in each and compare with `veld::same_parts`. `dat
 `decimal` are `String`s in the generated types, so the crate needs no `chrono`, `uuid` or decimal
 dependency. See [`spec/targets/rust.md`](../../spec/targets/rust.md).
 
+## Kotlin and Swift (`emitter = "kotlin"`, `emitter = "swift"`, clients)
+
+See the [mobile guide](mobile.md).
+
 ## Consumed services
 
 For every service in `consumes`, a server target also generates a client for it, in the same

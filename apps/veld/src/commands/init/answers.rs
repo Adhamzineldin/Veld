@@ -24,6 +24,9 @@ pub enum Client {
     Java,
     /// `rust` with a transport: reqwest or ureq.
     Rust(String),
+    /// `kotlin`, with an optional framework (`okhttp`).
+    Kotlin(Option<String>),
+    Swift,
     None,
 }
 
@@ -32,6 +35,7 @@ pub const JAVA_FRAMEWORKS: [&str; 2] = ["jdk", "spring"];
 pub const RUST_SERVER_FRAMEWORKS: [&str; 1] = ["axum"];
 pub const RUST_CLIENT_FRAMEWORKS: [&str; 2] = ["reqwest", "ureq"];
 pub const TS_FRAMEWORKS: [&str; 2] = ["react", "vue"];
+pub const KOTLIN_FRAMEWORKS: [&str; 1] = ["okhttp"];
 
 impl Server {
     /// Parses `node`, `node:fastify`, `java`, `java:spring`, `rust` or `none`.
@@ -67,7 +71,8 @@ impl Server {
 }
 
 impl Client {
-    /// Parses `typescript`, `typescript:react`, `typescript:vue`, `java`, `rust`, `rust:ureq` or `none`.
+    /// Parses `typescript`, `typescript:react`, `typescript:vue`, `java`, `rust`, `rust:ureq`,
+    /// `kotlin`, `kotlin:okhttp`, `swift` or `none`.
     pub fn parse(text: &str) -> Result<Self> {
         let text = text.trim().to_ascii_lowercase();
         let (kind, fw) = match text.split_once(':') {
@@ -92,11 +97,21 @@ impl Client {
                 "unknown client framework `{f}` (valid: {})",
                 RUST_CLIENT_FRAMEWORKS.join(", ")
             ))),
+            ("kotlin", None | Some("none" | "")) => Ok(Self::Kotlin(None)),
+            ("kotlin", Some(f)) if KOTLIN_FRAMEWORKS.contains(&f) => {
+                Ok(Self::Kotlin(Some(f.to_string())))
+            }
+            ("kotlin", Some(f)) => Err(user(format!(
+                "unknown client framework `{f}` (valid: {}, none)",
+                KOTLIN_FRAMEWORKS.join(", ")
+            ))),
+            ("swift", None) => Ok(Self::Swift),
             ("none", None) => Ok(Self::None),
             _ => Err(user(format!(
-                "unknown client `{text}` (valid: typescript[:{}], java, rust[:{}], none)",
+                "unknown client `{text}` (valid: typescript[:{}], java, rust[:{}], kotlin[:{}], swift, none)",
                 TS_FRAMEWORKS.join("|"),
-                RUST_CLIENT_FRAMEWORKS.join("|")
+                RUST_CLIENT_FRAMEWORKS.join("|"),
+                KOTLIN_FRAMEWORKS.join("|")
             ))),
         }
     }
@@ -305,8 +320,8 @@ pub fn parse_services(text: &str) -> Result<Vec<String>> {
         if out.contains(&name) {
             return Err(user(format!("service `{name}` is listed twice")));
         }
-        // The clients of a workspace are members named `web`, `rust` and `java`.
-        if matches!(name.as_str(), "web" | "rust" | "java") {
+        // The clients of a workspace are members with these names.
+        if matches!(name.as_str(), "web" | "rust" | "java" | "kotlin" | "swift") {
             return Err(user(format!(
                 "`{name}` is the name of a client member of the workspace; call the service something else"
             )));
@@ -377,8 +392,20 @@ mod tests {
         );
         assert_eq!(Client::parse("typescript:none").unwrap(), Client::Ts(None));
         assert_eq!(Client::parse("java").unwrap(), Client::Java);
+        assert_eq!(Client::parse("kotlin").unwrap(), Client::Kotlin(None));
+        assert_eq!(
+            Client::parse("kotlin:okhttp").unwrap(),
+            Client::Kotlin(Some("okhttp".into()))
+        );
+        assert_eq!(Client::parse("swift").unwrap(), Client::Swift);
         assert_eq!(Client::parse("none").unwrap(), Client::None);
-        for bad in ["python", "typescript:svelte", "java:x"] {
+        for bad in [
+            "python",
+            "typescript:svelte",
+            "java:x",
+            "kotlin:ktor",
+            "swift:x",
+        ] {
             assert!(Client::parse(bad).is_err(), "{bad}");
         }
     }

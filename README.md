@@ -212,7 +212,7 @@ a `flow` on an enum (the legal state changes) and a `policy` (who may call) are 
 server checks the request before your handler runs and the result after it. The generated client checks the
 rules before it sends a request, and has helpers for the states and the policies. `example` blocks run
 offline with `veld test`, and against the test handler of a running server with `veld test --live`.
-The TypeScript, Node, Java and Rust generators support them. See the
+The TypeScript, Node, Java, Rust, Kotlin and Swift generators support them. See the
 [business rules guide](docs/guides/rules.md), [testing with examples](docs/guides/testing.md) and the
 [`bookings` example](examples/bookings).
 
@@ -224,6 +224,8 @@ The TypeScript, Node, Java and Rust generators support them. See the
 | `typescript` | client | typed client classes, models, errors, validators | [`spec/targets/typescript.md`](spec/targets/typescript.md) |
 | `java` | server and client | Java 17 records, sealed interfaces, `java.net.http` client; JDK HTTP server adapter or Spring Boot 3 adapter | [`spec/targets/java.md`](spec/targets/java.md) |
 | `rust` | server and client | a Cargo crate: serde models, typed errors, an axum server (framework-agnostic core, axum adapter), a client generic over its HTTP transport (`reqwest` or blocking `ureq` adapters) | [`spec/targets/rust.md`](spec/targets/rust.md) |
+| `kotlin` | client | data classes and sealed types for Android and the JVM, `suspend` and blocking calls, no library (OkHttp when you choose it) | [`spec/targets/kotlin.md`](spec/targets/kotlin.md) |
+| `swift` | client | a Swift package for iOS and macOS: `Sendable` structs, `async` calls, Foundation only | [`spec/targets/swift.md`](spec/targets/swift.md) |
 | `plugin:<name>` | any | whatever an external emitter plugin produces | [`spec/plugin-protocol.md`](spec/plugin-protocol.md) |
 
 Streaming is supported: Server-Sent Events (`get ... -> stream T`) and WebSockets (`ws`) in the `node` server, the `typescript` client (with React hooks and Vue composables), and `java` (WebSockets on the JDK server are `E0801`, they need `framework = "spring"`) and `rust` (an axum server, a `reqwest` client; a `ureq` client reports `E0801` for `ws`). The only generated-code dependency exception is WebSocket: the `ws` package for a Node server that hosts `ws` endpoints (the adapter is typed structurally and imports nothing), `spring-boot-starter-websocket` for Spring; clients use the platform `WebSocket` and `java.net.http.WebSocket`.
@@ -261,7 +263,7 @@ Keys are built from the canonical bytes of the request, so equal requests share 
 
 ### Skipping run-time request validation
 
-`validate = false` in `[server.options]` or `[client.options]` of a `node`, `typescript`, `java` or `rust` target skips run-time request validation by default and keeps the types. The client option `validate: true` (TypeScript) or `ClientOptions.validate(true)` (Java) switches it back on.
+`validate = false` in `[server.options]` or `[client.options]` of a `node`, `typescript`, `java`, `rust`, `kotlin` or `swift` target skips run-time request validation by default and keeps the types. The client option `validate: true` (TypeScript) or `ClientOptions.validate(true)` (Java) switches it back on.
 
 ## Microservices and mutual consumes
 
@@ -362,6 +364,7 @@ manifest. Files that Veld did not write are never touched.
 
 - [`docs/`](docs/README.md): index of guides and specs
 - [`docs/guides/rules.md`](docs/guides/rules.md): business rules in the contract, with the [`bookings` example](examples/bookings)
+- [`docs/guides/mobile.md`](docs/guides/mobile.md): the Kotlin and Swift clients
 - [`docs/guides/testing.md`](docs/guides/testing.md): `example` blocks and `veld test`
 - [`docs/emitter-guide.md`](docs/emitter-guide.md): writing an emitter
 - [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CHANGELOG.md`](CHANGELOG.md), [`CLAUDE.md`](CLAUDE.md)

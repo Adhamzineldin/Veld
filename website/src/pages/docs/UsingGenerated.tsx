@@ -315,6 +315,22 @@ Order order = client.getOrder(new GetOrderRequest(id));`}</CodeBlock>
         </List>
       </Section>
 
+      <Section id="using-mobile" title="Kotlin and Swift">
+        <P>
+          The mobile targets <NewBadge /> are clients. The Kotlin one needs only the standard library and runs on
+          Android and the JVM; the Swift one is a Swift package that needs only Foundation.
+        </P>
+        <CodeBlock title="Kotlin" lang="text">{`val orders = OrdersClient(ClientOptions(baseUrl = "https://api.example.com", bearer = { token }))
+val order = orders.getOrder(GetOrderRequest(id))        // suspend; getOrderBlocking waits`}</CodeBlock>
+        <CodeBlock title="Swift" lang="text">{`let orders = OrdersClient(ClientOptions(baseURL: "https://api.example.com", bearer: { token }))
+let order = try await orders.getOrder(.init(id: id))`}</CodeBlock>
+        <List>
+          <li>A declared error is its own type; anything else is <code>VeldHttpError</code> or <code>VeldTransportError</code>.</li>
+          <li>The rules, derived fields, state machines and policies of the contract run on the device: <code>Booking.check(value)</code> in Kotlin, <code>value.check()</code> in Swift.</li>
+          <li>Server-Sent Events work in both. WebSockets in Kotlin need <code>framework = "okhttp"</code>; without it they are <code>E0801</code>.</li>
+        </List>
+      </Section>
+
       <Section id="using-streaming" title="Streaming">
         <P>
           Streaming <NewBadge /> uses the same pipeline as every other endpoint. The Node server, the

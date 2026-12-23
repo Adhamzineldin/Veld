@@ -15,7 +15,7 @@ const patterns = [
   ['veld.config.json', /veld\.config\.json/],
   ['backendConfig', /backendConfig/],
   ['@veld/generated', /@veld\/generated/],
-  ['v1-only target', /\b(python|csharp|c#|php|dart|flutter|kotlin|swift|angular|svelte)\b/i],
+  ['v1-only target', /\b(python|csharp|c#|php|dart|flutter|angular|svelte)\b/i],
   ['v1 command', /\bveld\s+(validate|watch|ci|lint)\b/],
   ['go install', /\bgo install\b/],
 ];

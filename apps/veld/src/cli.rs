@@ -281,7 +281,8 @@ pub struct InitArgs {
     /// Prefix with `service=` to set one service of a workspace
     #[arg(long, value_name = "KIND[:FRAMEWORK]")]
     pub server: Vec<String>,
-    /// Client targets (repeat or comma-separate): typescript[:react|vue], java, rust[:reqwest|ureq] or none
+    /// Client targets (repeat or comma-separate): typescript[:react|vue], java, rust[:reqwest|ureq],
+    /// kotlin[:okhttp], swift or none
     #[arg(long, value_name = "KIND[:FRAMEWORK]", value_delimiter = ',')]
     pub client: Vec<String>,
     /// Base URL of a workspace service, as SERVICE=URL (repeatable; default http://localhost:300N)

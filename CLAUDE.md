@@ -12,7 +12,7 @@ Veld is a contract-first API code generator. A developer writes `.veld` contract
 | `crates/veld-codegen` | Generator traits, Capabilities, `FileSet`, CodeWriter, naming, RFC 8785 canonical JSON |
 | `crates/veld-project` | `veld.toml` loading and the staged, manifest-based output writer (the only code that writes files) |
 | `crates/veld-tools` | fmt, openapi, diff (breaking changes) |
-| `crates/emitters/*` | Built-in generators: `typescript` (client), `node` (server), `java` |
+| `crates/emitters/*` | Built-in generators: `typescript` (client), `node` (server), `java`, `rust`, `kotlin` (client), `swift` (client) |
 | `apps/veld` | The CLI binary (`veld`). `veld lsp` and `veld debug` are hidden. |
 | `tests/` | `conformance/` (compiler snapshots), `toolchain/` (real tsc/javac round trips), `wire/` (canonical byte goldens) |
 | `registry/` | The Go registry server. It is a separate HTTP service. |

@@ -94,8 +94,8 @@ than one. The table name is the role; the member gives the services. A server se
 client in a service covers that service; a client in an app covers the app's `uses`. An app has no
 server and a library has no targets (`E0711`).
 
-- `out` defaults to `src/generated` (`node`, `typescript`), `src/main/java` (`java`) and `generated`
-  (`rust`). A plugin has no default. Two targets must not share or nest their `out` (`E0703`), so a
+- `out` defaults to `src/generated` (`node`, `typescript`), `src/main/java` (`java`),
+  `src/main/kotlin` (`kotlin`) and `generated` (`rust`, `swift`). A plugin has no default. Two targets must not share or nest their `out` (`E0703`), so a
   member with a `node` server and a `typescript` client sets `out` on at least one.
 - The target name selects it in `veld generate <name>` and names the importable package
   `@veld/<name>`. It defaults to the member's name, or `<member>-server` and `<member>-client` when

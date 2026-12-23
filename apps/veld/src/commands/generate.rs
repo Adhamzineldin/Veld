@@ -393,6 +393,17 @@ pub fn import_line(project: &veld_project::config::Project, target: &TargetSpec)
             "import {}.*;",
             java_package(project, target, option("package"))
         )),
+        "kotlin" => Some(format!(
+            "import {}.*",
+            option("package").unwrap_or_else(|| {
+                let home = home_service(project, target);
+                format!("dev.veld.generated.{}", veld_codegen::naming::snake(&home))
+            })
+        )),
+        "swift" => Some(format!(
+            "import {}",
+            option("module").unwrap_or_else(|| "VeldGenerated".to_string())
+        )),
         _ => None,
     }
 }
@@ -407,13 +418,7 @@ pub(super) fn java_package(
     if let Some(p) = option {
         return p;
     }
-    let home = target
-        .service
-        .clone()
-        .or_else(|| target.services.first().cloned())
-        .or_else(|| project.services().next().map(|s| s.name.clone()))
-        .unwrap_or_default();
-    let segment: String = home
+    let segment: String = home_service(project, target)
         .trim_start_matches('@')
         .replace('/', "_")
         .chars()
@@ -426,6 +431,16 @@ pub(super) fn java_package(
         })
         .collect();
     format!("dev.veld.generated.{segment}")
+}
+
+/// The first service of a target, which names the default package of its generated code.
+fn home_service(project: &veld_project::config::Project, target: &TargetSpec) -> String {
+    target
+        .service
+        .clone()
+        .or_else(|| target.services.first().cloned())
+        .or_else(|| project.services().next().map(|s| s.name.clone()))
+        .unwrap_or_default()
 }
 
 /// After a generate, one line when lint findings exist.
@@ -549,6 +564,19 @@ mod tests {
         assert_eq!(
             import_line(&p, &p.targets[0]).as_deref(),
             Some("import com.acme.*;")
+        );
+        let p = load_str(
+            &std::env::temp_dir(),
+            "[service]\nname = \"s\"\n[[client]]\nname = \"android\"\nemitter = \"kotlin\"\nout = \"a\"\n[[client]]\nname = \"ios\"\nemitter = \"swift\"\nout = \"b\"\n",
+        )
+        .unwrap();
+        let lines: Vec<_> = p.targets.iter().map(|t| import_line(&p, t)).collect();
+        assert_eq!(
+            lines,
+            [
+                Some("import dev.veld.generated.s.*".to_string()),
+                Some("import VeldGenerated".to_string())
+            ]
         );
     }
 }

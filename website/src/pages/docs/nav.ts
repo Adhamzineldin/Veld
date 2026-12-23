@@ -61,6 +61,7 @@ export const nav: NavGroup[] = [
       { id: 'using-react', label: 'React hooks' },
       { id: 'using-vue', label: 'Vue composables' },
       { id: 'using-java', label: 'Java server and client' },
+      { id: 'using-mobile', label: 'Kotlin and Swift' },
       { id: 'using-streaming', label: 'Streaming' },
     ],
   },
