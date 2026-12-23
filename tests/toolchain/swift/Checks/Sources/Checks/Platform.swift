@@ -19,7 +19,7 @@ func checkPlatform(_ base: String) async throws {
     try await checkKinds(client)
     try await checkBrokenAnswers(base)
     try await checkCancellation(client)
-    try await checkLongMessages(base)
+    if hasWebSockets { try await checkLongMessages(base) }
 }
 
 /// Foundation cuts long messages in pieces outside Apple platforms, and forgets those it has not

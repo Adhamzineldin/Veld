@@ -66,3 +66,22 @@ func expectError<E: Error, T>(
 func readText(_ path: String) throws -> String {
     String(decoding: try Data(contentsOf: URL(fileURLWithPath: path)), as: UTF8.self)
 }
+
+#if canImport(FoundationNetworking) && compiler(<6.0)
+    extension NSLock {
+        /// The open Foundation has it since Swift 6.
+        func withLock<T>(_ body: () throws -> T) rethrows -> T {
+            lock()
+            defer { unlock() }
+            return try body()
+        }
+    }
+#endif
+
+/// Whether `URLSession` has WebSockets here. The Foundation of Swift 5.9 for Linux is built without
+/// them (spec/targets/swift.md section 7).
+#if canImport(FoundationNetworking) && compiler(<6.0)
+    let hasWebSockets = false
+#else
+    let hasWebSockets = true
+#endif

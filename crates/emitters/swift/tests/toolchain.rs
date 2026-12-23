@@ -121,6 +121,12 @@ fn readme_examples(modules: &[(&'static str, FileSet)]) -> BTreeMap<String, Vec<
     out
 }
 
+fn is_before_swift_6() -> bool {
+    let version = swift_command().arg("--version").output().unwrap();
+    let text = String::from_utf8_lossy(&version.stdout).into_owned();
+    text.contains("Swift version 5.")
+}
+
 /// Builds everything once per process and returns the program.
 fn build() -> PathBuf {
     let work = work_dir();
@@ -139,10 +145,15 @@ fn build() -> PathBuf {
     }
     sync_dir(&work.join("packages"), &packages);
     sync_dir(&work.join("Checks"), &checks);
+    let mut swift = swift_command();
+    swift.args(["build", "-j", "4", "--product", "Checks"]);
+    // A compiler before Swift 6 warns about the open Foundation itself, whose types were not
+    // `Sendable` then; for that one it is enough to build and run.
+    if !is_before_swift_6() {
+        swift.args(["-Xswiftc", "-warnings-as-errors"]);
+    }
     run_ok(
-        swift_command()
-            .args(["build", "-j", "4", "--product", "Checks"])
-            .args(["-Xswiftc", "-warnings-as-errors"])
+        swift
             .arg("--package-path")
             .arg(work.join("Checks"))
             .arg("--scratch-path")

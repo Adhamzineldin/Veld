@@ -275,33 +275,3 @@ enum Calendar8601 {
         return zone[0] == UInt8(ascii: "-") ? -seconds : seconds
     }
 }
-
-// The defaults of the contract. The generator checked their text, so the fallbacks are never used.
-
-extension VeldDate {
-    @usableFromInline
-    init(known text: String) {
-        self = VeldDate(text) ?? VeldInstant.epoch.day
-    }
-}
-
-extension VeldTime {
-    @usableFromInline
-    init(known text: String) {
-        self = VeldTime(text) ?? VeldInstant.epoch.time
-    }
-}
-
-extension VeldInstant {
-    @usableFromInline
-    init(known text: String) {
-        self = VeldInstant(text) ?? .epoch
-    }
-}
-
-extension UUID {
-    @usableFromInline
-    init(known text: String) {
-        self = UUID(uuidString: text) ?? UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
-    }
-}

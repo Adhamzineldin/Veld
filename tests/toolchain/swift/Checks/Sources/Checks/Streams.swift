@@ -72,6 +72,7 @@ private func checkStreamEnds(_ client: StreamingLiveClient) async throws {
 /// The same contract over WebSockets.
 func checkSockets(_ base: String) async throws {
     let client = StreamingLiveClient(ClientOptions(baseURL: base))
+    guard hasWebSockets else { return try await checkNoSockets(client) }
     let chat = try client.chat(.init(room: "a b", nick: "Ada & Ü"))
     try await chat.send(.init(text: "hello"))
     try await chat.send(.init(text: "grüße 😀", loud: true))
@@ -109,6 +110,22 @@ func checkSockets(_ base: String) async throws {
         try expectEqual(refused.data.room, "locked")
     }
     try await checkSocketAccess(base)
+}
+
+/// Where Foundation has no WebSockets, a channel says so at once instead of waiting.
+private func checkNoSockets(_ client: StreamingLiveClient) async throws {
+    let channel = try client.announce()
+    let read = try await expectError(VeldTransportError.self, "reading without WebSockets") {
+        for try await _ in channel.messages {}
+    }
+    try expect(read.message.hasSuffix("could not connect"), "it says why: \(read.message)")
+    let sink = try client.sink()
+    try await expectError(VeldTransportError.self, "a one-way channel without WebSockets") {
+        for try await _ in sink.messages {}
+    }
+    try await expectError(VeldTransportError.self, "sending on a channel that failed") {
+        try await sink.send(.init(text: "x"))
+    }
 }
 
 private func checkSocketAccess(_ base: String) async throws {
@@ -153,7 +170,7 @@ func checkReconnect(_ base: String) async throws {
         for try await _ in client.roomEvents(.init(room: "missing-1"), options: .init(reconnect: again)) {}
     }
     try expectEqual(try await connections(base, "missing-1").count, 1)
-    try await checkSocketReconnect(client, base, again)
+    if hasWebSockets { try await checkSocketReconnect(client, base, again) }
 }
 
 private func checkDrops(

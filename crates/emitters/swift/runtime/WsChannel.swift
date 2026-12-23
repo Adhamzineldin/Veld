@@ -84,8 +84,8 @@ private final class SocketOwner: Sendable {
 
 /// The side of a channel that has no messages.
 enum NoMessages {
-    static func write(_ message: Never) -> Json {}
-    static func read(_ reader: VeldReader) throws -> Never {
+    @Sendable static func write(_ message: Never) -> Json {}
+    @Sendable static func read(_ reader: VeldReader) throws -> Never {
         throw VeldTransportError("the contract has no messages from the server here")
     }
 }

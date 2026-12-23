@@ -136,6 +136,8 @@ iOS and macOS:
 
 Linux and Windows, where Foundation's own implementation of `URLSession` is used:
 
+- The Foundation of Swift 5.9 for Linux is built without WebSockets. A channel ends at once with a `VeldTransportError` there; everything else works. The current toolchain has them.
+- With a compiler before Swift 6, building on Linux gives warnings that types of Foundation such as `URL` are not `Sendable`. They are harmless.
 - A WebSocket message above about 16 KB arrives in pieces. The runtime joins them. When the cut falls inside a character that is not ASCII, Foundation ends the process, so keep messages with such text below that size.
 - Foundation does not give out messages that were still unread when the server closed the socket. The runtime reads them from the buffer of the task by reflection, which a later version of Foundation could break; then those messages are lost.
 - On Windows a refused connection is not reported: the call ends with its time limit.
@@ -143,4 +145,4 @@ Linux and Windows, where Foundation's own implementation of `URLSession` is used
 
 ## 8. Tests
 
-`cargo test -p veld-emit-swift`. The compiler is `VELD_SWIFT`, or `swift` on `PATH`; the round trips also need Node and `npm ci` in `tests/toolchain/ts`. The program that runs the checks is `tests/toolchain/swift/Checks`, and all generated packages are built once per test process, warnings as errors, in the Swift 6 language mode. The examples of the generated `README.md` files are part of that build. CI runs all of it with the newest compiler on macOS and Linux and with Swift 5.9 on Linux, and builds the packages for iOS 15; the deployment target of macOS 12 is in `Package.swift`, so the compiler refuses a newer API.
+`cargo test -p veld-emit-swift`. The compiler is `VELD_SWIFT`, or `swift` on `PATH`; the round trips also need Node and `npm ci` in `tests/toolchain/ts`. The program that runs the checks is `tests/toolchain/swift/Checks`, and all generated packages are built once per test process, in the Swift 6 language mode with warnings as errors (with a compiler before 6: in the Swift 5 mode, and warnings are allowed, because Foundation itself causes some). The examples of the generated `README.md` files are part of that build. CI runs all of it with the newest compiler on macOS and Linux and with Swift 5.9 on Linux, and builds the packages for iOS 15; the deployment target of macOS 12 is in `Package.swift`, so the compiler refuses a newer API.

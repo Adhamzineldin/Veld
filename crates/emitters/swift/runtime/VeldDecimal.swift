@@ -15,7 +15,6 @@ public struct VeldDecimal: Sendable, Hashable, Comparable, CustomStringConvertib
     }
 
     /// Text the generator or the arithmetic wrote, which is known to be valid.
-    @usableFromInline
     init(known text: String) {
         self.text = text
     }

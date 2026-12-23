@@ -182,11 +182,13 @@ pub fn typed_literal(tree: &Tree<'_>, ty: &Type, l: &Literal) -> Option<String> 
 }
 
 fn text_literal(s: Scalar, text: &str) -> Option<String> {
-    let known = |ok: bool, ty: &str| ok.then(|| format!("{ty}(known: {})", swift_str(text)));
+    // Checked here, so the initializer that may give `nil` never does. Swift 5.9 takes only a public
+    // one as the default of a public parameter.
+    let known = |ok: bool, ty: &str| ok.then(|| format!("{ty}({})!", swift_str(text)));
     match s {
         Scalar::String => Some(swift_str(text)),
         Scalar::Decimal => known(is_decimal(text), "VeldDecimal"),
-        Scalar::Uuid => known(is_uuid(text), "UUID"),
+        Scalar::Uuid => is_uuid(text).then(|| format!("UUID(uuidString: {})!", swift_str(text))),
         Scalar::Date => known(is_date(text), "VeldDate"),
         Scalar::Time => known(is_time(text), "VeldTime"),
         Scalar::Datetime => known(is_datetime(text), "VeldInstant"),

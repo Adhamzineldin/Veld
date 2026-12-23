@@ -72,7 +72,7 @@ public struct ClientOptions: Sendable {
         self.retryOnLimit = retryOnLimit
         self.onContractMismatch = onContractMismatch
         self.transport = transport
-        sleep = { seconds in try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000)) }
+        sleep = { @Sendable seconds in try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000)) }
     }
 }
 

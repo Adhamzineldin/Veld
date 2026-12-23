@@ -433,7 +433,7 @@ fn write_body(w: &mut CodeWriter, tree: &Tree<'_>, ep: &Endpoint, m: &Members, p
             call(w, 2, &format!("try await {CORE}.call"), &args, "");
         }
         Kind::Sse => {
-            let read = ty.map_or("Read.json".into(), |t| sendable_read(tree, t));
+            let read = ty.map_or("{ try Read.json($0) }".into(), |t| sendable_read(tree, t));
             args.insert(0, CORE.into());
             args.push(format!("read: {read}"));
             call(w, 2, "VeldStream", &args, "");
@@ -442,12 +442,7 @@ fn write_body(w: &mut CodeWriter, tree: &Tree<'_>, ep: &Endpoint, m: &Members, p
             let sent = ep.params.iter().find(|p| p.stream);
             let schema = sent.map_or(".json".into(), |p| schema_expr(tree, &p.ty, &p.constraints));
             let write = sent.map_or("NoMessages.write".into(), |p| {
-                let f = write_fn(tree, &p.ty, Form::Input);
-                if f.contains('(') {
-                    format!("{{ {f}($0) }}")
-                } else {
-                    f
-                }
+                format!("{{ {}($0) }}", write_fn(tree, &p.ty, Form::Input))
             });
             let read = ty.map_or("NoMessages.read".into(), |t| sendable_read(tree, t));
             args.insert(0, CORE.into());
@@ -459,12 +454,8 @@ fn write_body(w: &mut CodeWriter, tree: &Tree<'_>, ep: &Endpoint, m: &Members, p
     }
 }
 
-/// The reader as a `@Sendable` closure. A composed one is built inside it.
+/// The reader as a closure, which is `@Sendable` where one is wanted: to a compiler before Swift 6
+/// the name of a function alone is not.
 fn sendable_read(tree: &Tree<'_>, ty: &Type) -> String {
-    let read = read_fn(tree, ty, Form::Full);
-    if read.contains('(') {
-        format!("{{ try {read}($0) }}")
-    } else {
-        read
-    }
+    format!("{{ try {}($0) }}", read_fn(tree, ty, Form::Full))
 }
