@@ -199,7 +199,11 @@ private final class SocketLink: Sendable {
                 }
                 if isClosed { return socket.close() }
                 let sender = Task { await flush() }
-                defer { sender.cancel() }
+                // However reading ends: the server keeps a connection open that nobody closes.
+                defer {
+                    sender.cancel()
+                    socket.close()
+                }
                 let (code, isHealthy) = try await read(socket)
                 if code == 1000 || code == 1005 { return end(nil) }
                 if isHealthy || Date().timeIntervalSince(opened) >= reconnect?.maxDelay ?? 0 { failures = 0 }

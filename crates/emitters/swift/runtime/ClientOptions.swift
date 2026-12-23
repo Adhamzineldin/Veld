@@ -35,7 +35,8 @@ public struct ClientOptions: Sendable {
     public var validate = true
     /// Check rules before sending. They only stop a request while the server has the same rules.
     public var rules = true
-    /// The time limit of a call in seconds, in place of the one in the contract.
+    /// The time limit of a call in seconds, in place of the one in the contract, and the time a
+    /// stream or a WebSocket has to open.
     public var timeout: TimeInterval?
     /// Wait and send once more when the server answers `429` with a `retryAfter` that fits in the
     /// time limit of the call. Only for a `get` or an `@idempotent` endpoint with a `@limit`; with

@@ -158,7 +158,8 @@ final class ClientCore: Sendable {
             group.addTask(operation: body)
             group.addTask {
                 try await Task.sleep(nanoseconds: UInt64(max(0, milliseconds)) * 1_000_000)
-                throw VeldTransportError("\(endpoint.name) timed out after \(milliseconds) ms")
+                throw VeldTransportError(
+                    "\(endpoint.name) timed out after \(milliseconds) ms", cause: nil, isConnectionFailure: true)
             }
             defer { group.cancelAll() }
             guard let first = try await group.next() else { throw CancellationError() }
@@ -223,18 +224,26 @@ final class ClientCore: Sendable {
 
     // MARK: Streams
 
+    /// The time a stream or a WebSocket has to open. Once it is open it may be silent.
+    private var openLimit: TimeInterval { options.timeout ?? Self.defaultTimeout }
+
     /// Opens an event stream. An answer that is no success is thrown as its error.
     func openStream(
         _ endpoint: Endpoint, _ request: RequestParts, lastEventId: String?,
         onResponse: (@Sendable (VeldResponseInfo) -> Void)?
     ) async throws -> AsyncThrowingStream<Data, any Error> {
         let extra = lastEventId.map { ["Last-Event-ID": $0] } ?? [:]
-        let response = try await open(
-            endpoint, request, accept: "text/event-stream", idleTimeout: Self.streamIdleTimeout, extra: extra)
-        onResponse?(response.info)
+        let (response, body) = try await withLimit(openLimit, endpoint) {
+            let response = try await self.open(
+                endpoint, request, accept: "text/event-stream", idleTimeout: Self.streamIdleTimeout, extra: extra)
+            onResponse?(response.info)
+            var body = Data()
+            if !(200..<300).contains(response.info.status) {
+                for try await piece in response.body { body.append(piece) }
+            }
+            return (response, body)
+        }
         if (200..<300).contains(response.info.status) { return response.body }
-        var body = Data()
-        for try await piece in response.body { body.append(piece) }
         let text = String(decoding: body, as: UTF8.self)
         guard let json = try? Json.parse(text) else {
             throw VeldHttpError(status: response.info.status, body: text)
@@ -262,7 +271,7 @@ final class ClientCore: Sendable {
             method: "GET", url: try url(endpoint, request, query: pairs, webSocket: true), headers: headers,
             idleTimeout: Self.streamIdleTimeout)
         do {
-            return try await options.transport.connect(request)
+            return try await withLimit(openLimit, endpoint) { try await self.options.transport.connect(request) }
         } catch {
             try Task.checkCancellation()
             throw VeldTransportError("\(endpoint.name): could not connect", cause: error, isConnectionFailure: true)

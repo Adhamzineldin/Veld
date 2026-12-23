@@ -2,7 +2,7 @@ import Contracts
 import Foundation
 
 /// Answers every request itself and keeps what it saw.
-private final class FakeTransport: VeldTransport {
+final class FakeTransport: VeldTransport {
     let requests = Box<[VeldRequest]>([])
     private let answer: @Sendable (Int) -> VeldResponse
 

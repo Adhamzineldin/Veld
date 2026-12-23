@@ -250,6 +250,11 @@ fn builds_requests() {
     run_checks("requests", &[]);
 }
 
+#[test]
+fn streams_and_sockets_give_their_connections_back() {
+    run_checks("cleanup", &[]);
+}
+
 /// One line of the program for a rule vector.
 #[derive(serde::Deserialize)]
 struct Line {

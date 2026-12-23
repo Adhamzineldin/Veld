@@ -70,7 +70,7 @@ public protocol VeldSocket: Sendable {
     func send(_ text: String) async throws
     /// Waits for the next event. After `closed` it is not called again.
     func receive() async throws -> VeldSocketEvent
-    /// Closes with the code 1000.
+    /// Closes with the code 1000. It may be called again, and after `closed`.
     func close()
 }
 

@@ -27,6 +27,7 @@ do {
     case "offline": try checkOffline(arguments[1])
     case "sse": try checkSse(arguments[1])
     case "requests": try await checkRequests()
+    case "cleanup": try await checkCleanup()
     default: throw Failure("unknown group \(group)")
     }
     print("\(group) ok (\(Tally.shared.count) checks)")
