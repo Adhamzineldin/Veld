@@ -1,0 +1,229 @@
+package dev.veld.runtime
+
+import java.io.Closeable
+import java.io.IOException
+import java.io.InputStreamReader
+import java.util.concurrent.RejectedExecutionException
+
+/** Options of a Server-Sent Events call. */
+public class StreamOptions @JvmOverloads constructor(
+    /** Resumes after this event: sent as `Last-Event-ID`. */
+    public val lastEventId: String? = null,
+    /** Reconnects when the connection breaks. Without it a broken connection is a [VeldTransportError]. */
+    public val reconnect: Reconnect? = null,
+    /** Called with the id of every event that has one. */
+    public val onEventId: ((String) -> Unit)? = null,
+    /** Headers to add to the request. */
+    public val headers: Map<String, String> = emptyMap(),
+    /** Ends the stream when it is cancelled. */
+    public val cancel: Cancel? = null,
+)
+
+/**
+ * The items of a Server-Sent Events endpoint. The connection opens when the first item is asked for.
+ * Read it with [collect] in a coroutine, or as an iterator on a thread that may wait; one reader at a
+ * time. A refused call and a final `error` event raise the typed error. Close it when you are done:
+ * that ends a read that waits on another thread.
+ */
+public class VeldStream<T : Any> internal constructor(
+    private val core: ClientCore,
+    private val options: ClientOptions,
+    private val ep: EndpointSpec<T>,
+    private val values: Map<String, Json?>,
+    private val stream: StreamOptions,
+) : Closeable, Iterator<T> {
+    private val cancel = Cancel()
+    private val unlink = stream.cancel?.onCancel(::close)
+    private val ready = ArrayDeque<SseMessage>()
+    private val buffer = CharArray(8192)
+    private var parser = SseParser()
+    private var response: TransportResponse? = null
+    private var reader: InputStreamReader? = null
+    private var failures = 0
+    private var ended = false
+
+    /** The id of the last event, to resume from it later. */
+    @Volatile
+    public var lastEventId: String? = stream.lastEventId
+        private set
+
+    /** Waits for the next item; `false` when the server ended the stream or it was closed. */
+    override fun hasNext(): Boolean {
+        while (ready.isEmpty() || cancel.isCancelled) {
+            if (ended || cancel.isCancelled) return false
+            try {
+                if (!fill()) finish()
+            } catch (e: IOException) {
+                release()
+                if (cancel.isCancelled) return false
+                retryOr(VeldTransportError("${ep.route}: the stream broke", e))
+            } catch (e: RuntimeException) {
+                finish()
+                if (cancel.isCancelled) return false
+                throw e
+            }
+        }
+        return true
+    }
+
+    override fun next(): T {
+        if (!hasNext()) throw NoSuchElementException("the stream has ended")
+        val message = ready.removeFirst()
+        message.id?.let {
+            lastEventId = it
+            stream.onEventId?.invoke(it)
+        }
+        val body = try {
+            Json.parse(message.data)
+        } catch (e: JsonParseException) {
+            finish()
+            throw VeldTransportError("${ep.route}: an event is not valid JSON", e)
+        }
+        if (message.event == "error") {
+            finish()
+            throw core.errorOf(ep, 0, body)
+        }
+        failures = 0
+        val answer = checkNotNull(ep.answer) { "a stream has an item type" }
+        return try {
+            Wire.decode(answer.schema, body, answer.codec::read) { "${ep.route}: an event does not match the contract" }
+        } catch (e: VeldTransportError) {
+            finish()
+            throw e
+        }
+    }
+
+    /** Hands every item to [block] until the stream ends. The waiting happens on the client's executor. */
+    public suspend fun collect(block: suspend (T) -> Unit) {
+        use {
+            while (true) block(nextOrNull() ?: return)
+        }
+    }
+
+    private suspend fun nextOrNull(): T? {
+        val pending = Pending<T?>()
+        try {
+            options.executor.execute { pending.complete(runCatching { if (hasNext()) next() else null }) }
+        } catch (e: RejectedExecutionException) {
+            pending.complete(Result.failure(VeldTransportError("${ep.route}: the executor refused the call", e)))
+        }
+        return pending.await()
+    }
+
+    /** Closes the connection. A read that waits on another thread ends as if the stream had. */
+    override fun close() {
+        unlink?.invoke()
+        cancel.cancel()
+    }
+
+    /** Reads until there is an event; `false` at the end of the body. */
+    private fun fill(): Boolean {
+        val from = reader ?: open()
+        while (ready.isEmpty()) {
+            val count = from.read(buffer)
+            if (count < 0) return false
+            ready.addAll(parser.push(String(buffer, 0, count)))
+        }
+        return true
+    }
+
+    private fun open(): InputStreamReader {
+        val extra = lastEventId?.let { mapOf("last-event-id" to it) }.orEmpty()
+        val timeout = options.timeoutMillis ?: ClientCore.DEFAULT_TIMEOUT
+        val request = core.request(ep, values, stream.headers, timeout, cancel, streaming = true, extra = extra)
+        val opened = options.transport.execute(request)
+        response = opened
+        core.observe(opened, null)
+        if (opened.status !in 200..299) {
+            val text = opened.body.readBytes().toString(Charsets.UTF_8)
+            throw core.errorOf(ep, opened.status, problem(opened.status, text))
+        }
+        parser = SseParser()
+        return InputStreamReader(opened.body, Charsets.UTF_8).also { reader = it }
+    }
+
+    private fun problem(status: Int, text: String): Json? = try {
+        if (text.isBlank()) null else Json.parse(text)
+    } catch (e: JsonParseException) {
+        throw VeldTransportError("${ep.route}: response body is not valid JSON (HTTP $status)", e)
+    }
+
+    /** Waits before the next attempt, or raises [error] when there is none. */
+    private fun retryOr(error: VeldTransportError) {
+        val policy = stream.reconnect
+        if (policy == null || failures >= policy.retries) {
+            finish()
+            throw error
+        }
+        cancel.sleep(policy.delay(failures))
+        failures++
+    }
+
+    private fun release() {
+        val open = response
+        response = null
+        reader = null
+        try {
+            open?.close()
+        } catch (_: IOException) {
+            // The connection is gone, which is what closing it is for.
+        }
+    }
+
+    private fun finish() {
+        ended = true
+        ready.clear()
+        release()
+        unlink?.invoke()
+    }
+}
+
+/** One event of a stream. [id] is the last id seen, if any. */
+internal data class SseMessage(val event: String, val data: String, val id: String?)
+
+/** Reads a `text/event-stream` body (WHATWG HTML section 9.2) from chunks that end anywhere. */
+internal class SseParser {
+    private val pending = StringBuilder()
+    private val data = ArrayList<String>()
+    private var event = ""
+    private var id: String? = null
+    private var started = false
+
+    /** Takes [chunk] and returns the events it completed. */
+    fun push(chunk: String): List<SseMessage> {
+        pending.append(chunk)
+        if (!started && pending.isNotEmpty()) {
+            started = true
+            if (pending[0] == '\ufeff') pending.deleteCharAt(0)
+        }
+        val out = ArrayList<SseMessage>()
+        var start = 0
+        while (true) {
+            var end = start
+            while (end < pending.length && pending[end] != '\n' && pending[end] != '\r') end++
+            // A CR at the very end may be the first half of CRLF: wait for the next chunk.
+            if (end >= pending.length || (pending[end] == '\r' && end + 1 >= pending.length)) break
+            line(pending.substring(start, end))?.let(out::add)
+            start = end + if (pending[end] == '\r' && pending[end + 1] == '\n') 2 else 1
+        }
+        pending.delete(0, start)
+        return out
+    }
+
+    private fun line(line: String): SseMessage? {
+        if (line.isEmpty()) {
+            val done = if (data.isEmpty()) null else SseMessage(event.ifEmpty { "message" }, data.joinToString("\n"), id)
+            data.clear()
+            event = ""
+            return done
+        }
+        val field = line.substringBefore(':')
+        val value = line.substringAfter(':', "").removePrefix(" ")
+        when (field) {
+            "data" -> data.add(value)
+            "event" -> event = value
+            "id" -> if ('\u0000' !in value) id = value
+        }
+        return null
+    }
+}
