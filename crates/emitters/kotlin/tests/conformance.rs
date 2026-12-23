@@ -1,7 +1,7 @@
 //! The shared checks every generator must pass: capability coverage, signatures, determinism.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use veld_codegen::{DynGenerator, GenRequest, Role};
+use veld_codegen::{DynGenerator, GenRequest};
 use veld_emit_conformance::{FIXTURES, check_generator, check_signatures, compile};
 use veld_emit_kotlin::Kotlin;
 
