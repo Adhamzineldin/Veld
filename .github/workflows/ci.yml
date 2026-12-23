@@ -70,7 +70,8 @@ jobs:
       # The registry e2e needs Go and the PostgreSQL server binaries; the `registry` job runs it on
       # Linux with both installed, so the macOS and Windows runners leave it to that job.
       - name: Test (the toolchain tests must run, not skip)
-        run: cargo test --workspace ${{ runner.os != 'Linux' && '-- --skip _against_the_real_registry' || '' }}
+        # The Kotlin and Swift generators have jobs of their own, with their compilers.
+        run: cargo test --workspace --exclude veld-emit-kotlin --exclude veld-emit-swift ${{ runner.os != 'Linux' && '-- --skip _against_the_real_registry' || '' }}
         env:
           VELD_REQUIRE_TOOLCHAINS: "1"
           VELD_REQUIRE_SOLVER: ${{ runner.os == 'Linux' && '1' || '' }}
@@ -132,6 +133,60 @@ jobs:
         env:
           VELD_REQUIRE_TOOLCHAINS: "1"
           VELD_JAVA_RELEASES: "17"
+
+  kotlin:
+    name: generated Kotlin compiles and runs
+    runs-on: ubuntu-latest
+    env:
+      KOTLIN_VERSION: "2.5.0"
+      KOTLIN_SHA256: eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install the pinned Kotlin compiler
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/kotlinc.zip" "https://github.com/JetBrains/kotlin/releases/download/v$KOTLIN_VERSION/kotlin-compiler-$KOTLIN_VERSION.zip"
+          echo "$KOTLIN_SHA256  $RUNNER_TEMP/kotlinc.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/kotlinc.zip" -d "$RUNNER_TEMP/kotlin"
+          echo "VELD_KOTLINC=$RUNNER_TEMP/kotlin/kotlinc" >> "$GITHUB_ENV"
+      - name: Install the pinned TypeScript toolchain
+        run: npm ci --prefix tests/toolchain/ts
+      - name: Test
+        run: cargo test -p veld-emit-kotlin
+        env:
+          VELD_REQUIRE_TOOLCHAINS: "1"
+
+  swift:
+    name: generated Swift builds and runs (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Apple's own Foundation, and the open one of the other platforms.
+        os: [macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install the pinned TypeScript toolchain
+        run: npm ci --prefix tests/toolchain/ts
+      - name: Swift version of the runner
+        run: swift --version
+      - name: Test
+        run: cargo test -p veld-emit-swift
+        env:
+          VELD_REQUIRE_TOOLCHAINS: "1"
 
   determinism:
     name: determinism (${{ matrix.os }})
