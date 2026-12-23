@@ -3,8 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use lsp_types::{CompletionItem, CompletionItemKind, InsertTextFormat, Position, Range, TextEdit};
+use lsp_types::{CompletionItem, CompletionItemKind, InsertTextFormat, Range, TextEdit};
 use veld_compiler::FileId;
+use veld_compiler::fixes::import_edit;
 use veld_compiler::index::{DeclEntry, Index};
 use veld_compiler::language::{self, ArgShape, Target};
 use veld_compiler::semantic::DKind;
@@ -624,29 +625,10 @@ impl ImportContext {
         };
         let text = ix.sources.text(file).unwrap_or("");
         let lines = crate::text::LineIndex::new(text);
-        let at = |off: u32| Range::new(lines.position(off as usize), lines.position(off as usize));
-        let same_module = f.ast.uses.iter().find(|u| {
-            let pkg = u.package.as_ref().map_or(own, |p| p.name.as_str());
-            pkg == d.package && u.module_path() == d.module && !u.imports.is_empty()
-        });
-        if let Some(u) = same_module
-            && let Some(last) = u.imports.last()
-        {
-            return TextEdit::new(at(last.span.end), format!(", {}", d.name));
-        }
-        let pkg = if d.package == own {
-            String::new()
-        } else {
-            format!("{}:", d.package)
-        };
-        let line = format!("use {pkg}{}.{{{}}}", d.module, d.name);
-        match f.ast.uses.last() {
-            Some(u) => TextEdit::new(at(u.span.end), format!("\n{line}")),
-            None => TextEdit::new(
-                Range::new(Position::new(0, 0), Position::new(0, 0)),
-                format!("{line}\n\n"),
-            ),
-        }
+        let package = (d.package != own).then_some(d.package.as_str());
+        let edit = import_edit(file, &f.ast.uses, package, &d.module, &d.name);
+        let at = lines.range(edit.span.start as usize, edit.span.end as usize);
+        TextEdit::new(at, edit.new_text)
     }
 }
 
@@ -654,6 +636,7 @@ impl ImportContext {
 mod tests {
     use super::*;
     use crate::workspace::Workspace;
+    use lsp_types::Position;
     use std::fs;
 
     const TOML: &str = "[workspace]\nname = \"p\"\nmembers = [\"iam\", \"app\"]\n";

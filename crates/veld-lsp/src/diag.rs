@@ -55,7 +55,7 @@ fn plain(msg: &str, severity: DiagnosticSeverity, code: Option<&str>) -> Diagnos
     }
 }
 
-fn convert(a: &Analysis, d: &veld_compiler::Diagnostic) -> Option<Diagnostic> {
+pub(crate) fn convert(a: &Analysis, d: &veld_compiler::Diagnostic) -> Option<Diagnostic> {
     let range = match a.meta(d.primary.file) {
         Some(m) => m
             .lines

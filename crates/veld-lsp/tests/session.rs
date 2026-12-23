@@ -392,3 +392,32 @@ fn hover_shows_the_full_path_with_the_project_and_service_prefix() {
     );
     c.shutdown();
 }
+
+#[test]
+fn quick_fixes_are_the_compilers_fix_its() {
+    let tmp = project();
+    let mut c = Client::start(tmp.path());
+    let uri = uri(&tmp.path().join("app/extra.veld"));
+    let text = "use iam:users.{Role, User}\n\nmodel Extra {\n  who: Usr\n  role: Role\n}\n";
+    c.open(&uri, text);
+    let actions = |c: &mut Client, line: u32, only: Value| {
+        c.request(
+            "textDocument/codeAction",
+            json!({"textDocument": {"uri": uri},
+                   "range": {"start": {"line": line, "character": 8}, "end": {"line": line, "character": 8}},
+                   "context": {"diagnostics": [], "only": only}}),
+        )
+    };
+    let found = actions(&mut c, 3, json!(["quickfix"]));
+    let first = &found[0];
+    assert_eq!(first["title"], "replace `Usr` with `User`");
+    assert_eq!(first["kind"], "quickfix");
+    assert_eq!(first["diagnostics"][0]["code"], "E0205");
+    let edit = &first["edit"]["changes"][&uri][0];
+    assert_eq!(edit["newText"], "User");
+    assert_eq!(edit["range"]["start"], json!({"line": 3, "character": 7}));
+    // Another line, or another kind of action, has none.
+    assert_eq!(actions(&mut c, 4, Value::Null), json!([]));
+    assert_eq!(actions(&mut c, 3, json!(["refactor"])), json!([]));
+    c.shutdown();
+}

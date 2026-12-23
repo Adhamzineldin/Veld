@@ -10,20 +10,21 @@ use lsp_types::notification::{
     DidSaveTextDocument, Exit, Notification as _, PublishDiagnostics,
 };
 use lsp_types::{
-    CompletionOptions, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DocumentSymbolResponse, GotoDefinitionResponse, Hover,
-    HoverContents, HoverProviderCapability, InitializeParams, MarkupContent, MarkupKind, OneOf,
-    PrepareRenameResponse, PublishDiagnosticsParams, RenameOptions, SemanticTokens,
-    SemanticTokensFullOptions, SemanticTokensOptions, SemanticTokensResult,
-    SemanticTokensServerCapabilities, ServerCapabilities, TextDocumentPositionParams,
-    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Uri,
+    CodeActionKind, CodeActionOptions, CodeActionProviderCapability, CompletionOptions,
+    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    DocumentSymbolResponse, GotoDefinitionResponse, Hover, HoverContents, HoverProviderCapability,
+    InitializeParams, MarkupContent, MarkupKind, OneOf, PrepareRenameResponse,
+    PublishDiagnosticsParams, RenameOptions, SemanticTokens, SemanticTokensFullOptions,
+    SemanticTokensOptions, SemanticTokensResult, SemanticTokensServerCapabilities,
+    ServerCapabilities, TextDocumentPositionParams, TextDocumentSyncCapability,
+    TextDocumentSyncKind, TextDocumentSyncOptions, Uri,
 };
 use serde::de::DeserializeOwned;
 use veld_compiler::FileId;
 
 use crate::uri::uri_to_path;
 use crate::workspace::{Analysis, Workspace};
-use crate::{complete, diag, hover, nav, outline};
+use crate::{actions, complete, diag, hover, nav, outline};
 
 /// Errors that end the server.
 #[derive(Debug, thiserror::Error)]
@@ -56,6 +57,10 @@ pub fn capabilities() -> ServerCapabilities {
         references_provider: Some(OneOf::Left(true)),
         document_symbol_provider: Some(OneOf::Left(true)),
         document_formatting_provider: Some(OneOf::Left(true)),
+        code_action_provider: Some(CodeActionProviderCapability::Options(CodeActionOptions {
+            code_action_kinds: Some(vec![CodeActionKind::QUICKFIX]),
+            ..CodeActionOptions::default()
+        })),
         rename_provider: Some(OneOf::Right(RenameOptions {
             prepare_provider: Some(true),
             work_done_progress_options: lsp_types::WorkDoneProgressOptions::default(),
@@ -286,6 +291,7 @@ impl<'c> Server<'c> {
             "textDocument/semanticTokens/full" => self.with_document(req, Self::tokens),
             "textDocument/prepareRename" => self.with_position(req, Self::prepare_rename),
             "textDocument/rename" => self.rename(req),
+            "textDocument/codeAction" => self.code_actions(req),
             other => Err((REQUEST_FAILED, format!("unsupported request `{other}`"))),
         };
         let response = match reply {
@@ -365,6 +371,23 @@ impl<'c> Server<'c> {
             to_u32(offset),
             p.context.include_declaration,
         ))
+    }
+
+    fn code_actions(&self, req: Request) -> Reply {
+        let p: lsp_types::CodeActionParams = params(req.params)?;
+        let Some((a, file)) = self.locate(&p.text_document.uri) else {
+            return Ok(serde_json::Value::Null);
+        };
+        let wanted = p.context.only.is_none_or(|kinds| {
+            // An empty kind asks for everything.
+            kinds
+                .iter()
+                .any(|k| k.as_str().is_empty() || *k == CodeActionKind::QUICKFIX)
+        });
+        if !wanted {
+            return json(Vec::<lsp_types::CodeActionOrCommand>::new());
+        }
+        json(actions::quick_fixes(a, file, p.range))
     }
 
     fn completion(&self, a: &Analysis, file: FileId, offset: usize) -> Reply {

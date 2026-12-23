@@ -7,6 +7,7 @@
 // ordering and hashing never change, and lsp-types itself uses it as a map key.
 #![allow(clippy::mutable_key_type)]
 
+pub mod actions;
 mod annot;
 pub mod complete;
 mod complete_events;
