@@ -70,9 +70,11 @@ pub fn run(ui: &Ui, config: Option<&Path>, opts: &Options) -> Result<Exit> {
         if first {
             print_header(ui, &file, project.as_ref().ok(), &watched);
         }
-        run_once(ui, project, opts, !first);
-        first = false;
+        // Watching starts before the files are read, so a file saved during the run is seen
+        // after it. The config was read above, to know what to watch; it is read again.
         let (_watcher, rx) = watch(&watched)?;
+        run_once(ui, pipeline::load_project(Some(&file)), opts, !first);
+        first = false;
         ui.info(&status_line(ui, "watching for changes", Style::Cyan));
         let changed = wait_for_change(&rx, &watched.outs, opts.debounce)?;
         let shown: Vec<String> = changed.iter().map(|p| relative(&watched.base, p)).collect();
@@ -245,6 +247,10 @@ fn wait_for_change(
 /// Adds the relevant paths of `event`; true if there were any.
 fn collect(event: &notify::Result<Event>, outs: &[PathBuf], into: &mut BTreeSet<PathBuf>) -> bool {
     let Ok(e) = event else { return false };
+    // Some systems report reads too, and the run itself reads every contract.
+    if e.kind.is_access() {
+        return false;
+    }
     let before = into.len();
     let mut any = false;
     for p in e.paths.iter().filter(|p| path_matters(p, outs)) {
@@ -295,6 +301,15 @@ mod tests {
             files,
             [PathBuf::from("/p/a.veld"), PathBuf::from("/p/b.veld")]
         );
+    }
+
+    #[test]
+    fn reading_a_contract_is_not_a_change() {
+        use notify::event::{AccessKind, EventKind};
+        let mut files = BTreeSet::new();
+        let read = Event::new(EventKind::Access(AccessKind::Any)).add_path("/p/a.veld".into());
+        assert!(!collect(&Ok(read), &[], &mut files));
+        assert!(files.is_empty());
     }
 
     #[test]

@@ -35,6 +35,7 @@ Restores the v1 features that 2.0.0-beta.1 dropped and the owner kept (see [`doc
 
 ### Fixed
 
+- `veld watch` missed a file that was saved while it was regenerating.
 - `veld diff --against <ref>` reported every path as changed in a workspace with a route `prefix`.
 - **`same()` no longer compares by data alone.** The TypeScript `same(a, b)` fell back to canonical bytes for ordinary values, so two different models with identical fields compared equal, against `spec/ir.md` 5.4. Values now carry their declaration signature in non-enumerable symbols (client decode, server binding, `Model.of`); `same` needs it on both sides and throws a `TypeError` naming the fix when one is missing. `Model.same(a, b)` still accepts plain objects. The Java `Veld.same` compares lists and maps element by element and never equals a value without a signature.
 - The language server shows the full route (project and service prefix) in hover.

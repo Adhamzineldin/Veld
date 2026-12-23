@@ -143,3 +143,38 @@ fn generate_watch_regenerates_and_does_not_block_on_breaking_changes() {
     assert!(any_file_contains(&dir.join("generated"), "who"));
     guard.kill_tree();
 }
+
+/// An edit saved while a run is going on is not lost: the watch was already listening.
+#[test]
+fn an_edit_during_a_run_is_picked_up_after_it() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path();
+    veld(dir)
+        .args(["init", "--name", "demo", "--client", "none"])
+        .assert()
+        .success();
+    // The hook runs at the end of every generation, after the contracts were read.
+    let contract = dir.join("contracts/hello.veld");
+    let original = fs::read_to_string(&contract).unwrap();
+    let edited = original.replace("message: string", "message: string\n  shoutedAt: string");
+    write(dir, "edited.txt", &edited);
+    let copy = if cfg!(windows) {
+        "copy /y edited.txt contracts\\\\hello.veld"
+    } else {
+        "cp edited.txt contracts/hello.veld"
+    };
+    let config = fs::read_to_string(dir.join("veld.toml")).unwrap();
+    let hooks = format!("{config}\n[hooks]\npost-generate = \"{copy}\"\n");
+    fs::write(dir.join("veld.toml"), hooks).unwrap();
+
+    let log_dir = tempdir().unwrap();
+    let log = log_dir.path().join("watch.log");
+    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin("veld"));
+    cmd.current_dir(dir)
+        .env("NO_COLOR", "1")
+        .args(["watch", "--debounce", "100"]);
+    let mut guard = ProcessTree::spawn_logged(&mut cmd, &log).unwrap();
+    wait_until("the second run", &log, |t| t.contains("regenerated in"));
+    assert!(any_file_contains(&dir.join("generated"), "shoutedAt"));
+    guard.kill_tree();
+}
