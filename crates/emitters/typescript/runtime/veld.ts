@@ -5672,7 +5672,7 @@ function requestIssues(ep: EndpointSpec, req: Record<string, unknown>): Issue[] 
     if (v === undefined) {
       if (!p.o) push(out, paramLoc(p), 'required', 'is required');
     } else {
-      out.push(...validate(p.t, v, paramLoc(p)));
+      out.push(...validate(p.t, v, paramLoc(p), { request: true }));
     }
   }
   return out;
