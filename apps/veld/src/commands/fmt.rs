@@ -10,7 +10,7 @@ use crate::cli::FmtArgs;
 use crate::error::{Exit, user};
 use crate::fsutil;
 use crate::pipeline;
-use crate::ui::Ui;
+use crate::ui::{FileNames, Ui};
 
 pub fn run(ui: &Ui, config: Option<&Path>, args: &FmtArgs) -> Result<Exit> {
     ui.header("fmt", "");
@@ -56,7 +56,7 @@ fn format_file(ui: &Ui, file: &Path, check: bool) -> Result<Outcome> {
             let mut sources = SourceMap::default();
             sources.add(pipeline::display_path(file), text);
             for d in &diags {
-                ui.diagnostic(&sources.render(d));
+                ui.compiler(&FileNames::default(), &sources, d);
             }
             // A file without an error is refused for one reason only: a doc comment that is
             // attached to nothing (`W0001`), which printing from the tree would drop.

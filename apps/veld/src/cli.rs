@@ -29,8 +29,70 @@ pub struct Cli {
     #[arg(short, long, global = true, action = clap::ArgAction::Count)]
     pub verbose: u8,
 
+    /// How to print the result: `json` is one document for tools and agents (`spec/agent-cli.md`),
+    /// `markdown` is for `diff` only
+    #[arg(
+        long,
+        global = true,
+        value_name = "FORMAT",
+        default_value = "text",
+        hide_default_value = true
+    )]
+    pub format: OutputFormat,
+
     #[command(subcommand)]
     pub command: Command,
+}
+
+/// The value of the global `--format`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+pub enum OutputFormat {
+    #[default]
+    Text,
+    Json,
+    Markdown,
+}
+
+impl Command {
+    /// The word of the command, as the JSON document names it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::Init(_) => "init",
+            Command::Check(_) => "check",
+            Command::Generate(_) => "generate",
+            Command::Watch(_) => "watch",
+            Command::Clean(_) => "clean",
+            Command::Setup(_) => "setup",
+            Command::Doctor => "doctor",
+            Command::Fmt(_) => "fmt",
+            Command::Diff(_) => "diff",
+            Command::Impact(_) => "impact",
+            Command::Context(_) => "context",
+            Command::Guard(_) => "guard",
+            Command::Test(_) => "test",
+            Command::Export(_) => "export",
+            Command::Plugin(_) => "plugin",
+            Command::Debug(_) => "debug",
+            Command::Lsp => "lsp",
+            Command::Completions { .. } => "completions",
+            Command::Add(_) => "add",
+            Command::Install(_) => "install",
+            Command::Publish(_) => "publish",
+            Command::Login(_) => "login",
+            Command::Logout(_) => "logout",
+            Command::Registry(_) => "registry",
+        }
+    }
+
+    /// True for a command that runs until it is stopped or speaks a protocol of its own.
+    pub fn is_endless(&self) -> bool {
+        let watches = matches!(self, Command::Generate(args) if args.watch);
+        watches
+            || matches!(
+                self,
+                Command::Watch(_) | Command::Lsp | Command::Completions { .. }
+            )
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -55,6 +117,12 @@ pub enum Command {
     Fmt(FmtArgs),
     /// Show breaking and non-breaking contract changes
     Diff(DiffArgs),
+    /// List what a contract change touches: consumers here and in the registry, generated files
+    Impact(ImpactArgs),
+    /// Print a compact summary of the contracts, sized for an AI agent's context
+    Context(ContextArgs),
+    /// Reject edits to generated files (for a pre-commit or agent hook)
+    Guard(GuardArgs),
     /// Run the `example` blocks of the contracts, offline or against a live test handler
     Test(TestArgs),
     /// Export OpenAPI, the rule book, OpenSLO or the compiled IR
@@ -379,6 +447,37 @@ pub struct DiffArgs {
     pub strict: bool,
     #[command(flatten)]
     pub prove: ProveArgs,
+}
+
+/// `veld impact`.
+#[derive(Debug, Args)]
+pub struct ImpactArgs {
+    /// Compare with the contracts at this git ref (read with `git show`, nothing is checked out)
+    #[arg(long, value_name = "REF", default_value = "HEAD")]
+    pub against: String,
+    /// Do not ask the registry who depends on the published packages
+    #[arg(long)]
+    pub offline: bool,
+    #[command(flatten)]
+    pub registry: RegistryOpts,
+}
+
+/// `veld context`.
+#[derive(Debug, Args)]
+pub struct ContextArgs {
+    #[command(flatten)]
+    pub select: SelectArgs,
+}
+
+/// `veld guard`.
+#[derive(Debug, Args)]
+pub struct GuardArgs {
+    /// Files about to be edited: each one that Veld generated is rejected. Without paths, every
+    /// generated file that was edited or deleted since the last generate is reported
+    pub paths: Vec<PathBuf>,
+    /// Check what is staged in git instead of the working tree (for a pre-commit hook)
+    #[arg(long, conflicts_with = "paths")]
+    pub staged: bool,
 }
 
 /// `veld test`.

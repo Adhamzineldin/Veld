@@ -4,11 +4,15 @@
 
 pub mod prompt;
 pub mod render;
+pub mod report;
 pub mod spinner;
 pub mod theme;
 
 use std::io::IsTerminal;
 
+use veld_compiler::{Diagnostic, SourceMap};
+
+pub use report::{FileNames, Finding, Report};
 pub use theme::{Style, Theme};
 
 /// Output settings resolved once from the global flags and the environment.
@@ -21,6 +25,8 @@ pub struct Ui {
     color_err: bool,
     unicode: bool,
     animate: bool,
+    /// Where everything goes with `--format json`; text output is off then.
+    json: Option<&'static Report>,
 }
 
 impl Ui {
@@ -39,6 +45,29 @@ impl Ui {
             color_err: allowed && err_tty,
             unicode: theme::detect_unicode(),
             animate: err_tty && !quiet,
+            json: None,
+        }
+    }
+
+    /// Collects the output into `report` instead of printing it (`--format json`).
+    #[must_use]
+    pub fn with_json(self, report: &'static Report) -> Self {
+        Ui {
+            animate: false,
+            json: Some(report),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn is_json(&self) -> bool {
+        self.json.is_some()
+    }
+
+    /// The `result` of the JSON document; nothing in text mode.
+    pub fn result(&self, value: impl FnOnce() -> serde_json::Value) {
+        if let Some(r) = self.json {
+            r.result(value());
         }
     }
 
@@ -51,6 +80,7 @@ impl Ui {
             color_err: false,
             unicode: true,
             animate: false,
+            json: None,
         }
     }
 
@@ -63,6 +93,7 @@ impl Ui {
             color_err: true,
             unicode: true,
             animate: false,
+            json: None,
         }
     }
 
@@ -84,8 +115,9 @@ impl Ui {
 
     /// Whether prompts may be shown: a real terminal on stdin, stdout and stderr.
     #[must_use]
-    pub fn interactive() -> bool {
-        std::io::stdin().is_terminal()
+    pub fn interactive(&self) -> bool {
+        !self.is_json()
+            && std::io::stdin().is_terminal()
             && std::io::stdout().is_terminal()
             && std::io::stderr().is_terminal()
     }
@@ -102,7 +134,7 @@ impl Ui {
 
     /// A normal line on stdout, suppressed by `--quiet`.
     pub fn info(&self, line: &str) {
-        if !self.quiet {
+        if !self.quiet && !self.is_json() {
             println!("{line}");
         }
     }
@@ -114,7 +146,26 @@ impl Ui {
 
     /// A line on stdout that `--quiet` does not hide (command results such as IR dumps).
     pub fn data(&self, line: &str) {
-        println!("{line}");
+        match self.json {
+            Some(r) => r.output(line),
+            None => println!("{line}"),
+        }
+    }
+
+    /// Text on stdout exactly as it is: a document, a diff.
+    pub fn raw(&self, text: &str) {
+        match self.json {
+            Some(r) => r.output(text),
+            None => print!("{text}"),
+        }
+    }
+
+    /// A closing or explaining line on stderr for people; not part of the JSON document, which
+    /// says the same with its exit code, messages and result.
+    pub fn aside(&self, line: &str) {
+        if !self.is_json() {
+            eprintln!("{line}");
+        }
     }
 
     /// The short coloured header of a command: `veld 2.0 · generate  detail`.
@@ -134,18 +185,23 @@ impl Ui {
 
     /// A line on stderr, never suppressed.
     pub fn error(&self, msg: &str) {
-        eprintln!("{} {msg}", self.err_styled(Style::Red, "error:"));
+        match self.json {
+            Some(r) => r.message("error", msg),
+            None => eprintln!("{} {msg}", self.err_styled(Style::Red, "error:")),
+        }
     }
 
     pub fn warn(&self, msg: &str) {
-        if !self.quiet {
-            eprintln!("{} {msg}", self.err_styled(Style::Yellow, "warning:"));
+        match self.json {
+            Some(r) => r.message("warning", msg),
+            None if self.quiet => {}
+            None => eprintln!("{} {msg}", self.err_styled(Style::Yellow, "warning:")),
         }
     }
 
     /// A `-v` line on stderr (level 1: phases and timings, level 2: plan entries).
     pub fn debug(&self, level: u8, msg: &str) {
-        if self.verbose >= level {
+        if self.verbose >= level && !self.is_json() {
             eprintln!("{}", self.err_styled(Style::Dim, &format!("  · {msg}")));
         }
     }
@@ -161,9 +217,25 @@ impl Ui {
     }
 
     /// Prints a rendered compiler diagnostic block to stderr with the severity word coloured.
-    pub fn diagnostic(&self, rendered: &str) {
+    fn diagnostic(&self, rendered: &str) {
         eprint!("{}", self.colorize_diagnostic(rendered));
         eprintln!();
+    }
+
+    /// Reports a compiler diagnostic.
+    pub fn compiler(&self, names: &FileNames, sources: &SourceMap, d: &Diagnostic) {
+        match self.json {
+            Some(r) => r.diagnostic(report::diagnostic_json(names, sources, d)),
+            None => self.diagnostic(&sources.render(d)),
+        }
+    }
+
+    /// Reports a finding of lint, the examples or `--prove`.
+    pub fn finding(&self, names: &FileNames, f: &Finding) {
+        match self.json {
+            Some(r) => r.diagnostic(f.json(names)),
+            None => self.diagnostic(&f.render()),
+        }
     }
 
     pub fn colorize_diagnostic(&self, rendered: &str) -> String {

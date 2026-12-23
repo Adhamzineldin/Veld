@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::Result;
+use serde_json::{Value, json};
 use veld_codegen::FileSet;
 use veld_project::config::{EmitterRef, Selection, TargetSpec};
 use veld_project::output::{self, PlanAction, WriteOptions};
@@ -13,9 +14,9 @@ use crate::cli::GenerateArgs;
 use crate::error::{Exit, user};
 use crate::pipeline::{self, Compiled, Written};
 use crate::selection;
-use crate::ui::Ui;
 use crate::ui::prompt::{self, Clack, Prompter};
 use crate::ui::render::{self, TargetSummary};
+use crate::ui::{FileNames, Ui};
 
 pub fn run(ui: &Ui, config: Option<&Path>, args: &GenerateArgs) -> Result<Exit> {
     if args.diff && !args.read_only() {
@@ -54,7 +55,7 @@ pub fn generate(
         }
     };
     if args.check {
-        return check_stale(ui, &outputs, args.diff);
+        return check_stale(ui, &FileNames::of(&done.project), &outputs, args.diff);
     }
     write_and_finish(ui, &done, &targets, &outputs, args, (started, &selection))
 }
@@ -113,14 +114,18 @@ fn breaking_gate(ui: &Ui, done: &Compiled, args: &GenerateArgs) -> Result<Option
     if !gate.has_breaking() {
         return Ok(None);
     }
-    eprint!("{}", gate.report());
+    if ui.is_json() {
+        ui.warn(gate.report().trim_end());
+    } else {
+        eprint!("{}", gate.report());
+    }
     if args.read_only() {
         return Ok(None);
     }
     let policy = GatePolicy {
         strict: args.strict,
         accept_breaking: args.accept_breaking,
-        interactive: Ui::interactive(),
+        interactive: ui.interactive(),
     };
     match gate.decide(policy) {
         GateDecision::Proceed => Ok(None),
@@ -139,13 +144,10 @@ fn breaking_gate(ui: &Ui, done: &Compiled, args: &GenerateArgs) -> Result<Option
             ui.error(&format!(
                 "{what} since the last generate; nothing was written"
             ));
-            eprintln!(
-                "{}",
-                render::hint(
-                    &ui.theme_err(),
-                    "pass --accept-breaking to continue, or revert the change"
-                )
-            );
+            ui.aside(&render::hint(
+                &ui.theme_err(),
+                "pass --accept-breaking to continue, or revert the change",
+            ));
             Ok(Some(Exit::User))
         }
     }
@@ -166,12 +168,35 @@ fn action_word(a: PlanAction) -> &'static str {
     }
 }
 
+/// One target of the `result` of the JSON document (`spec/agent-cli.md` section 4).
+fn target_json(names: &FileNames, name: &str, out: &Path, plan: &output::Plan) -> Value {
+    let [created, updated, deleted, unchanged] = pipeline::tally(plan);
+    let stale: Vec<Value> = plan
+        .stale_entries()
+        .iter()
+        .map(|e| json!({ "action": action_word(e.action), "path": e.path }))
+        .collect();
+    json!({
+        "name": name,
+        "out": names.path(out),
+        "created": created,
+        "updated": updated,
+        "deleted": deleted,
+        "unchanged": unchanged,
+        "conflicts": plan.paths_with(PlanAction::Conflict),
+        "modified": plan.paths_with(PlanAction::Modified),
+        "stale": stale,
+    })
+}
+
 /// `generate --check`: writes nothing; exit 1 when any target's output on disk differs.
-fn check_stale(ui: &Ui, outputs: &Outputs<'_>, show_diff: bool) -> Result<Exit> {
+fn check_stale(ui: &Ui, names: &FileNames, outputs: &Outputs<'_>, show_diff: bool) -> Result<Exit> {
     let mut stale = 0;
+    let mut results = Vec::new();
     for (target, files) in outputs {
         let plan = output::check(&target.out, files)
             .map_err(|e| user(format!("target `{}`: {e}", target.name)))?;
+        results.push(target_json(names, &target.name, &target.out, &plan));
         if !plan.is_stale() {
             continue;
         }
@@ -184,29 +209,27 @@ fn check_stale(ui: &Ui, outputs: &Outputs<'_>, show_diff: bool) -> Result<Exit> 
         for e in plan.stale_entries() {
             ui.data(&format!("  {} {}", action_word(e.action), e.path));
             if show_diff {
-                print_diff(target, files, &e.path, e.action);
+                print_diff(ui, target, files, &e.path, e.action);
             }
         }
     }
+    ui.result(|| json!({ "dry_run": true, "targets": results }));
     if stale == 0 {
         ui.ok("generated output is up to date");
         return Ok(Exit::Ok);
     }
-    eprintln!(
-        "{}",
-        render::fail(
-            &ui.theme_err(),
-            &format!(
-                "{} out of date; run `veld generate`",
-                pipeline::plural(stale, "target")
-            )
-        )
-    );
+    ui.aside(&render::fail(
+        &ui.theme_err(),
+        &format!(
+            "{} out of date; run `veld generate`",
+            pipeline::plural(stale, "target")
+        ),
+    ));
     Ok(Exit::User)
 }
 
 /// The unified diff of one path of a plan, to stdout.
-fn print_diff(target: &TargetSpec, files: &FileSet, path: &str, action: PlanAction) {
+fn print_diff(ui: &Ui, target: &TargetSpec, files: &FileSet, path: &str, action: PlanAction) {
     if !matches!(
         action,
         PlanAction::Create | PlanAction::Update | PlanAction::Delete | PlanAction::Modified
@@ -216,10 +239,10 @@ fn print_diff(target: &TargetSpec, files: &FileSet, path: &str, action: PlanActi
     let old = std::fs::read(target.out.join(path)).unwrap_or_default();
     let new = files.get(path).unwrap_or_default();
     let (Ok(old), Ok(new)) = (std::str::from_utf8(&old), std::str::from_utf8(new)) else {
-        println!("Binary files a/{path} and b/{path} differ");
+        ui.data(&format!("Binary files a/{path} and b/{path} differ"));
         return;
     };
-    print!("{}", unified_diff(path, old, new));
+    ui.raw(&unified_diff(path, old, new));
 }
 
 /// A unified diff with three lines of context.
@@ -264,10 +287,18 @@ fn write_and_finish(
     if args.diff {
         for ((target, files), w) in outputs.iter().zip(&written) {
             for e in w.plan.stale_entries() {
-                print_diff(target, files, &e.path, e.action);
+                print_diff(ui, target, files, &e.path, e.action);
             }
         }
     }
+    let names = FileNames::of(&done.project);
+    ui.result(|| {
+        let targets: Vec<Value> = written
+            .iter()
+            .map(|w| target_json(&names, &w.name, &w.out, &w.plan))
+            .collect();
+        json!({ "dry_run": args.dry_run, "targets": targets })
+    });
     let clean = print_results(ui, &written, args.dry_run, started);
     if !clean {
         return Ok(Exit::User);
@@ -457,9 +488,9 @@ fn report_conflicts(ui: &Ui, w: &Written) {
             foreign.len()
         ));
         for path in &foreign {
-            eprintln!("  conflict: {path}");
+            ui.aside(&format!("  conflict: {path}"));
         }
-        eprintln!("  move them away, or re-run with --force to overwrite them");
+        ui.aside("  move them away, or re-run with --force to overwrite them");
     }
     if !edited.is_empty() {
         ui.error(&format!(
@@ -468,9 +499,9 @@ fn report_conflicts(ui: &Ui, w: &Written) {
             edited.len()
         ));
         for path in &edited {
-            eprintln!("  you edited generated file: {path}");
+            ui.aside(&format!("  you edited generated file: {path}"));
         }
-        eprintln!("  keep your edits elsewhere, or re-run with --force to overwrite them");
+        ui.aside("  keep your edits elsewhere, or re-run with --force to overwrite them");
     }
 }
 

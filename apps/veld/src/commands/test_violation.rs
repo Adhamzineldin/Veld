@@ -24,7 +24,7 @@ pub fn run(ui: &Ui, config: Option<&Path>, file: &Path) -> Result<Exit> {
     let found = from_violation(&done.ir, &event).map_err(|e| user(e.to_string()))?;
     ui.data(&found.block);
     for note in &found.notes {
-        eprintln!("note: {note}");
+        ui.aside(&format!("note: {note}"));
     }
     Ok(Exit::Ok)
 }

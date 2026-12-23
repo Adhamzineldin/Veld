@@ -6,8 +6,9 @@
 use std::path::Path;
 
 use anyhow::Result;
+use serde_json::{Value, json};
 use veld_ir::{Example, Ir};
-use veld_rules::{ExampleReport, Verdict};
+use veld_rules::{ExampleReport, Mismatch, Verdict};
 use veld_testing::{Live, LiveError};
 
 use super::{test_coverage, test_fuzz, test_violation};
@@ -15,7 +16,7 @@ use crate::cli::TestArgs;
 use crate::error::{Exit, user};
 use crate::pipeline;
 use crate::ui::render;
-use crate::ui::{Style, Ui};
+use crate::ui::{FileNames, Style, Ui};
 
 /// What running one example came to.
 enum Done {
@@ -72,11 +73,20 @@ pub fn run(ui: &Ui, config: Option<&Path>, args: &TestArgs) -> Result<Exit> {
         None => None,
     };
     let mut tally = Tally::default();
+    let mut results = Vec::new();
+    let shown = Shown::of(&done);
     for ex in &examples {
         let result = run_one(&done.ir, live.as_ref(), ex)?;
         print_result(ui, &ex.name, &result);
         tally.record(&result);
+        results.push(shown.example(ex, &result));
     }
+    ui.result(|| {
+        json!({
+            "passed": tally.passed, "skipped": tally.skipped, "failed": tally.failed,
+            "examples": results,
+        })
+    });
     let examples_exit = if examples.is_empty() {
         ui.info(no_examples);
         Exit::Ok
@@ -106,6 +116,42 @@ fn worst(a: Exit, b: Exit) -> Exit {
     match (a, b) {
         (Exit::Ok, Exit::Ok) => Exit::Ok,
         _ => Exit::User,
+    }
+}
+
+/// What an example's entry in the JSON document needs from the project.
+struct Shown<'a> {
+    ir: &'a Ir,
+    names: FileNames,
+}
+
+impl<'a> Shown<'a> {
+    fn of(done: &'a pipeline::Compiled) -> Shown<'a> {
+        Shown {
+            ir: &done.ir,
+            names: FileNames::of(&done.project),
+        }
+    }
+
+    fn example(&self, ex: &Example, done: &Done) -> Value {
+        let (status, detail) = match done {
+            Done::Skipped(why) => ("skipped", vec![why.clone()]),
+            Done::Broken(why) => ("failed", vec![why.clone()]),
+            Done::Report(r) => match &r.verdict {
+                Verdict::Passed => ("passed", Vec::new()),
+                Verdict::Skipped(why) => ("skipped", vec![why.clone()]),
+                Verdict::Failed(m) => ("failed", failure_lines(m)),
+            },
+        };
+        let package = &self.ir.package(ex.package).name;
+        json!({
+            "name": ex.name,
+            "status": status,
+            "ok": status != "failed",
+            "file": self.names.qualified(&format!("{package}/{}", ex.origin.file)),
+            "line": ex.origin.line,
+            "detail": detail,
+        })
     }
 }
 
@@ -171,12 +217,17 @@ fn print_verdict(ui: &Ui, name: &str, done: &Done) {
         Verdict::Passed => ui.info(&format!("{} {name}", ui.out_styled(Style::Green, "ok  "))),
         Verdict::Skipped(why) => skip_line(ui, name, why),
         Verdict::Failed(m) => {
-            let mut lines = vec![format!("expected: {}", m.expected)];
-            lines.push(format!("actual:   {}", m.actual));
-            lines.extend(m.differences.iter().map(ToString::to_string));
-            fail_lines(ui, name, &lines);
+            fail_lines(ui, name, &failure_lines(m));
         }
     }
+}
+
+/// What a failed example says: the expected and the actual outcome, then each difference.
+fn failure_lines(m: &Mismatch) -> Vec<String> {
+    let mut lines = vec![format!("expected: {}", m.expected)];
+    lines.push(format!("actual:   {}", m.actual));
+    lines.extend(m.differences.iter().map(ToString::to_string));
+    lines
 }
 
 fn skip_line(ui: &Ui, name: &str, why: &str) {
@@ -198,7 +249,7 @@ fn summarize(ui: &Ui, t: Tally) -> Exit {
     }
     if t.failed > 0 {
         parts.insert(0, format!("{} failed", t.failed));
-        eprintln!("{}", render::fail(&ui.theme_err(), &parts.join(", ")));
+        ui.aside(&render::fail(&ui.theme_err(), &parts.join(", ")));
         return Exit::User;
     }
     ui.info(&render::ok(&ui.theme_out(), &parts.join(", ")));

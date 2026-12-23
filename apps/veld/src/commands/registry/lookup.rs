@@ -28,7 +28,10 @@ pub fn run(ui: &Ui, config: Option<&Path>, cmd: &RegistryCommand) -> Result<Exit
 }
 
 /// The session, the registry URL in use and a client (authenticated if a token is stored).
-fn connect(config: Option<&Path>, opts: &RegistryOpts) -> Result<(Session, String, Client)> {
+pub(super) fn connect(
+    config: Option<&Path>,
+    opts: &RegistryOpts,
+) -> Result<(Session, String, Client)> {
     let session = Session::load(opts.allow_insecure)?;
     let project = pipeline::load_project(config).ok();
     let registry = resolve_registry(

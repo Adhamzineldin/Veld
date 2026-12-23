@@ -12,6 +12,9 @@ Restores the v1 features that 2.0.0-beta.1 dropped and the owner kept (see [`doc
 
 ### Added
 
+- **`--format json`** on every command that ends: one document (`veld.cli/1`) with the exit code, the diagnostics, the messages and the command's result ([`spec/agent-cli.md`](spec/agent-cli.md)). Diagnostics carry **fix-its**, edits a tool can apply: the did-you-mean, a missing import, an unused import. The language server offers the same ones as quick fixes.
+- **`veld context`** prints the contract compactly, for a context window. **`veld impact`** says whom a change reaches: the members of the workspace, the packages in the registry that depend on it, and the generated files. **`veld guard`** finds generated files that were edited by hand; `--staged` is for a pre-commit hook, and paths are for the edit hook of an agent.
+- **`veld diff --format markdown`** is the comment of a pull request: breaking changes first, with the members and teams that use what changed.
 - **Members**: `-p`/`--package`, `--workspace` and the current member select what `generate`, `watch`, `clean`, `setup` and `test` work on; `veld generate --affected --since <ref>` selects the members a change can have affected and says why; `owners` appear in `veld diff` and `veld check --graph=json`. New diagnostics `E0709` to `E0712`.
 - **Website playground** (`/playground`): the real engine compiled to WebAssembly (`crates/veld-wasm`: compile, generate, format, OpenAPI export). Editor with live diagnostics, example presets, target picker, file tree, copy and zip download, offline after first load. `cargo test -p veld-wasm` proves every example and preset is byte-identical to the CLI, and `npm run test:wasm` replays that through the built `.wasm`.
 - **Lint** inside `veld check`: every v1 rule (unused model, empty service, empty model, empty constant, missing description, deprecated endpoint and field, file naming) plus the case rules of `spec/language.md` section 8. Codes `L0001` to `L0013`, levels `off`, `warn` or `error` under `[lint]` in `veld.toml`.
@@ -32,6 +35,7 @@ Restores the v1 features that 2.0.0-beta.1 dropped and the owner kept (see [`doc
 
 ### Fixed
 
+- `veld diff --against <ref>` reported every path as changed in a workspace with a route `prefix`.
 - **`same()` no longer compares by data alone.** The TypeScript `same(a, b)` fell back to canonical bytes for ordinary values, so two different models with identical fields compared equal, against `spec/ir.md` 5.4. Values now carry their declaration signature in non-enumerable symbols (client decode, server binding, `Model.of`); `same` needs it on both sides and throws a `TypeError` naming the fix when one is missing. `Model.same(a, b)` still accepts plain objects. The Java `Veld.same` compares lists and maps element by element and never equals a value without a signature.
 - The language server shows the full route (project and service prefix) in hover.
 - The "Use it:" block printed after `generate` aligns its columns for any target name length.

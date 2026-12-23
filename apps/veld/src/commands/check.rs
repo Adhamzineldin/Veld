@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use veld_tools::lint::{self, LintConfig, LintIssue, LintLevel};
 use veld_tools::{DepsFormat, deps_with_owners};
 
@@ -12,7 +12,7 @@ use crate::cli::{CheckArgs, GraphFormat};
 use crate::error::{Exit, user};
 use crate::pipeline::{self, Counts, Scope};
 use crate::ui::render;
-use crate::ui::{Style, Ui};
+use crate::ui::{FileNames, Finding, Style, Ui};
 
 pub fn run(ui: &Ui, config: Option<&Path>, args: &CheckArgs) -> Result<Exit> {
     let project = pipeline::load_project(config)?;
@@ -33,7 +33,7 @@ pub fn run(ui: &Ui, config: Option<&Path>, args: &CheckArgs) -> Result<Exit> {
     );
     let (counts, hidden) = pipeline::report_diagnostics_in(ui, &project, &out, scope.as_ref());
     let Some(ir) = out.ir.filter(|_| counts.errors + hidden == 0) else {
-        eprintln!("{}", pipeline::failure_summary(ui, counts));
+        ui.aside(&pipeline::failure_summary(ui, counts));
         if hidden > 0 {
             ui.warn(&format!(
                 "{} in other files are not shown (run `veld check` for all)",
@@ -52,9 +52,16 @@ pub fn run(ui: &Ui, config: Option<&Path>, args: &CheckArgs) -> Result<Exit> {
             .iter()
             .map(|m| (m.name.clone(), m.owners.clone()))
             .collect();
-        print!("{}", deps_with_owners(&ir, deps_format(format), &owners));
+        if ui.is_json() {
+            let text = deps_with_owners(&ir, DepsFormat::Json, &owners);
+            let graph = serde_json::from_str(&text).context("the graph is not JSON")?;
+            ui.result(|| serde_json::json!({ "graph": serde_json::Value::clone(&graph) }));
+        } else {
+            ui.raw(&deps_with_owners(&ir, deps_format(format), &owners));
+        }
         return Ok(Exit::Ok);
     }
+    ui.result(|| pipeline::size_json(&ir));
     let issues = match args.no_lint {
         true => Vec::new(),
         false => {
@@ -109,32 +116,40 @@ fn run_lint(
     scope: Option<&Scope>,
 ) -> Vec<LintIssue> {
     let packages = pipeline::file_packages(project);
+    let names = FileNames::of(project);
     let mut issues = lint::lint(ir, cfg);
     issues.retain(|i| scope.is_none_or(|s| s.has_relative(&i.origin.file)));
     for issue in &issues {
         if issue.level == LintLevel::Warn && ui.quiet {
             continue;
         }
-        ui.diagnostic(&render_issue(issue, &packages));
+        ui.finding(&names, &issue_finding(issue, &packages));
     }
     issues
 }
 
+/// `<package>/<path in package>`, the form of a compiler diagnostic.
+fn shown_file(packages: &BTreeMap<String, String>, file: &str) -> String {
+    match packages.get(file) {
+        Some(pkg) => format!("{pkg}/{file}"),
+        None => file.to_string(),
+    }
+}
+
 /// A lint finding in the shape of a compiler diagnostic.
-pub fn render_issue(issue: &LintIssue, packages: &BTreeMap<String, String>) -> String {
+fn issue_finding(issue: &LintIssue, packages: &BTreeMap<String, String>) -> Finding {
     let severity = match issue.level {
         LintLevel::Error => "error",
         LintLevel::Warn | LintLevel::Off => "warning",
     };
-    let file = &issue.origin.file;
-    let shown = match packages.get(file) {
-        Some(pkg) => format!("{pkg}/{file}"),
-        None => file.clone(),
-    };
-    format!(
-        "{severity}[{}]: {}\n --> {shown}:{}:{}\n  = note: {} (lint rule `{}`)\n",
-        issue.code, issue.message, issue.origin.line, issue.origin.col, issue.subject, issue.rule
-    )
+    Finding {
+        code: issue.code.to_string(),
+        severity,
+        message: issue.message.clone(),
+        notes: vec![format!("{} (lint rule `{}`)", issue.subject, issue.rule)],
+        ..Finding::default()
+    }
+    .at(shown_file(packages, &issue.origin.file), &issue.origin)
 }
 
 /// `E0953`: an example whose left-out values cannot be filled in, or whose filled-in value
@@ -146,6 +161,7 @@ fn run_examples(
     scope: Option<&Scope>,
 ) -> usize {
     let packages = pipeline::file_packages(project);
+    let names = FileNames::of(project);
     let mut count = 0;
     for ex in &ir.examples {
         if scope.is_some_and(|s| !s.has_relative(&ex.origin.file)) {
@@ -163,15 +179,16 @@ fn run_examples(
             continue;
         }
         count += 1;
-        let file = &ex.origin.file;
-        let shown = match packages.get(file) {
-            Some(pkg) => format!("{pkg}/{file}"),
-            None => file.clone(),
+        let finding = Finding {
+            code: "E0953".into(),
+            severity: "error",
+            message: err.to_string(),
+            ..Finding::default()
         };
-        ui.diagnostic(&format!(
-            "error[E0953]: {err}\n --> {shown}:{}:{}\n",
-            ex.origin.line, ex.origin.col
-        ));
+        ui.finding(
+            &names,
+            &finding.at(shown_file(&packages, &ex.origin.file), &ex.origin),
+        );
     }
     count
 }
@@ -226,13 +243,10 @@ fn summarize(
         if strict && counts.warnings > 0 {
             parts.push(pipeline::plural(counts.warnings, "warning"));
         }
-        eprintln!(
-            "{}",
-            render::fail(
-                &ui.theme_err(),
-                &format!("{} (check failed)", parts.join(", "))
-            )
-        );
+        ui.aside(&render::fail(
+            &ui.theme_err(),
+            &format!("{} (check failed)", parts.join(", ")),
+        ));
         return Ok(Exit::User);
     }
     let lint_note = match lint_warns {

@@ -29,7 +29,7 @@ use render::File;
 
 pub fn run(ui: &Ui, args: &InitArgs) -> Result<Exit> {
     let dir = std::env::current_dir().context("cannot read the current directory")?;
-    if !(args.is_bare() && Ui::interactive()) {
+    if !(args.is_bare() && ui.interactive()) {
         return init_with(ui, &dir, args, None, false);
     }
     let theme = ui.theme_err();

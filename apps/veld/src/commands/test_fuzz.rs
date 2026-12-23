@@ -62,18 +62,12 @@ pub fn run(ui: &Ui, ir: &Ir, live: &Live, count: usize, seed: Option<u64>) -> Re
         if failed > 0 {
             parts.insert(0, format!("{failed} disagree with the reference evaluator"));
         }
-        eprintln!(
-            "{}",
-            crate::ui::render::fail(&ui.theme_err(), &parts.join(", "))
-        );
+        ui.aside(&crate::ui::render::fail(&ui.theme_err(), &parts.join(", ")));
         return Ok(Exit::User);
     }
     if failed > 0 {
         parts.insert(0, format!("{failed} disagree with the reference evaluator"));
-        eprintln!(
-            "{}",
-            crate::ui::render::fail(&ui.theme_err(), &parts.join(", "))
-        );
+        ui.aside(&crate::ui::render::fail(&ui.theme_err(), &parts.join(", ")));
         return Ok(Exit::User);
     }
     ui.info(&crate::ui::render::ok(&ui.theme_out(), &parts.join(", ")));

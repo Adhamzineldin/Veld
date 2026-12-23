@@ -36,7 +36,7 @@ fn ast(ui: &Ui, file: &Path) -> Result<Exit> {
     let mut failed = false;
     for d in &diags {
         failed |= d.is_error();
-        ui.diagnostic(&sources.render(d));
+        ui.compiler(&crate::ui::FileNames::default(), &sources, d);
     }
     Ok(if failed { Exit::User } else { Exit::Ok })
 }

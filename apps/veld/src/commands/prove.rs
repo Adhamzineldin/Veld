@@ -13,7 +13,7 @@ use veld_tools::{Change, RuleSite, Severity};
 
 use crate::cli::ProveArgs;
 use crate::pipeline::{self, Scope};
-use crate::ui::Ui;
+use crate::ui::{FileNames, Finding, Ui};
 
 /// The default time limit of a question, in seconds.
 const DEFAULT_SECONDS: u64 = 5;
@@ -42,10 +42,25 @@ fn shown_file(packages: &BTreeMap<String, String>, origin: &Origin) -> String {
     }
 }
 
+/// The `W0970` block of the report: a headline, then one note per question.
+fn undecided(text: &str) -> Finding {
+    let mut lines = text.lines();
+    let head = lines.next().unwrap_or_default();
+    Finding {
+        code: "W0970".into(),
+        severity: "warning",
+        message: head.trim_start_matches("warning[W0970]: ").to_string(),
+        notes: lines
+            .map(|l| l.trim_start_matches("  = note: ").to_string())
+            .collect(),
+        ..Finding::default()
+    }
+}
+
 /// The warning about undecided questions, and the lines that close the report.
 pub fn print_report(ui: &Ui, report: &Report) {
     if let Some(text) = report.undecided_text() {
-        ui.diagnostic(&text);
+        ui.finding(&FileNames::default(), &undecided(&text));
     }
     report.closing_lines().iter().for_each(|l| ui.info(l));
 }
@@ -64,12 +79,21 @@ pub fn check(
     };
     let report = veld_prove::check(ir, &solver, &options(args));
     let packages = pipeline::file_packages(project);
+    let names = FileNames::of(project);
     let mut errors = 0;
     for item in report.findings() {
         if scope.is_some_and(|s| !s.has_relative(&item.origin.file)) {
             continue;
         }
-        ui.diagnostic(&item.finding_text(&|o| shown_file(&packages, o)));
+        let shown = |o: &Origin| shown_file(&packages, o);
+        let finding = Finding {
+            code: "E0970".into(),
+            severity: "error",
+            message: item.finding_message(),
+            notes: item.core_note(&shown).into_iter().collect(),
+            ..Finding::default()
+        };
+        ui.finding(&names, &finding.at(shown(&item.origin), &item.origin));
         errors += 1;
     }
     print_report(ui, &report);

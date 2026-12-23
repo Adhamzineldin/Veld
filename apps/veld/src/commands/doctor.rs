@@ -40,6 +40,16 @@ impl Line {
     fn fail(title: &str, detail: impl Into<String>, fix: &str) -> Self {
         Self::new(Status::Fail, title, detail, Some(fix.to_string()))
     }
+    fn json(&self) -> serde_json::Value {
+        let status = match self.status {
+            Status::Ok => "ok",
+            Status::Warn => "warning",
+            Status::Fail => "error",
+        };
+        serde_json::json!({
+            "status": status, "title": self.title, "detail": self.detail, "fix": self.fix,
+        })
+    }
     fn new(status: Status, title: &str, detail: impl Into<String>, fix: Option<String>) -> Self {
         Self {
             status,
@@ -431,6 +441,7 @@ fn find_on_path(program: &str) -> Option<PathBuf> {
 }
 
 fn print(ui: &Ui, lines: &[Line]) -> Exit {
+    ui.result(|| serde_json::json!({ "checks": lines.iter().map(Line::json).collect::<Vec<_>>() }));
     let t = ui.theme_out();
     let width = lines.iter().map(|l| l.title.len()).max().unwrap_or(0);
     for l in lines {
@@ -455,13 +466,10 @@ fn print(ui: &Ui, lines: &[Line]) -> Exit {
     let failed = lines.iter().filter(|l| l.status == Status::Fail).count();
     let warned = lines.iter().filter(|l| l.status == Status::Warn).count();
     if failed > 0 {
-        eprintln!(
-            "{}",
-            crate::ui::render::fail(
-                &ui.theme_err(),
-                &format!("{} found", pipeline::plural(failed, "problem"))
-            )
-        );
+        ui.aside(&crate::ui::render::fail(
+            &ui.theme_err(),
+            &format!("{} found", pipeline::plural(failed, "problem")),
+        ));
         return Exit::User;
     }
     let note = match warned {

@@ -16,7 +16,7 @@ use veld_project::packages::LockedPackage;
 use veld_registry_client::credentials::credentials_path;
 use veld_registry_client::{Client, Credentials, RegistryError, Source};
 
-use crate::cli::Command;
+use crate::cli::{Command, RegistryOpts};
 use crate::error::{Exit, user};
 use crate::ui::Ui;
 
@@ -39,6 +39,9 @@ pub fn run(ui: &Ui, config: Option<&std::path::Path>, command: &Command) -> Opti
         | Command::Setup(_)
         | Command::Fmt(_)
         | Command::Diff(_)
+        | Command::Impact(_)
+        | Command::Context(_)
+        | Command::Guard(_)
         | Command::Test(_)
         | Command::Export(_)
         | Command::Plugin(_)
@@ -47,6 +50,11 @@ pub fn run(ui: &Ui, config: Option<&std::path::Path>, command: &Command) -> Opti
         | Command::Completions { .. }
         | Command::Lsp => return None,
     })
+}
+
+/// A client for the registry in use, with the stored token when there is one.
+pub(super) fn client(config: Option<&std::path::Path>, opts: &RegistryOpts) -> Result<Client> {
+    lookup::connect(config, opts).map(|(_, _, client)| client)
 }
 
 /// Registry errors are the user's to fix (bad input, network, tampering): exit code 1.

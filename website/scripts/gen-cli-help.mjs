@@ -18,7 +18,8 @@ const run = (args) =>
 
 const commands = [
   [],
-  ['init'], ['check'], ['generate'], ['clean'], ['setup'], ['doctor'], ['fmt'], ['diff'], ['test'],
+  ['init'], ['check'], ['generate'], ['clean'], ['setup'], ['doctor'], ['fmt'], ['diff'],
+  ['context'], ['impact'], ['guard'], ['test'],
   ['export'], ['export', 'openapi'], ['export', 'asyncapi'], ['export', 'rules'], ['export', 'runtime-schema'],
   ['export', 'slo'], ['export', 'retention'], ['export', 'ir'],
   ['plugin'], ['plugin', 'new'], ['plugin', 'test'],

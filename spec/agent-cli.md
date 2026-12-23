@@ -54,15 +54,31 @@ Edit = { "file", "range", "old_text": "Bokking", "new_text": "Booking" }
 
 | Command | `result` |
 |---|---|
-| `check` | `{ "services", "endpoints", "types" }`; with `--impl` also `"impl"` (section 5) |
-| `generate` | `{ "dry_run", "targets": [ { "name", "out", "created", "updated", "deleted", "unchanged", "conflicts": [path], "modified": [path] } ] }`; with `--check` each target has `"stale": [ { "action", "path" } ]` |
-| `diff` | `{ "against", "breaking", "changes": [ { "severity", "kind", "subject", "message", "owners": [..], "consumers": [..] } ] }` |
-| `test` | `{ "passed", "failed", "examples": [ { "name", "endpoint", "ok", "file", "line", "detail" } ] }` |
-| `context` | the compact contract, `spec/agent-cli.md` section 6 |
-| `guard` | `{ "checked", "violations": [ { "path", "target", "reason": "edited" \| "deleted", "contract_hint" } ] }` |
-| `impact` | `{ "against", "changes": [..], "workspace": [..], "registry": { "consulted": bool, "reason"?, "dependents": [..] }, "files": {..} }` |
+| `check` | `{ "services", "endpoints", "types" }`; with `--impl` also `"impl"` (section 5); with `--graph` only `{ "graph" }` |
+| `generate` | `{ "dry_run", "targets": [ { "name", "out", "created", "updated", "deleted", "unchanged", "conflicts": [path], "modified": [path], "stale": [ { "action", "path" } ] } ] }`. `stale` has entries with `--check` only |
+| `diff` | `{ "against", "breaking", "changes": [ Change ] }` |
+| `test` | `{ "passed", "failed", "skipped", "examples": [ { "name", "status", "ok", "file", "line", "detail": [line] } ] }` |
+| `context` | the compact contract, section 6 |
+| `guard` | `{ "checked", "violations": [ { "path", "target", "reason": "edited" \| "deleted" \| "generated", "contract_hint" } ] }`, section 7 |
+| `impact` | `{ "against", "breaking", "changes": [ Change ], "registry": Registry, "files": [ { "target", "member", "out", "files": [ { "action", "path" } ] } ] }`, section 8 |
+| `doctor` | `{ "checks": [ { "status", "title", "detail", "fix" } ] }` |
+| `export` | `{ "content" }`: the exported document, unless it goes to a file |
+| any other | `{ "output": [line] }`, what the text form prints as data, or `null` when it prints none |
 
-A command without a row has `result: null`, and the document still carries its diagnostics, messages and exit code.
+```jsonc
+Change = {
+  "severity": "breaking" | "possibly-breaking" | "non-breaking", "kind", "subject", "message",
+  "package",                       // the member whose contract changed
+  "owners": [ "team" ],            // of that member
+  "consumers": [ { "member", "dir", "relation": "consumes" | "uses" | "subscribes", "what": [ "operation or channel" ], "owners": [ "team" ] } ]
+}
+Registry = { "consulted": true | false, "asked": [ "@org/package" ], "reason": "..." | null,
+             "dependents": [ { "on", "package", "version", "range" } ] }
+```
+
+`--format json` is refused, with a document that says so, for the commands that do not end (`watch`, `generate --watch`, `lsp`) and for `completions`, whose output is a shell script.
+
+`--format markdown` exists for `diff` only. It is the comment of a pull request: the number of breaking changes, the breaking ones first with the members that use what changed and their teams, then the rest folded away.
 
 ## 5. `veld check --impl`
 
@@ -71,3 +87,18 @@ Compiles the generated code together with the application's own handlers, with t
 ## 6. `veld context`
 
 A summary of the contracts sized for a context window: services, endpoints with their errors and rules in the contract's own words, types, events. It prints and writes no file. `-p` selects members as for `generate`.
+
+## 7. `veld guard`
+
+Compares the generated files with what the last `veld generate` recorded in each target's manifest, so it needs no compiler and works when a contract is broken.
+
+- Without arguments it checks every target: a file with other content is `edited`, a missing one is `deleted`. Line endings alone are not an edit.
+- With paths it answers for files that are **about to be** edited: one that Veld owns is `generated`. An agent's edit hook calls it this way.
+- `--staged` compares what the commit would hold (the git index), content and manifest alike, so a commit with regenerated output passes. A pre-commit hook calls it this way.
+- `contract_hint` names the contracts folder to edit instead. A violation makes the exit code `1`.
+
+## 8. `veld impact`
+
+Who a change reaches: the changes since `--against` (a git ref, default `HEAD`), the workspace members that consume what changed, the published packages that depend on it, and the generated files that a `veld generate` would write. It writes nothing. Its exit code is `0` also when a change is breaking: `veld diff --strict` is the gate.
+
+The registry is asked when a changed member is published (it has an organisation) and `--offline` is not given. When it was not asked or did not answer, `consulted` is `false`, `reason` says why, and the report covers the workspace only.

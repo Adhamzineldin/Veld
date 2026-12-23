@@ -16,7 +16,7 @@ use veld_project::output::{self, Plan, PlanAction, WriteOptions};
 
 use crate::error::user;
 use crate::registry;
-use crate::ui::Ui;
+use crate::ui::{FileNames, Ui};
 
 // ---------------------------------------------------------------------------
 // Load and compile
@@ -132,7 +132,7 @@ pub fn compile_or_report(ui: &Ui, project: Project) -> Result<Option<Compiled>> 
     match out.ir {
         Some(ir) if counts.errors == 0 => Ok(Some(Compiled { project, ir })),
         _ => {
-            eprintln!("{}", failure_summary(ui, counts));
+            ui.aside(&failure_summary(ui, counts));
             Ok(None)
         }
     }
@@ -280,6 +280,7 @@ pub fn report_diagnostics_in(
 ) -> (Counts, usize) {
     let mut counts = Counts::default();
     let mut hidden = 0;
+    let names = FileNames::of(project);
     for w in &project.warnings {
         ui.warn(&format!("[{}] {}", w.code, w.message));
     }
@@ -301,7 +302,7 @@ pub fn report_diagnostics_in(
                 continue;
             }
         }
-        ui.diagnostic(&out.sources.render(d));
+        ui.compiler(&names, &out.sources, d);
     }
     (counts, hidden)
 }
@@ -327,14 +328,27 @@ pub fn failure_summary(ui: &Ui, c: Counts) -> String {
     )
 }
 
-/// Success summary such as `✓ 3 services, 24 endpoints, 31 types`.
-pub fn success_summary(ui: &Ui, ir: &Ir) -> String {
-    let endpoints: usize = ir.services.iter().map(|s| s.endpoints.len()).sum();
+/// How many endpoints and types (without the prelude's) the contracts declare.
+fn size(ir: &Ir) -> (usize, usize) {
     let types = ir
         .decls
         .iter()
         .filter(|d| ir.package(d.package).kind != PackageKind::Prelude)
         .count();
+    (ir.services.iter().map(|s| s.endpoints.len()).sum(), types)
+}
+
+/// The size of the contracts as the `result` of `veld check --format json`.
+pub fn size_json(ir: &Ir) -> serde_json::Value {
+    let (endpoints, types) = size(ir);
+    serde_json::json!({
+        "services": ir.services.len(), "endpoints": endpoints, "types": types,
+    })
+}
+
+/// Success summary such as `✓ 3 services, 24 endpoints, 31 types`.
+pub fn success_summary(ui: &Ui, ir: &Ir) -> String {
+    let (endpoints, types) = size(ir);
     crate::ui::render::ok(
         &ui.theme_out(),
         &format!(

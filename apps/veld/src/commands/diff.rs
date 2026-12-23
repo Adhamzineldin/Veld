@@ -7,17 +7,22 @@ use std::path::Path;
 use std::process::Command as Process;
 
 use anyhow::{Context, Result};
+use serde_json::json;
 use veld_ir::Ir;
 use veld_project::config::{PackageSpec, Project};
 use veld_tools::{Change, Severity};
 
-use crate::cli::DiffArgs;
+use super::consumers::Affected;
+use crate::cli::{DiffArgs, OutputFormat};
 use crate::error::{Exit, user};
 use crate::pipeline;
-use crate::ui::{Style, Ui};
+use crate::ui::{FileNames, Style, Ui};
 
-pub fn run(ui: &Ui, config: Option<&Path>, args: &DiffArgs) -> Result<Exit> {
-    ui.header("diff", "");
+pub fn run(ui: &Ui, config: Option<&Path>, args: &DiffArgs, format: OutputFormat) -> Result<Exit> {
+    let markdown = format == OutputFormat::Markdown;
+    if !markdown {
+        ui.header("diff", "");
+    }
     let project = pipeline::load_project(config)?;
     let Some(done) = pipeline::compile_or_report(ui, project)? else {
         return Ok(Exit::User);
@@ -37,12 +42,22 @@ pub fn run(ui: &Ui, config: Option<&Path>, args: &DiffArgs) -> Result<Exit> {
         true => super::prove::diff(ui, &old, &done.ir, &mut changes, &args.prove),
         false => None,
     };
-    print_changes(ui, &changes, &label);
-    print_owners(ui, &done.project, &changes);
-    if let Some(report) = &report {
+    let breaking = veld_tools::has_breaking(&changes);
+    if ui.is_json() || markdown {
+        let affected = Affected::of(&done, &old, &changes);
+        ui.result(|| {
+            json!({ "against": label, "breaking": breaking, "changes": affected.json(&changes) })
+        });
+        if markdown {
+            ui.raw(&super::diff_markdown::summary(&label, &changes, &affected));
+        }
+    } else {
+        print_changes(ui, &changes, &label);
+        print_owners(ui, &done.project, &changes);
+    }
+    if let Some(report) = report.as_ref().filter(|_| !markdown) {
         super::prove::print_report(ui, report);
     }
-    let breaking = veld_tools::has_breaking(&changes);
     Ok(if breaking && args.strict {
         Exit::User
     } else {
@@ -66,7 +81,8 @@ fn read_lock(project: &Project) -> Result<Ir> {
     })
 }
 
-fn ir_at_ref(ui: &Ui, project: &Project, git_ref: &str) -> Result<Ir> {
+/// The contracts as they were at `git_ref`, compiled with the project's route prefixes.
+pub(super) fn ir_at_ref(ui: &Ui, project: &Project, git_ref: &str) -> Result<Ir> {
     git(
         &project.root,
         &[
@@ -82,13 +98,13 @@ fn ir_at_ref(ui: &Ui, project: &Project, git_ref: &str) -> Result<Ir> {
         ))
     })?;
     let input = pipeline::compile_input_from(project, |pkg| sources_at_ref(pkg, git_ref))?;
-    let out = veld_compiler::compile(&input);
+    let out = veld_compiler::compile_prefixed(&input, None, &project.prefixes());
     let errors = out.diagnostics.iter().filter(|d| d.is_error()).count();
     match out.ir {
         Some(ir) if errors == 0 => Ok(ir),
         _ => {
             for d in out.diagnostics.iter().filter(|d| d.is_error()) {
-                ui.diagnostic(&out.sources.render(d));
+                ui.compiler(&FileNames::of(project), &out.sources, d);
             }
             Err(user(format!("the contracts at `{git_ref}` do not compile")))
         }
@@ -121,7 +137,7 @@ fn sources_at_ref(pkg: &PackageSpec, git_ref: &str) -> Result<Vec<(String, Strin
         .collect()
 }
 
-fn git(dir: &Path, args: &[&str]) -> Result<String> {
+pub(super) fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let out = Process::new("git")
         .args(args)
         .current_dir(dir)

@@ -68,7 +68,7 @@ fn export_ir(ui: &Ui, ir: &Ir, output: Option<&Path>) -> Result<Exit> {
             fsutil::atomic_write(path, text.as_bytes())?;
             ui.info(&format!("wrote {}", pipeline::display_path(path)));
         }
-        None => print!("{text}"),
+        None => print_document(ui, &text),
     }
     Ok(Exit::Ok)
 }
@@ -99,11 +99,17 @@ fn selected_services(ir: &Ir, names: &[String]) -> Result<Vec<ServiceId>> {
         .collect()
 }
 
+/// A document on stdout; `result.content` of the JSON document.
+fn print_document(ui: &Ui, text: &str) {
+    ui.raw(text);
+    ui.result(|| serde_json::json!({ "content": text }));
+}
+
 /// Prints `text`, or writes it to `-o FILE` (`default_name` is only used when the path has no
 /// file name).
 pub(super) fn document(ui: &Ui, out: &DocOut, default_name: &str, text: &str) -> Result<Exit> {
     let Some(path) = &out.output else {
-        print!("{text}");
+        print_document(ui, text);
         return Ok(Exit::Ok);
     };
     let name = path.file_name().map_or_else(

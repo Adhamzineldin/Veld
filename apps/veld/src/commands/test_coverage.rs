@@ -28,6 +28,6 @@ pub fn run(
         return Exit::Ok;
     }
     let text = format!("coverage is {percent}%, below --fail-under {limit}");
-    eprintln!("{}", render::fail(&ui.theme_err(), &text));
+    ui.aside(&render::fail(&ui.theme_err(), &text));
     Exit::User
 }

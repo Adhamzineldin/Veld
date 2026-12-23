@@ -14,14 +14,20 @@ pub enum Exit {
     Cancelled,
 }
 
-impl From<Exit> for std::process::ExitCode {
-    fn from(e: Exit) -> Self {
-        std::process::ExitCode::from(match e {
+impl Exit {
+    pub fn code(self) -> u8 {
+        match self {
             Exit::Ok => 0,
             Exit::User => 1,
             Exit::Internal => 2,
             Exit::Cancelled => 130,
-        })
+        }
+    }
+}
+
+impl From<Exit> for std::process::ExitCode {
+    fn from(e: Exit) -> Self {
+        std::process::ExitCode::from(e.code())
     }
 }
 
