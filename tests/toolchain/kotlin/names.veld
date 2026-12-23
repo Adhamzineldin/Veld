@@ -1,0 +1,109 @@
+/// Names that mean something else in Kotlin, on the JVM or in the generated runtime. `hazards.veld`
+/// has the ones of the other targets. A `$comment` and a */ or a /* must stay in their place.
+model String { text: string, length: int }
+model Int { value: int }
+model Long { value: long }
+model Boolean { value: bool }
+model Unit { item: String }
+model List { items: Int[], get?: Int }
+model HashMap { entries: Map<string, Long> }
+model Pair { first: Boolean, second?: Unit }
+model Json { json: json }
+model Schema { schema: List, kind: HashMap }
+model Codecs { codec?: Schema }
+model Body { body: Pair }
+model Instant { on: datetime = "2024-01-01T00:00:00Z" }
+model Sequence { page: Json, codecs?: Codecs }
+model Data { data: Instant }
+model Companion2 { companion: Data, sig: string }
+model VeldValue { veld: string }
+model VeldType { type: VeldValue }
+model RuleValue {
+  v: int
+  run: int
+  it: int
+  rule fits: v + run > it
+}
+model Rules {
+  value: RuleValue
+  rows: RuleValue[]
+  sum: int = sum(rows, r => r.v)
+  rule all: all(rows, v => v.v > value.it) message "a \"quoted\" $name ${value} \\ text"
+}
+model Policies { rules: Rules }
+model UUID { id: uuid }
+model CallOptions { call: UUID }
+
+model Keywords {
+  break: int
+  class: int
+  continue: int
+  do: int
+  else: int
+  false2: int
+  for: int
+  fun: int
+  if: int
+  in: int
+  interface: int
+  is: int
+  null2: int
+  object: int
+  package: int
+  return: int
+  super: int
+  this: int
+  throw: int
+  try: int
+  typealias: int
+  typeof: int
+  val: int
+  var: int
+  when: int
+  while: int
+  o: int
+  json: int
+  write: int
+  read: int
+  copy: int
+  component1: int
+  toString: int
+  veldSig: int
+  veldCanonical: int
+  _: int
+  url: int
+  URL: int
+  dollar: string = "$x ${y}"
+}
+
+enum Entry {
+  name, ordinal, entries, values, valueOf, wire, companion, compareTo, declaringClass, fromWire, isFinal, nextStates
+}
+
+enum Case { fooBar, FooBar, foo_bar, FOO_BAR }
+
+error Exception 409 { message: string, cause: string, status: int, op: string, sig: string, data: Data, title: string, violations: string[] }
+error Throwable 410 { stackTrace: string, suppressed?: string }
+
+union Choice { string: String, int: Int, choice: Data }
+
+const text: string = "$x"
+const Pi: float = 3.0
+const pi2: float = 1000000000000000000000.0
+
+service Client at "/names" {
+  post "/a" call(body: Keywords, @query call: int, @query request: int, @query core: string) -> Sequence | Exception | Throwable
+  post "/b" wire(body: Policies) -> String[]
+  post "/c" channel(body: Choice) -> Map<string, Boolean>
+  get "/d/{val}/{in}" wait(val: string, in: Entry) -> Page<Case>
+  get "/e" notify() -> stream Companion2
+  get "/f" SERVICE(query: Instant) -> CallOptions
+  get "/g" service2() -> Body
+  get "/h" getService() -> VeldType
+  get "/i" hashCode() -> 204
+  get "/j" toString() -> Exception2
+  get "/k" fetchBlocking() -> 204
+  get "/l" fetch() -> 204
+}
+
+model Exception2 { a: string }

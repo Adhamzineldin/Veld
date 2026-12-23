@@ -1,0 +1,57 @@
+/// What a server cannot show: the exact request a client sends, and what it does with an answer that
+/// is slow, broken, redirected or refused. `Transport.kt` answers by hand.
+enum Colour { red, green }
+
+model Item {
+  id: string
+  n: int
+  colour?: Colour
+  when?: datetime
+}
+
+model Doc {
+  id: uuid
+  @version
+  revision: long
+}
+
+model Change {
+  n?: int @min(0)
+  note?: string
+}
+
+error Busy 409 { why: string }
+
+@auth(bearer)
+service Probe at "/probe" {
+  get "/{id}" read(id: string) -> Item | NotFound | Busy
+  patch "/{id}" change(id: string, body: Change) -> Item | Busy
+  post "/" create(body: Change) -> 201 Item
+  put "/{id}" replace(id: string, body: Change, @header("X-Trace") trace?: uuid) -> Item
+  delete "/{id}" remove(id: string) -> 204
+  get "/find" find(@query q: string, @query many?: string[], @query deep?: bool, @query since?: datetime) -> Item[]
+
+  @idempotent
+  put "/docs/{id}" save(id: uuid, body: Change) -> Doc {
+    fact doc: Doc = id
+  }
+
+  @timeout(ms(300))
+  get "/slow" slow() -> Item
+
+  @limit(1, per: second, by: ip)
+  get "/limited" limited() -> Item
+
+  @limit(1, per: second, by: ip)
+  post "/limited" limitedPost(body: Change) -> Item
+}
+
+@auth(basic)
+service Basic at "/basic" {
+  get "/" who() -> Item
+}
+
+@auth(apiKey(header: "X-Key"))
+service Keyed at "/keyed" {
+  get "/" who() -> Item
+}

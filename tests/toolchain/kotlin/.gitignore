@@ -1,0 +1,3 @@
+# The compiled fixtures and test programs, and the OkHttp jars from Maven Central.
+.work/
+.jars/
