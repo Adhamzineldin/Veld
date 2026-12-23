@@ -188,15 +188,23 @@ jobs:
           VELD_REQUIRE_TOOLCHAINS: "1"
 
   swift:
-    name: generated Swift builds and runs (${{ matrix.os }})
+    name: generated Swift builds and runs (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     strategy:
       fail-fast: false
       matrix:
-        # Apple's own Foundation, and the open one of the other platforms.
-        os: [macos-latest, ubuntu-latest]
+        include:
+          # Apple's own Foundation, and the open one of the other platforms.
+          - { name: macos-latest, os: macos-latest }
+          - { name: ubuntu-latest, os: ubuntu-latest }
+          # The oldest compiler that spec/targets/swift.md promises.
+          - { name: Swift 5.9, os: ubuntu-latest, container: "swift:5.9.2" }
     steps:
       - uses: actions/checkout@v4
+      - name: Tools the image lacks
+        if: matrix.container
+        run: apt-get update && apt-get install -y --no-install-recommends curl gcc libc6-dev
       - uses: dtolnay/rust-toolchain@1.100.0
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -214,6 +222,17 @@ jobs:
           cargo test -p veld-emit-swift --no-fail-fast 2>&1 | tee -a swift.log
         env:
           VELD_REQUIRE_TOOLCHAINS: "1"
+      # The tests ran on macOS; the same packages must also build against the SDK of iOS.
+      - name: Build for iOS 15
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -o pipefail
+          for package in Contracts Orders; do
+            swift build --package-path "tests/toolchain/swift/.work/packages/$package" \
+              --scratch-path "$RUNNER_TEMP/ios/$package" --triple arm64-apple-ios15.0 \
+              --sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -Xswiftc -warnings-as-errors 2>&1 | tee -a swift.log
+          done
       # The compiler differs per platform: the errors belong on the page of the run.
       - name: Say what failed
         if: failure()
@@ -222,7 +241,7 @@ jobs:
           text=$(sed 's/\x1b\[[0-9;]*m//g' swift.log |
             grep -E "Swift version|error:|panicked at|FAILED|[0-9]+ failed:|Fatal error|failed" -A3 | awk '!seen[$0]++' | head -c 12000)
           text=${text//'%'/'%25'}; text=${text//$'\r'/}; text=${text//$'\n'/'%0A'}
-          echo "::error title=Swift on ${{ matrix.os }}::$text"
+          echo "::error title=Swift on ${{ matrix.name }}::$text"
 
   determinism:
     name: determinism (${{ matrix.os }})
