@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 use veld_ir::{AuthKind, Binding, DeclKind, Endpoint, Ir, Param, Service, Type};
 
-use super::schema::{apply_constraints, field_schema, schema_ref, type_schema};
+use super::schema::{field_schema, schema_ref, type_schema};
+use veld_codegen::json_schema::apply_constraints;
 
 fn sanitize(header: &str) -> String {
     header

@@ -6,10 +6,12 @@
 
 pub mod canonical;
 pub mod expr;
+pub mod expr_text;
 pub mod fileset;
 pub mod gate;
 pub mod generator;
 pub mod handlers;
+pub mod json_schema;
 pub mod lint;
 pub mod names;
 pub mod naming;
