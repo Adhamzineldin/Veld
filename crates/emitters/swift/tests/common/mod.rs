@@ -87,7 +87,7 @@ pub fn orders_ir(name: &str) -> Ir {
 
 /// The contracts of `tests/toolchain/contract` and of this test, one package each, in one IR:
 /// Swift compiles the runtime once for all of them.
-const CONTRACTS: [(&str, &str); 28] = [
+const CONTRACTS: [(&str, &str); 29] = [
     ("app", "tests/toolchain/swift/app.veld"),
     ("audit", "tests/toolchain/contract/platform_p1/audit.veld"),
     (
@@ -125,6 +125,7 @@ const CONTRACTS: [(&str, &str); 28] = [
         "tests/toolchain/contract/streaming_mixed/mixed.veld",
     ),
     ("names", "tests/toolchain/swift/names.veld"),
+    ("nested", "tests/toolchain/contract/readonly/nested.veld"),
     ("rollout", "tests/toolchain/contract/rollout/rollout.veld"),
     ("rules", "tests/toolchain/contract/rules/bookings.veld"),
     ("ruleslive", "tests/toolchain/contract/rules_live/live.veld"),

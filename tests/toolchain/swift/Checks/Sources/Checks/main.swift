@@ -27,6 +27,7 @@ do {
     case "offline": try checkOffline(arguments[1])
     case "sse": try checkSse(arguments[1])
     case "requests": try await checkRequests()
+    case "nested": try await checkNested()
     case "cleanup": try await checkCleanup()
     default: throw Failure("unknown group \(group)")
     }

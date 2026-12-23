@@ -68,17 +68,10 @@ internal object Wire {
         val out = LinkedHashMap<String, Json>()
         for (f in s.fields) {
             if (request && f.serverSet) continue
-            val x = present(f, value) ?: f.default ?: continue
+            val x = value[f.wire] ?: f.default ?: continue
             out[f.wire] = prepare(f.type, x, request)
         }
         return Json.Obj(out)
-    }
-
-    /** The member of an object; `null` in place of an optional member counts as absent. */
-    fun present(f: Schema.Field, value: Json.Obj): Json? {
-        val x = value[f.wire]
-        val absent = x is Json.Null && (f.optional || f.default != null) && f.type.resolve().kind != Schema.Kind.JSON
-        return if (absent) null else x
     }
 }
 
@@ -143,7 +136,7 @@ private class Checker(private val request: Boolean, private val local: Boolean =
     private fun member(f: Schema.Field, v: Json.Obj, path: String) {
         // The server computes a derived member: what a caller holds for it is not the caller's to get right.
         if (f.derived && request) return
-        val x = Wire.present(f, v)
+        val x = v[f.wire]
         when {
             x != null -> check(f.type, x, path)
             !f.optional && f.default == null && !f.derived && !(local && f.serverSet) ->

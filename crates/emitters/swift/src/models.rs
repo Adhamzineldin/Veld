@@ -173,13 +173,11 @@ fn write_read(w: &mut CodeWriter, tree: &Tree<'_>, head: &str, props: &[Property
     for (i, p) in props.iter().enumerate() {
         let read = read_fn(tree, &p.field.ty, form);
         let wire = swift_str(&p.field.wire);
-        let is_json = matches!(&p.field.ty, Type::Scalar(veld_ir::Scalar::Json));
         let value = match (&p.default, p.optional) {
             // What is there for a computed field is not looked at: it is computed again.
             _ if form == Form::Draft && p.field.derived.is_some() => {
                 format!("try? reader.optional({wire}, {read})")
             }
-            (_, true) if is_json => format!("try reader.optionalJson({wire})"),
             (_, true) => format!("try reader.optional({wire}, {read})"),
             (Some(default), false) => {
                 format!("try reader.value({wire}, {read}, default: {default})")

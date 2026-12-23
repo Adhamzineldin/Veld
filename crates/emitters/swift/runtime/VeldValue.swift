@@ -91,20 +91,15 @@ public struct VeldReader {
         return try read(child(value, name))
     }
 
-    /// A member that may be missing. `null` counts as missing.
+    /// A member that may be missing. `null` is a value, which only the type `json` has.
     func optional<T>(_ name: String, _ read: (VeldReader) throws -> T) throws -> T? {
-        guard let value = try object()[name], value != .null else { return nil }
+        guard let value = try object()[name] else { return nil }
         return try read(child(value, name))
     }
 
     /// A union with a discriminator this client does not know.
     func unknownArm(_ discriminator: String) -> VeldTransportError {
         child(.null, discriminator).fail("is not a value this client knows")
-    }
-
-    /// An optional member of the type `json`, where `null` is a value.
-    func optionalJson(_ name: String) throws -> Json? {
-        try object()[name]
     }
 
     /// A member with a default.

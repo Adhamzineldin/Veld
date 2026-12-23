@@ -250,6 +250,12 @@ fn builds_requests() {
     run_checks("requests", &[]);
 }
 
+/// What only the server sets, and defaults, at every depth.
+#[test]
+fn nested_requests_and_answers() {
+    run_checks("nested", &[]);
+}
+
 #[test]
 fn streams_and_sockets_give_their_connections_back() {
     run_checks("cleanup", &[]);

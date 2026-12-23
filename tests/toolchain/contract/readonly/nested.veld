@@ -1,0 +1,65 @@
+/// What only the server sets (`@readonly`, `@tenant`) or computes (a derived field), and defaults,
+/// at every depth a request can hold them: a list, a map, a union, an optional and a model in itself.
+enum Size { small, large = "LARGE" }
+
+model User {
+  id: uuid
+  tenantId?: uuid @tenant
+}
+
+principal User
+
+model Stamp {
+  by: string @readonly
+  note: string = "none"
+}
+
+model Row {
+  id: uuid @readonly
+  price: int
+  qty: int = 1
+  size: Size = .small
+  stamp?: Stamp
+  total: int = price * qty
+}
+
+model Gift {
+  code: string @readonly
+  to: string
+  wrap: bool = false
+}
+
+union Extra { gift: Gift, row: Row }
+
+model Basket {
+  id: uuid @readonly
+  owner: uuid @tenant
+  title: string = "basket"
+  stamp: Stamp
+  rows: Row[]
+  named: Map<string, Row>
+  extras: Extra[]
+  inside?: Basket
+  sum: int = sum(rows, r => r.total)
+}
+
+model Filter {
+  shop: string @readonly
+  text?: string
+  size: Size = .small
+}
+
+error Full 409 {
+  limit: int = 10
+  row: Row
+}
+
+@auth(bearer)
+service Baskets at "/baskets" {
+  post "/" save(body: Basket) -> Basket | Full
+  post "/rows" saveRows(body: Row[]) -> Row[]
+  post "/named" saveNamed(body: Map<string, Extra>) -> Map<string, Extra>
+  post "/extra" saveExtra(body: Extra) -> Extra
+  get "/find" find(query: Filter) -> Page<Row>
+  ws "/talk" talk(body: stream Extra) -> stream Extra
+}

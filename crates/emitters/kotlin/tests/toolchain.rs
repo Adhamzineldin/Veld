@@ -104,6 +104,15 @@ fn web_sockets() {
     assert!(out.contains("sockets ok"), "{out}");
 }
 
+/// What only the server sets, and defaults, at every depth.
+#[test]
+fn nested_requests_and_answers() {
+    if let Some(k) = kotlin("nested_requests_and_answers") {
+        let out = k.run("veldtest.Nested", &[]);
+        assert!(out.contains("nested ok"), "{out}");
+    }
+}
+
 #[test]
 fn streams_and_sockets_give_their_connections_back() {
     if let Some(k) = kotlin("streams_and_sockets_give_their_connections_back") {
