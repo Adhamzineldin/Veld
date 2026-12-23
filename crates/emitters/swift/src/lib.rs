@@ -8,6 +8,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 mod client;
+mod examples;
 mod expr;
 mod machine;
 mod messages;
@@ -15,6 +16,7 @@ mod models;
 mod names;
 mod package;
 mod policy;
+mod readme;
 mod rules;
 mod runtime;
 mod tree;
@@ -121,7 +123,7 @@ impl Generator for Swift {
         util::add_file(&mut files, "Package.swift", package::manifest(module))?;
         runtime::emit(&mut files, &dir)?;
         let policies = policy::Policies::new(&tree);
-        util::add_file(&mut files, "README.md", package::readme(&tree, module))?;
+        util::add_file(&mut files, "README.md", readme::render(&tree, module))?;
         package::emit_namespaces(&mut files, &tree, &policies, &dir)?;
         package::emit_decls(&mut files, &tree, &dir)?;
         let validate = opts.validate.unwrap_or(true);

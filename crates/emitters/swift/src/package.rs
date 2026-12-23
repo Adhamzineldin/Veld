@@ -138,26 +138,3 @@ pub fn emit_aliases(
         swift_file(&w.finish()),
     )
 }
-
-/// The README of the output.
-#[must_use]
-pub fn readme(tree: &Tree<'_>, module: &str) -> String {
-    let client = tree
-        .services
-        .first()
-        .map_or("Client", |s| tree.client_name(*s));
-    let mut out = README
-        .replace("{module}", module)
-        .replace("{client}", client);
-    for sid in &tree.services {
-        let name = &tree.service(*sid).name;
-        out.push_str(&format!("| `{name}` | `{}` |\n", tree.client_name(*sid)));
-    }
-    out.push_str("\n## Packages\n\n| Package | Namespace |\n|---|---|\n");
-    for (id, ns) in tree.packages() {
-        out.push_str(&format!("| `{}` | `{ns}` |\n", tree.ir.package(id).name));
-    }
-    out
-}
-
-const README: &str = include_str!("readme.md");

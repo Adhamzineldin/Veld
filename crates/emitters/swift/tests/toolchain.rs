@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use common::{
     Server, build_node, contract_ir, contracts_ir, dir_map, file_map, missing, node_server,
-    orders_ir, repo_root, run_ok, start_node, succeeds, swift_command, swift_module, sync_dir,
-    typescript_client, vectors_ir,
+    orders_ir, repo_root, run_ok, start_node, succeeds, swift_command, swift_module, swift_service,
+    sync_dir, text, typescript_client, vectors_ir,
 };
 use serde_json::json;
 use veld_codegen::FileSet;
@@ -81,12 +81,54 @@ fn vector_models(vectors: &FileSet) -> String {
     out
 }
 
+/// The examples of the READMEs as files of the program: of the modules, and of every service of
+/// `Contracts` alone. Each example becomes a function, so that no two share a name.
+fn readme_examples(modules: &[(&'static str, FileSet)]) -> BTreeMap<String, Vec<u8>> {
+    let mut readmes: Vec<(String, String)> = Vec::new();
+    for (module, files) in modules {
+        readmes.push(((*module).to_string(), text(files, "README.md").to_string()));
+    }
+    let all = readmes
+        .iter()
+        .find(|(m, _)| m == "Contracts")
+        .unwrap()
+        .1
+        .clone();
+    let ir = contracts_ir();
+    for service in &ir.services {
+        let package = swift_service(&ir, service.id, "Contracts");
+        let readme = text(&package, "README.md").to_string();
+        // Two packages have a service of this name, so its client has another name in the module.
+        let is_client = |l: &&str| l.starts_with("| `") && l.ends_with("Client` |");
+        if all.contains(readme.lines().find(is_client).unwrap()) {
+            readmes.push((format!("Service{}", service.id.0), readme));
+        }
+    }
+    assert!(readmes.len() > 25, "only {} READMEs", readmes.len());
+    let mut out = BTreeMap::new();
+    for (name, readme) in readmes {
+        let blocks = readme.split("```swift\n").skip(1);
+        let codes = blocks.map(|b| b.split("```").next().unwrap());
+        for (i, code) in codes.filter(|c| c.starts_with("import ")).enumerate() {
+            let (imports, body) = code.split_once("\n\n").unwrap();
+            let file = format!("{imports}\n\nfunc readme{name}{i}() async throws {{\n{body}}}\n");
+            out.insert(
+                format!("Sources/Checks/Readme{name}{i}.swift"),
+                file.into_bytes(),
+            );
+        }
+    }
+    out
+}
+
 /// Builds everything once per process and returns the program.
 fn build() -> PathBuf {
     let work = work_dir();
     let mut packages: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut checks = dir_map(&swift_dir().join("Checks"));
-    for (module, files) in modules() {
+    let modules = modules();
+    checks.extend(readme_examples(&modules));
+    for (module, files) in modules {
         if module == "Vectors" {
             let path = "Sources/Checks/VectorModels.swift".to_string();
             checks.insert(path, vector_models(&files).into_bytes());

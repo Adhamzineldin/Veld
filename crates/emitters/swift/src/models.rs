@@ -475,7 +475,7 @@ fn write_enum(w: &mut CodeWriter, tree: &Tree<'_>, d: &Decl, e: &Enum) {
     }
 }
 
-fn arm_idents(u: &Union) -> Vec<String> {
+pub fn arm_idents(u: &Union) -> Vec<String> {
     names::unique(u.arms.iter().map(|a| names::case(&a.label, &[])).collect())
 }
 

@@ -273,6 +273,20 @@ pub fn swift_module(ir: &Ir, module: &str) -> FileSet {
     swift(ir, &json!({ "module": module }))
 }
 
+/// A client package for one service of the IR.
+pub fn swift_service(ir: &Ir, service: ServiceId, module: &str) -> FileSet {
+    let req = GenRequest {
+        ir,
+        role: Role::Client,
+        services: vec![service],
+        consumes: vec![],
+        framework: None,
+    };
+    Swift
+        .generate_dyn(&req, &json!({ "module": module }))
+        .unwrap_or_else(|d| panic!("generation failed: {d:?}"))
+}
+
 /// A Node server with the settings the TypeScript drivers expect.
 pub fn node_server(ir: &Ir, services: &[&str], consumes: &[&str], options: &Value) -> FileSet {
     let ids = |names: &[&str]| names.iter().map(|n| service_id(ir, n)).collect::<Vec<_>>();

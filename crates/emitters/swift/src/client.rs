@@ -15,16 +15,16 @@ const CORE: &str = "veldCore";
 
 /// The names the client adds to a request, which a declared parameter must not have.
 const IF_MATCH: &str = "ifMatch";
-const KEY: &str = "idempotencyKey";
+pub const KEY: &str = "idempotencyKey";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub enum Kind {
     Http,
     Sse,
     Ws,
 }
 
-fn kind(ep: &Endpoint) -> Kind {
+pub fn kind(ep: &Endpoint) -> Kind {
     if ep.method == Method::Ws {
         Kind::Ws
     } else if ep.success.stream {
@@ -35,15 +35,15 @@ fn kind(ep: &Endpoint) -> Kind {
 }
 
 /// The names of the members of a client, by endpoint.
-struct Members {
+pub struct Members {
     /// The method, in backticks when Swift reserves it.
-    method: String,
+    pub method: String,
     request: String,
     endpoint: String,
     can: String,
 }
 
-fn members(svc: &Service) -> Vec<Members> {
+pub fn members(svc: &Service) -> Vec<Members> {
     let methods: Vec<String> = [CORE, "init", "service"]
         .iter()
         .map(|n| (*n).to_string())
@@ -172,7 +172,7 @@ fn refuse_reserved(svc: &Service, ep: &Endpoint, diags: &mut Vec<GenDiagnostic>)
 // ---------------------------------------------------------------------------
 
 /// The parameters of a request with their Swift names. The messages of a WebSocket are none.
-fn parameters(ep: &Endpoint) -> Vec<(&Param, String)> {
+pub fn parameters(ep: &Endpoint) -> Vec<(&Param, String)> {
     let params: Vec<&Param> = ep.params.iter().filter(|p| !p.stream).collect();
     let idents = names::unique(params.iter().map(|p| names::member(&p.name)).collect());
     params.into_iter().zip(idents).collect()

@@ -14,7 +14,8 @@ The `swift` generator: a client package for iOS, macOS, Linux and Windows.
 | `src/models.rs`, `src/machine.rs`, `src/rules.rs` | the declarations, state machines and rule sets |
 | `src/client.rs` | one client per service |
 | `src/policy.rs`, `src/expr.rs`, `src/messages.rs` | policies, `can...`, expressions and catalogs |
-| `src/package.rs`, `src/readme.md` | the files around them |
+| `src/package.rs` | the files around them |
+| `src/readme.rs`, `src/examples.rs` | the `README.md` of the output; its calls, written from the contract |
 | `runtime/` | the Swift runtime, embedded byte for byte by `src/runtime.rs` |
 
 A new file in `runtime/` must be added to `FILES` in `src/runtime.rs`, and a new public type there to
