@@ -225,11 +225,10 @@ private final class SessionSocket: VeldSocket, TaskListener {
         #if canImport(FoundationNetworking)
             // FoundationNetworking reports a connection that broke with the code 0, or as a normal
             // close without a reason. A close of the server always has one there, if only an empty one.
-            let isBroken = code == 0 || reason == nil
+            ended.resolve(.success(code == 0 || reason == nil ? nil : code))
         #else
-            let isBroken = false
+            ended.resolve(.success(code))
         #endif
-        ended.resolve(.success(isBroken ? nil : code))
     }
 
     func completed(_ error: (any Error)?) {
