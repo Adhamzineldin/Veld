@@ -110,25 +110,31 @@ impl Item {
             self.origin.line,
             self.origin.col
         );
-        if let Outcome::Proved { core } = &self.outcome
-            && !core.is_empty()
-            && self.kind != QuestionKind::Policy
-        {
-            let parts: Vec<String> = core
-                .iter()
-                .map(
-                    |what| match self.core_origins.iter().find(|(w, _)| w == what) {
-                        Some((_, o)) => format!("{what} ({}:{})", file(o), o.line),
-                        None => what.clone(),
-                    },
-                )
-                .collect();
-            out.push_str(&format!(
-                "  = note: unsatisfiable core: {}\n",
-                parts.join(", ")
-            ));
+        if let Some(note) = self.core_note(file) {
+            out.push_str(&format!("  = note: {note}\n"));
         }
         out
+    }
+
+    /// The rules of the unsatisfiable core of a finding, and where each was declared.
+    #[must_use]
+    pub fn core_note(&self, file: &dyn Fn(&Origin) -> String) -> Option<String> {
+        let Outcome::Proved { core } = &self.outcome else {
+            return None;
+        };
+        if core.is_empty() || self.kind == QuestionKind::Policy {
+            return None;
+        }
+        let parts: Vec<String> = core
+            .iter()
+            .map(
+                |what| match self.core_origins.iter().find(|(w, _)| w == what) {
+                    Some((_, o)) => format!("{what} ({}:{})", file(o), o.line),
+                    None => what.clone(),
+                },
+            )
+            .collect();
+        Some(format!("unsatisfiable core: {}", parts.join(", ")))
     }
 }
 

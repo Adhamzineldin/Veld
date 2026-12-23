@@ -22,6 +22,8 @@ pub use error::OutputError;
 pub use manifest::{Manifest, sha256_hex};
 pub use plan::{Plan, PlanAction, PlanEntry};
 
+pub use crate::fileset::MANIFEST_NAME;
+
 use crate::fileset::FileSet;
 use error::io_at;
 

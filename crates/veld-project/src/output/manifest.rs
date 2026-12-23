@@ -58,6 +58,18 @@ impl Manifest {
         Ok(bytes)
     }
 
+    /// Reads the bytes of a manifest; the error says what is wrong with them.
+    pub fn parse(bytes: &[u8]) -> Result<Self, String> {
+        let wire: Wire = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        if wire.version != VERSION {
+            return Err(format!("unsupported manifest version {}", wire.version));
+        }
+        for key in wire.files.keys() {
+            validate_rel_path(key).map_err(|e| format!("bad path `{key}`: {e}"))?;
+        }
+        Ok(Self { files: wire.files })
+    }
+
     /// Loads the manifest in `out`; `None` if there is none.
     pub fn load(out: &Path) -> Result<Option<Self>, OutputError> {
         let path = out.join(MANIFEST_NAME);
@@ -72,17 +84,7 @@ impl Manifest {
             Err(e) => return Err(io_at(&path)(e)),
         }
         let bytes = fs::read(&path).map_err(io_at(&path))?;
-        let wire: Wire = serde_json::from_slice(&bytes).map_err(|e| invalid(e.to_string()))?;
-        if wire.version != VERSION {
-            return Err(invalid(format!(
-                "unsupported manifest version {}",
-                wire.version
-            )));
-        }
-        for key in wire.files.keys() {
-            validate_rel_path(key).map_err(|e| invalid(format!("bad path `{key}`: {e}")))?;
-        }
-        Ok(Some(Self { files: wire.files }))
+        Self::parse(&bytes).map(Some).map_err(invalid)
     }
 }
 
