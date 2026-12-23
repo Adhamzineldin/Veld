@@ -40,7 +40,8 @@ function sse(room: string, req: http.IncomingMessage, res: http.ServerResponse):
     res.flushHeaders();
     setTimeout(() => res.socket?.destroy(), 10);
   } else if (kind === 'alwaysreset') {
-    res.flushHeaders();
+    // Not an event. Without a byte of the body Apple's URLSession repeats the request by itself.
+    res.write(': open\n\n');
     setTimeout(() => res.socket?.resetAndDestroy(), 100);
   } else if ((kind === 'resume' || kind === 'reset') && n === 1) {
     frame(0);
