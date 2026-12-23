@@ -2,7 +2,9 @@
 //! programs of `tests/toolchain/kotlin` once, and runs the programs.
 //!
 //! The compiler is `VELD_KOTLINC` (the script, or the folder that holds `bin/kotlinc`), else the one
-//! on PATH. The result stays in `tests/toolchain/kotlin/.work` and is used again while the sources
+//! on PATH. `VELD_KOTLIN_JAVA` runs the programs on another JVM and `VELD_OKHTTP=4` takes the oldest
+//! OkHttp: together with an old compiler they test the lowest versions the README promises. The
+//! result stays in `tests/toolchain/kotlin/.work` and is used again while the sources
 //! are the same, because one run takes minutes.
 
 use std::collections::BTreeMap;
@@ -21,10 +23,15 @@ use super::fixtures::{Fixture, VECTORS, fixtures};
 use super::repo_root;
 
 const COMPILE_LIMIT: Duration = Duration::from_secs(1200);
+/// Between the entries of a class path.
+const SEPARATOR: &str = if cfg!(windows) { ";" } else { ":" };
 const RUN_LIMIT: Duration = Duration::from_secs(180);
 
-/// OkHttp from Maven Central, by the hash of the file: path, name and SHA-256.
-const JARS: [(&str, &str, &str); 2] = [
+/// A file of Maven Central: path, name and SHA-256.
+type Jar = (&'static str, &'static str, &'static str);
+
+/// The newest OkHttp the client is tested with.
+const OKHTTP_5: [Jar; 2] = [
     (
         "com/squareup/okhttp3/okhttp-jvm/5.5.1",
         "okhttp-jvm-5.5.1.jar",
@@ -34,6 +41,39 @@ const JARS: [(&str, &str, &str); 2] = [
         "com/squareup/okio/okio-jvm/3.18.1",
         "okio-jvm-3.18.1.jar",
         "b97b640557a650d15411f2be29aef558c4e422a83653cb18ba494311dbed18be",
+    ),
+];
+
+/// The oldest, for `VELD_OKHTTP=4`.
+const OKHTTP_4: [Jar; 2] = [
+    (
+        "com/squareup/okhttp3/okhttp/4.12.0",
+        "okhttp-4.12.0.jar",
+        "b1050081b14bb7a3a7e55a4d3ef01b5dcfabc453b4573a4fc019767191d5f4e0",
+    ),
+    (
+        "com/squareup/okio/okio-jvm/3.6.0",
+        "okio-jvm-3.6.0.jar",
+        "67543f0736fc422ae927ed0e504b98bc5e269fda0d3500579337cb713da28412",
+    ),
+];
+
+/// What `ApiLevel.java` needs: the API of Android 8.0 (level 26), and what compares with it.
+const ANDROID: [Jar; 3] = [
+    (
+        "net/sf/androidscents/signature/android-api-level-26/8.0.0_r2",
+        "android-api-level-26-8.0.0_r2.signature",
+        "0a66815b03fc99ab4e3deaaf470deeb3799070e373358db166e91d16be5ddd36",
+    ),
+    (
+        "org/codehaus/mojo/animal-sniffer/1.24",
+        "animal-sniffer-1.24.jar",
+        "65d028de87134f0955e3a964fe438fc3e99e77b237a77e5e165869a8ff59db5f",
+    ),
+    (
+        "org/ow2/asm/asm/9.7",
+        "asm-9.7.jar",
+        "adf46d5e34940bdf148ecdd26a9ee8eea94496a72034ff7141066b3eea5c4e9d",
     ),
 ];
 
@@ -47,6 +87,8 @@ pub enum Unavailable {
 /// The compiled fixtures and test programs.
 pub struct Kotlin {
     classpath: String,
+    /// The generated code, then the libraries it uses.
+    libraries: Vec<String>,
 }
 
 pub fn dir() -> PathBuf {
@@ -86,15 +128,37 @@ pub fn kotlin(test: &str) -> Option<&'static Kotlin> {
 }
 
 impl Kotlin {
-    /// Runs the `main` of a test program, or of a Java source file, and returns what it printed; it must succeed.
+    /// Runs the `main` of a test program and returns what it printed; it must succeed. The JVM is
+    /// `VELD_KOTLIN_JAVA`, else the one on PATH.
     pub fn run(&self, class: &str, args: &[&str]) -> String {
-        let mut cmd = Command::new("java");
+        let java = std::env::var("VELD_KOTLIN_JAVA").unwrap_or_else(|_| "java".into());
+        Self::java(&java, &self.classpath, class, args)
+    }
+
+    /// The same for a Java source file, which takes the JDK on PATH.
+    pub fn run_source(&self, file: &str, args: &[&str]) -> String {
+        let source = plain(&dir().join(file));
+        Self::java("java", &self.classpath, &source, args)
+    }
+
+    /// The classes, methods and fields the generated code uses and Android 8.0 does not have.
+    pub fn missing_on_android(&self) -> Result<String, Unavailable> {
+        let tools = jars(&ANDROID)?;
+        let mut args = vec![tools[0].as_str()];
+        args.extend(self.libraries.iter().map(String::as_str));
+        let source = plain(&dir().join("ApiLevel.java"));
+        let classpath = tools[1..].join(SEPARATOR);
+        Ok(Self::java("java", &classpath, &source, &args))
+    }
+
+    fn java(program: &str, classpath: &str, class: &str, args: &[&str]) -> String {
+        let mut cmd = Command::new(program);
         cmd.args([
             "-Xmx256m",
             "-Dfile.encoding=UTF-8",
             "-Dstdout.encoding=UTF-8",
         ])
-        .args(["-cp", &self.classpath, class])
+        .args(["-cp", classpath, class])
         .args(args);
         let out = run_limited(&mut cmd, RUN_LIMIT).unwrap_or_else(|e| panic!("{class}: {e}"));
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -143,11 +207,12 @@ fn plain(path: &Path) -> String {
     text.trim_start_matches(r"\\?\").replace('\\', "/")
 }
 
-/// The OkHttp jars, fetched once into `.jars` and checked by hash every time.
-fn jars() -> Result<Vec<String>, Unavailable> {
+/// Files of Maven Central, fetched once into `.jars` and checked by hash every time.
+fn jars(wanted: &[Jar]) -> Result<Vec<String>, Unavailable> {
     let cache = dir().join(".jars");
     std::fs::create_dir_all(&cache).unwrap();
-    JARS.iter()
+    wanted
+        .iter()
         .map(|(path, name, sha256)| {
             let file = cache.join(name);
             if !file.is_file() {
@@ -209,8 +274,12 @@ fn build() -> Result<Kotlin, Unavailable> {
     if !succeeds("java") {
         return Err(Unavailable::Missing("`java` is not on PATH".into()));
     }
-    let okhttp = jars()?;
-    let work = dir().join(".work");
+    let oldest = std::env::var("VELD_OKHTTP").as_deref() == Ok("4");
+    let okhttp = jars(if oldest { &OKHTTP_4 } else { &OKHTTP_5 })?;
+    let mut work = dir().join(".work");
+    if oldest {
+        work.push("okhttp4");
+    }
     std::fs::create_dir_all(&work).unwrap();
     // Only one process builds; the others wait, find the same sources and use the result.
     let lock = File::create(work.join("lock")).unwrap();
@@ -235,16 +304,51 @@ fn build() -> Result<Kotlin, Unavailable> {
         "-Xjdk-release=8",
         "-Xexplicit-api=strict",
     ];
-    let gen_jar = compile.jar("generated", &okhttp, &strict, &generated);
-    let mut classpath = vec![gen_jar];
+    // The fixtures share nothing, so two compilers with half of them each are done sooner, and
+    // neither needs much memory.
+    let halves = halves(generated);
+    let gen_jars: Vec<String> = std::thread::scope(|s| {
+        let jobs: Vec<_> = ["generated_a", "generated_b"]
+            .into_iter()
+            .zip(&halves)
+            .map(|(name, half)| s.spawn(|| compile.jar(name, &okhttp, &strict, half, &[])))
+            .collect();
+        jobs.into_iter()
+            .map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    });
+    let mut classpath = gen_jars;
     classpath.extend(okhttp);
-    let tests = compile.jar("programs", &classpath, &[], &programs(&fixtures));
-    classpath.push(tests);
+    let tests = compile.jar(
+        "programs",
+        &classpath,
+        &[],
+        &programs(&fixtures),
+        &["generated_a", "generated_b"],
+    );
     classpath.push(plain(&home.join("lib/kotlin-stdlib.jar")));
-    let separator = if cfg!(windows) { ";" } else { ":" };
+    let libraries = classpath.clone();
+    classpath.push(tests);
     Ok(Kotlin {
-        classpath: classpath.join(separator),
+        classpath: classpath.join(SEPARATOR),
+        libraries,
     })
+}
+
+/// The files by fixture (`gen/<fixture>/...`), in two halves of about the same size.
+fn halves(files: BTreeMap<String, String>) -> [BTreeMap<String, String>; 2] {
+    let mut fixtures: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for (path, text) in files {
+        let fixture = path.split('/').nth(1).unwrap_or_default().to_string();
+        fixtures.entry(fixture).or_default().insert(path, text);
+    }
+    let size = |half: &BTreeMap<String, String>| half.values().map(String::len).sum::<usize>();
+    let mut out = [BTreeMap::new(), BTreeMap::new()];
+    for files in fixtures.into_values() {
+        let smaller = usize::from(size(&out[0]) > size(&out[1]));
+        out[smaller].extend(files);
+    }
+    out
 }
 
 /// The test programs. Some run on two clients: the one they name and its OkHttp twin.
@@ -325,22 +429,22 @@ struct Compiler {
 
 impl Compiler {
     /// Compiles `sources` into `<name>.jar`, warnings as errors, unless the jar already comes from
-    /// the same sources.
+    /// the same sources and `needed`, the jars before it, are the same.
     fn jar(
         &self,
         name: &str,
         classpath: &[String],
         options: &[&str],
         sources: &BTreeMap<String, String>,
+        needed: &[&str],
     ) -> String {
         let jar = self.work.join(format!("{name}.jar"));
         let stamp = self.work.join(format!("{name}.stamp"));
         let mut hasher = DefaultHasher::new();
         (&self.script, classpath, options, sources).hash(&mut hasher);
-        if name == "programs" {
-            std::fs::read(self.work.join("generated.stamp"))
-                .unwrap()
-                .hash(&mut hasher);
+        for before in needed {
+            let stamp = self.work.join(format!("{before}.stamp"));
+            std::fs::read(stamp).unwrap().hash(&mut hasher);
         }
         let key = format!("{:016x}", hasher.finish());
         if jar.is_file() && std::fs::read_to_string(&stamp).is_ok_and(|s| s == key) {
@@ -349,12 +453,11 @@ impl Compiler {
         let _ = std::fs::remove_file(&stamp);
         let root = self.work.join(name);
         let _ = std::fs::remove_dir_all(&root);
-        let separator = if cfg!(windows) { ";" } else { ":" };
         // An argument file: the script of Windows splits a class path at its semicolons.
         let mut args = vec![
             "-Werror".to_string(),
             format!("-d \"{}\"", plain(&jar)),
-            format!("-classpath \"{}\"", classpath.join(separator)),
+            format!("-classpath \"{}\"", classpath.join(SEPARATOR)),
         ];
         args.extend(options.iter().map(|o| (*o).to_string()));
         for (path, text) in sources {

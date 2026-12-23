@@ -44,7 +44,7 @@ public class MessageCatalogs internal constructor(
          */
         @JvmStatic
         public fun chooseLanguage(header: String?, available: Collection<String>): String? =
-            accepted(header ?: return null).firstNotNullOfOrNull { tag ->
+            header?.let(::accepted).orEmpty().firstNotNullOfOrNull { tag ->
                 listOf(tag, tag.substringBefore('-')).firstOrNull { it in available }
             }
 

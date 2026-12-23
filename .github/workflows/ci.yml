@@ -135,11 +135,26 @@ jobs:
           VELD_JAVA_RELEASES: "17"
 
   kotlin:
-    name: generated Kotlin compiles and runs
+    name: generated Kotlin compiles and runs (${{ matrix.versions }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both ends of what spec/targets/kotlin.md promises.
+        include:
+          - versions: newest
+            kotlin: "2.5.0"
+            sha256: eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27
+            okhttp: "5"
+            java_home: JAVA_HOME_21_X64
+          - versions: oldest
+            kotlin: "2.0.0"
+            sha256: ef578730976154fd2c5968d75af8c2703b3de84a78dffe913f670326e149da3b
+            okhttp: "4"
+            java_home: JAVA_HOME_8_X64
     env:
-      KOTLIN_VERSION: "2.5.0"
-      KOTLIN_SHA256: eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27
+      KOTLIN_VERSION: ${{ matrix.kotlin }}
+      KOTLIN_SHA256: ${{ matrix.sha256 }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.0
@@ -150,18 +165,26 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          # The compiler runs on the last one.
+          java-version: |
+            8
+            21
       - name: Install the pinned Kotlin compiler
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/kotlinc.zip" "https://github.com/JetBrains/kotlin/releases/download/v$KOTLIN_VERSION/kotlin-compiler-$KOTLIN_VERSION.zip"
           echo "$KOTLIN_SHA256  $RUNNER_TEMP/kotlinc.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/kotlinc.zip" -d "$RUNNER_TEMP/kotlin"
           echo "VELD_KOTLINC=$RUNNER_TEMP/kotlin/kotlinc" >> "$GITHUB_ENV"
+      - name: Choose the Java that runs the programs
+        run: echo "VELD_KOTLIN_JAVA=${!NAME}/bin/java" >> "$GITHUB_ENV"
+        env:
+          NAME: ${{ matrix.java_home }}
       - name: Install the pinned TypeScript toolchain
         run: npm ci --prefix tests/toolchain/ts
       - name: Test
         run: cargo test -p veld-emit-kotlin
         env:
+          VELD_OKHTTP: ${{ matrix.okhttp }}
           VELD_REQUIRE_TOOLCHAINS: "1"
 
   swift:

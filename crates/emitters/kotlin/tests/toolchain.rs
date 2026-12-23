@@ -64,8 +64,7 @@ fn a_java_program_calls_the_client() {
         return;
     };
     let server = Server::start(work, "orders/serve.js", &[]);
-    let source = common::kotlin::dir().join("JavaCaller.java");
-    let out = k.run(&source.display().to_string(), &[&server.url]);
+    let out = k.run_source("JavaCaller.java", &[&server.url]);
     assert!(out.contains("java caller ok"), "{out}");
 }
 
@@ -103,6 +102,21 @@ fn web_sockets() {
     let flaky = Server::start(work, "live/flaky_serve.js", &[]);
     let out = k.run("veldtest.Sockets", &[&server.url, &flaky.url]);
     assert!(out.contains("sockets ok"), "{out}");
+}
+
+/// The README promises Android from API level 26.
+#[test]
+fn android_8_has_everything_the_client_uses() {
+    let name = "android_8_has_everything_the_client_uses";
+    let Some(k) = kotlin(name) else {
+        return;
+    };
+    match k.missing_on_android() {
+        Ok(out) => assert!(out.contains("checked, 0 missing"), "{out}"),
+        Err(why) => {
+            common::kotlin::skip::<()>(name, &why);
+        }
+    }
 }
 
 #[test]

@@ -27,7 +27,15 @@ cargo test -p veld-emit-kotlin
 `VELD_REQUIRE_TOOLCHAINS=1` makes that a failure. The first run fetches OkHttp and Okio from Maven
 Central into `tests/toolchain/kotlin/.jars` and checks their SHA-256.
 
-The compiler runs twice: once over the clients of every contract of the repository (strict, warnings
-as errors) and once over the programs in `tests/toolchain/kotlin`. That takes minutes, so the jars
-stay in `tests/toolchain/kotlin/.work` and are used again until a source changes. A generated file
-that fails to compile is in `.work/generated`.
+The compiler runs three times: twice at the same time, over half of the clients of every contract of
+the repository each (strict, warnings as errors), and once over the programs in
+`tests/toolchain/kotlin`. That takes minutes, so the jars stay in `tests/toolchain/kotlin/.work` and
+are used again until a source changes. A generated file
+that fails to compile is in `.work/generated_a` or `_b`.
+
+Two variables choose the other end of what the client supports, which CI does in a second job:
+
+| Variable | Meaning |
+|---|---|
+| `VELD_OKHTTP=4` | the oldest OkHttp instead of the newest; its jars are in `.work/okhttp4` |
+| `VELD_KOTLIN_JAVA` | the `java` that runs the programs, such as one of Java 8. The compiler keeps using the one on PATH |

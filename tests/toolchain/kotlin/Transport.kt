@@ -36,6 +36,9 @@ import kotlin.concurrent.thread
 object Transport {
     private const val ITEM = """{"id":"a","n":1,"colour":"red"}"""
 
+    /** `HttpURLConnection` of a JVM knows no PATCH, and only Java 11 has another client to send it. */
+    private val sendsPatch = "okhttp" in javaClass.name || System.getProperty("java.specification.version").toDouble() >= 11
+
     private fun client(url: String) = ProbeClient(ClientOptions(url, bearer = { "good" }))
 
     @JvmStatic
@@ -61,11 +64,17 @@ object Transport {
         }
     }.use { stub ->
         val client = client("${stub.url}/")
-        await { client.change(ChangeRequest("a/b ü?", Change(n = 3))) }
+        if (!sendsPatch) {
+            val e = thrown<VeldTransportError>("PATCH before Java 11") { client.changeBlocking(ChangeRequest("a", Change())) }
+            check("PATCH" in e.cause?.message.orEmpty(), "it says why: ${e.cause}")
+            equal(0, stub.seen.size, "nothing is sent")
+        }
+        val change = Change(n = 3)
+        await { if (sendsPatch) client.change(ChangeRequest("a/b ü?", change)) else client.replace(ReplaceRequest("a/b ü?", change)) }
         stub.seen.last().let {
-            equal("PATCH", it.method, "PATCH is sent")
+            equal(if (sendsPatch) "PATCH" else "PUT", it.method, "the method")
             equal("/probe/a%2Fb%20%C3%BC%3F", it.target, "an escaped path")
-            equal("""{"n":3}""", it.body, "the body of PATCH")
+            equal("""{"n":3}""", it.body, "the body of a change")
             equal("Bearer good", it.headers["authorization"], "the token")
             equal("application/json", it.headers["content-type"], "the type of the body")
             equal("application/json", it.headers["accept"], "what is accepted")
@@ -179,7 +188,7 @@ object Transport {
             "POST" to { client.createBlocking(CreateRequest(Change(1))) },
             "PATCH" to { client.changeBlocking(ChangeRequest("a", Change(1))) },
             "PUT" to { client.replaceBlocking(ReplaceRequest("a", Change(1))) },
-        )) {
+        ).filterKeys { sendsPatch || it != "PATCH" }) {
             val before = stub.seen.size
             thrown<VeldTransportError>("$what without an answer") { call() }
             equal(before + 1, stub.seen.size, "$what is sent once")
@@ -204,7 +213,7 @@ object Transport {
         timed("the @timeout of the contract", "300") { client.slowBlocking() }
         timed("the option of a call", "150") { client.slowBlocking(CallOptions(timeoutMillis = 150)) }
         timed("a slow body", "200") { client.readBlocking(ReadRequest("drip"), CallOptions(timeoutMillis = 200)) }
-        timed("a slow PATCH", "200") { client.changeBlocking(ChangeRequest("a", Change()), CallOptions(timeoutMillis = 200)) }
+        if (sendsPatch) timed("a slow PATCH", "200") { client.changeBlocking(ChangeRequest("a", Change()), CallOptions(timeoutMillis = 200)) }
         val hurried = ProbeClient(ClientOptions(stub.url, timeoutMillis = 100))
         timed("the option of the client", "100") { await { hurried.slow() } }
     }
@@ -213,7 +222,7 @@ object Transport {
         val client = client(stub.url)
         for (call in listOf<(CallOptions) -> Unit>(
             { client.readBlocking(ReadRequest("a"), it) },
-            { options -> await { client.change(ChangeRequest("a", Change()), options) } },
+            { options -> await { if (sendsPatch) client.change(ChangeRequest("a", Change()), options) else client.create(CreateRequest(Change()), options) } },
         )) {
             val cancel = Cancel()
             val before = stub.seen.size
