@@ -1,0 +1,118 @@
+// The contract of the Swift round trip (crates/emitters/swift/tests/toolchain.rs): everything a
+// client does that the shared contracts do not already show, behind one small service.
+
+enum Status {
+  pending, paid, cancelled
+  flow pending -> paid
+  flow paid -> cancelled when flag("refunds")
+  flow pending -> cancelled after hours(24)
+  final cancelled
+}
+
+model User {
+  id: uuid
+  roles: string[]
+  suspended: bool
+}
+
+principal User
+
+/// A stay in a room.
+model Booking {
+  id: uuid @readonly
+  guest: string @length(min: 1, max: 40)
+  start: datetime
+  end: datetime
+  guests: int @min(1)
+  price: decimal
+  nights: int = guests * 2
+  status: Status = .pending
+  notes?: string[]
+  @version
+  revision: long
+
+  rule endAfterStart: end > start message "A booking must end after it starts"
+  rule atMostTwoWeeks: end - start <= days(14) when flag("shortStays")
+
+  @rollout(audit)
+  rule smallGroup: guests <= 6
+}
+
+model Rename {
+  guest: string @length(min: 1, max: 40)
+}
+
+error RoomTaken 409 {
+  room: string
+  until?: datetime
+}
+
+error Closed {
+  reason: string
+}
+
+policy Manage(user: User, booking: Booking, limit: int) {
+  permit when "staff" in user.roles && booking.guests <= limit
+  permit when "beta" in user.roles when flag("betaDesk")
+  forbid when user.suspended message "A suspended account cannot manage bookings"
+}
+
+@auth(bearer)
+service Desk at "/desk" {
+  /// Books a room.
+  @idempotent(required: true)
+  post "/" book(body: Booking) -> 201 Booking | RoomTaken | 503 Closed
+
+  get "/{id}" getBooking(id: uuid) -> Booking | NotFound
+
+  put "/{id}" rename(id: uuid, body: Rename) -> Booking | NotFound {
+    fact booking: Booking = id
+  }
+
+  post "/{id}/refund" refund(id: uuid, @query seats: int) -> Booking {
+    fact booking: Booking = id
+    allow Manage(user, booking, seats + 1)
+    transition booking.status: paid -> cancelled
+  }
+
+  @auth(none)
+  @timeout(ms(150))
+  get "/slow" slow() -> 204
+
+  @auth(none)
+  @limit(1, per: second, by: ip)
+  get "/limited" limited() -> string
+
+  @auth(none)
+  @limit(1, per: second, by: ip)
+  post "/counted" counted(body: Rename) -> string
+
+  @auth(basic)
+  get "/basic" whoBasic() -> string
+
+  @auth(apiKey(header: "X-Desk-Key"))
+  get "/key" whoKey() -> string
+
+  /// Sends every kind of parameter back.
+  @auth(none)
+  @deprecated("use `getBooking`")
+  get "/kinds/{day}/{text}" kinds(
+    day: date,
+    text: string,
+    @query amount: decimal,
+    @query big: long,
+    @query moment?: datetime,
+    @query hour?: time,
+    @query ratio?: float,
+    @query flag?: bool,
+    @query state?: Status,
+    @query words?: string[],
+    @header("X-Trace") trace?: string
+  ) -> json
+
+  @auth(none)
+  get "/bytes" blob() -> bytes
+
+  @auth(none)
+  post "/none" nothing(body: Map<string, Booking[]>) -> 204
+}
