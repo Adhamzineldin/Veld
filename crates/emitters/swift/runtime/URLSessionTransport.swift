@@ -110,7 +110,7 @@ private protocol TaskListener: Sendable {
     func received(_ response: HTTPURLResponse)
     func received(_ data: Data)
     func opened()
-    func closed(_ code: Int)
+    func closed(_ code: Int, _ reason: Data?)
     func completed(_ error: (any Error)?)
 }
 
@@ -126,7 +126,7 @@ private struct Exchange: TaskListener {
 
     func received(_ data: Data) { body.yield(data) }
     func opened() {}
-    func closed(_ code: Int) {}
+    func closed(_ code: Int, _ reason: Data?) {}
 
     func completed(_ error: (any Error)?) {
         head.resolve(.failure(error ?? URLError(.badServerResponse)))
@@ -221,8 +221,16 @@ private final class SessionSocket: VeldSocket, TaskListener {
 
     func opened() { handshake.resolve(.success(())) }
 
-    /// FoundationNetworking reports a connection that broke with the code 0.
-    func closed(_ code: Int) { ended.resolve(.success(code == 0 ? nil : code)) }
+    func closed(_ code: Int, _ reason: Data?) {
+        #if canImport(FoundationNetworking)
+            // FoundationNetworking reports a connection that broke with the code 0, or as a normal
+            // close without a reason. A close of the server always has one there, if only an empty one.
+            let isBroken = code == 0 || reason == nil
+        #else
+            let isBroken = false
+        #endif
+        ended.resolve(.success(isBroken ? nil : code))
+    }
 
     func completed(_ error: (any Error)?) {
         handshake.resolve(.failure(error ?? URLError(.cannotConnectToHost)))
@@ -267,6 +275,6 @@ private final class SessionDelegate: NSObject, URLSessionDataDelegate, URLSessio
         _ session: URLSession, webSocketTask: URLSessionWebSocketTask,
         didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?
     ) {
-        listener(webSocketTask)?.closed(closeCode.rawValue)
+        listener(webSocketTask)?.closed(closeCode.rawValue, reason)
     }
 }

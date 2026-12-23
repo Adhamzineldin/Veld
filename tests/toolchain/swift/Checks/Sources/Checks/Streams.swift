@@ -140,29 +140,41 @@ private func checkSocketAccess(_ base: String) async throws {
 
 /// `flaky.ts` drops connections on purpose.
 func checkReconnect(_ base: String) async throws {
-    let again = Reconnect(initialDelay: 0.02, maxDelay: 0.1, retries: 3)
+    // A connection that lives as long as `maxDelay` counts as healthy, however slow the machine is.
+    let again = Reconnect(initialDelay: 0.02, maxDelay: 5, retries: 3)
     let client = StreamingLiveClient(ClientOptions(baseURL: base))
-    let ids = Box<[String]>([])
-    var seen: [Int32] = []
-    let options = StreamOptions(onEventId: { id in ids.change { $0.append(id) } }, reconnect: again)
-    for try await tick in client.roomEvents(.init(room: "resume-1"), options: options) { seen.append(tick.n) }
-    try expectEqual(seen, [0, 1, 2, 3])
-    try expectEqual(ids.get(), ["0", "1", "2", "3"])
-    try expectEqual(try await connections(base, "resume-1").map { $0["lastEventId"] }, [nil, "1"])
-
-    let plain = try await expectError(VeldTransportError.self, "no reconnect without the option") {
-        for try await _ in client.roomEvents(.init(room: "resume-2")) {}
-    }
-    try expectEqual(plain.message, "GET /live/rooms/{room}/events: the stream broke")
-    try await expectError(VeldTransportError.self, "the retries run out") {
-        for try await _ in client.roomEvents(.init(room: "always-1"), options: .init(reconnect: again)) {}
-    }
-    try expectEqual(try await connections(base, "always-1").count, 4)
+    try await checkDrops(client, base, again, resume: "reset", always: "alwaysreset")
+    #if canImport(FoundationNetworking)
+        // Apple's URLSession takes an orderly close in the middle of an answer for its end
+        // (spec/targets/swift.md section 7).
+        try await checkDrops(client, base, again, resume: "resume", always: "always")
+    #endif
     try await expectError(StreamingAPI.NoSuchRoom.self, "an answer is not tried again") {
         for try await _ in client.roomEvents(.init(room: "missing-1"), options: .init(reconnect: again)) {}
     }
     try expectEqual(try await connections(base, "missing-1").count, 1)
     try await checkSocketReconnect(client, base, again)
+}
+
+private func checkDrops(
+    _ client: StreamingLiveClient, _ base: String, _ again: Reconnect, resume: String, always: String
+) async throws {
+    let ids = Box<[String]>([])
+    var seen: [Int32] = []
+    let options = StreamOptions(onEventId: { id in ids.change { $0.append(id) } }, reconnect: again)
+    for try await tick in client.roomEvents(.init(room: "\(resume)-1"), options: options) { seen.append(tick.n) }
+    try expectEqual(seen, [0, 1, 2, 3])
+    try expectEqual(ids.get(), ["0", "1", "2", "3"])
+    try expectEqual(try await connections(base, "\(resume)-1").map { $0["lastEventId"] }, [nil, "1"])
+
+    let plain = try await expectError(VeldTransportError.self, "no reconnect without the option (\(resume))") {
+        for try await _ in client.roomEvents(.init(room: "\(resume)-2")) {}
+    }
+    try expectEqual(plain.message, "GET /live/rooms/{room}/events: the stream broke")
+    try await expectError(VeldTransportError.self, "the retries run out (\(always))") {
+        for try await _ in client.roomEvents(.init(room: "\(always)-1"), options: .init(reconnect: again)) {}
+    }
+    try expectEqual(try await connections(base, "\(always)-1").count, 4)
 }
 
 private func checkSocketReconnect(_ client: StreamingLiveClient, _ base: String, _ again: Reconnect) async throws {

@@ -130,6 +130,10 @@ All platforms:
 - A lone surrogate escape in JSON (`"\ud800"`) becomes U+FFFD, because a Swift `String` cannot hold it.
 - Uploads and answers are held in memory; only SSE and WebSocket are streamed.
 
+iOS and macOS:
+
+- When the server closes the connection in an orderly way in the middle of a stream (its process ended, say), `URLSession` reports a complete answer. The `VeldStream` then ends without an error and does not connect again. A connection that is reset is an error on every platform, and `reconnect` works for it. Where the end of a stream matters, let the contract say it with a last event.
+
 Linux and Windows, where Foundation's own implementation of `URLSession` is used:
 
 - A WebSocket message above about 16 KB arrives in pieces. The runtime joins them. When the cut falls inside a character that is not ASCII, Foundation ends the process, so keep messages with such text below that size.

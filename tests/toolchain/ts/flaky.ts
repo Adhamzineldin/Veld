@@ -2,7 +2,8 @@
 // SSE: `/live/rooms/<scenario>-<id>/events`; WebSocket: `/live/chat/<scenario>-<id>`. The scenarios are
 // `resume` (the first connection breaks after some items), `always` (every connection breaks),
 // `queue` (WebSocket: the first connection breaks at once, then it echoes), `missing` and `nosuch` (a
-// declared error) and `ok`. `GET /__seen?key=<key>` lists the connections of a scenario.
+// declared error) and `ok`. `reset` and `alwaysreset` (SSE) are `resume` and `always` with a connection
+// reset: Apple's URLSession takes an orderly close in the middle of an answer for its end. `GET /__seen?key=<key>` lists the connections of a scenario.
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { WebSocketServer } from 'ws';
@@ -24,6 +25,7 @@ export const conn = (room: string, lastEventId: string | undefined): number => {
 export const seen = (room: string): { at: number; lastEventId: string | undefined }[] => log.get(room) ?? [];
 
 function sse(room: string, req: http.IncomingMessage, res: http.ServerResponse): void {
+  if (room.includes('reset')) res.setHeader('connection', 'close');
   const lastId = req.headers['last-event-id'];
   const n = conn(room, typeof lastId === 'string' ? lastId : undefined);
   const kind = room.split('-')[0];
@@ -37,11 +39,16 @@ function sse(room: string, req: http.IncomingMessage, res: http.ServerResponse):
   if (kind === 'always') {
     res.flushHeaders();
     setTimeout(() => res.socket?.destroy(), 10);
-  } else if (kind === 'resume' && n === 1) {
+  } else if (kind === 'alwaysreset') {
+    res.flushHeaders();
+    setTimeout(() => res.socket?.resetAndDestroy(), 100);
+  } else if ((kind === 'resume' || kind === 'reset') && n === 1) {
     frame(0);
     frame(1);
-    setTimeout(() => res.socket?.destroy(), 20);
-  } else if (kind === 'resume') {
+    // A reset drops what the client has not read yet, so it gets more time.
+    if (kind === 'reset') setTimeout(() => res.socket?.resetAndDestroy(), 300);
+    else setTimeout(() => res.socket?.destroy(), 20);
+  } else if (kind === 'resume' || kind === 'reset') {
     // Resumes after the id the client reports.
     for (let i = Number(lastId) + 1; i <= Number(lastId) + 2; i += 1) frame(i);
     res.end();
@@ -86,7 +93,8 @@ export function serve(port = 0): Promise<{ server: http.Server; base: string }> 
     else if (req.url?.startsWith('/__seen?key=')) {
       // The connections the server saw, for tests in other processes (the Java client).
       const key = decodeURIComponent(req.url.slice('/__seen?key='.length));
-      res.writeHead(200, { 'content-type': 'application/json' });
+      // No connection is used twice: curl repeats a request by itself when an old one is reset.
+      res.writeHead(200, { 'content-type': 'application/json', connection: 'close' });
       res.end(JSON.stringify(seen(key)));
     } else res.writeHead(404).end();
   });
