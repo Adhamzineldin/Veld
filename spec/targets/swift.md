@@ -118,7 +118,7 @@ A contract error is a `struct` with `data` (its fields) and `context` (`status`,
 - **Local rule checks and the digest.** The client runs the rules of a request only while the last `Veld-Rules` header of the server equals its own digest, as the TypeScript client does. The first request of a client goes out with constraints checked only. `onContractMismatch` is called once per digest it has not seen.
 - **`decimal` equality.** `==` compares the number, so `1.50 == 1.5`; `same` and `canonical()` compare the text.
 - **Close codes.** 1000 and 1005 end `messages` normally. Any other code, or a lost connection, is a `VeldTransportError` when no typed error came before.
-- **Messages before the socket is open** wait in a queue. With `reconnect` a message that could not be sent stays for the next connection.
+- **Messages before the socket is open** wait in a queue. With `reconnect` a message that could not be sent stays for the next connection. A message already given to a connection that then breaks can be lost: nothing on a WebSocket confirms it.
 - **The token of a WebSocket** goes into the query as `access_token`, as in the other targets.
 - **A derived field in a `Draft`** is ignored when it is missing or malformed, and computed again.
 - **Header values with a line break** are a `VeldTransportError` that does not repeat the value.
