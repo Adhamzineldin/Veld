@@ -37,9 +37,10 @@ public struct ClientOptions: Sendable {
     public var rules = true
     /// The time limit of a call in seconds, in place of the one in the contract.
     public var timeout: TimeInterval?
-    /// Wait and send once more when the server answers `429` with a time that fits in the limit of
-    /// the call. Only for a `get` and an `@idempotent` endpoint with a `@limit`.
-    public var retryOnLimit = false
+    /// Wait and send once more when the server answers `429` with a `retryAfter` that fits in the
+    /// time limit of the call. Only for a `get` or an `@idempotent` endpoint with a `@limit`; with
+    /// `false`, and for every other call, the typed error comes at once.
+    public var retryOnLimit = true
     /// Called once for every version of the rules the server turns out to have.
     public var onContractMismatch: (@Sendable (ContractMismatch) -> Void)?
     /// How the client waits, in seconds. For tests.
@@ -55,7 +56,7 @@ public struct ClientOptions: Sendable {
         validate: Bool = true,
         rules: Bool = true,
         timeout: TimeInterval? = nil,
-        retryOnLimit: Bool = false,
+        retryOnLimit: Bool = true,
         onContractMismatch: (@Sendable (ContractMismatch) -> Void)? = nil,
         transport: any VeldTransport = URLSessionTransport.shared
     ) {

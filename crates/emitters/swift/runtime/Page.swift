@@ -14,4 +14,9 @@ public struct Page<Item: Sendable & Hashable>: Sendable, Hashable {
         self.page = page
         self.size = size
     }
+
+    /// The page with every item changed.
+    public func map<Other: Sendable & Hashable>(_ change: (Item) throws -> Other) rethrows -> Page<Other> {
+        Page<Other>(items: try items.map(change), total: total, page: page, size: size)
+    }
 }

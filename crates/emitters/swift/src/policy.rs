@@ -16,7 +16,7 @@ use crate::expr::{Scope, SwiftExpr};
 use crate::names;
 use crate::tree::{Form, Tree};
 use crate::types::{swift_type, write_fn};
-use crate::util::{doc_comment, one_line, swift_str};
+use crate::util::{WIDTH, call, doc_comment, one_line, swift_str};
 
 /// The type of the answers about feature flags.
 const FLAGS: &str = "flags: ((String) -> Bool)? = nil";
@@ -84,18 +84,6 @@ fn refuse(what: &str, why: &str, origin: &veld_ir::Origin) -> GenDiagnostic {
     );
     diag.origin = Some(origin.clone());
     diag
-}
-
-/// `func f(a: A, b: B) -> R {`, broken over lines when it is long.
-fn open_function(w: &mut CodeWriter, name: &str, params: &[String], result: &str) {
-    let line = format!("{name}({}) -> {result}", params.join(", "));
-    if line.len() <= 100 {
-        w.open(line);
-    } else {
-        w.line(format!("{name}(")).indent();
-        w.line(params.join(",\n"));
-        w.dedent().line(format!(") -> {result} {{")).indent();
-    }
 }
 
 /// `values["booking"] = BookingsAPI.Booking.write(booking)`.
@@ -189,12 +177,14 @@ fn write_policy(w: &mut CodeWriter, tree: &Tree<'_>, policy: &Policy, name: &str
     if flagged {
         params.push(FLAGS.into());
     }
-    open_function(
+    call(
         w,
+        1,
         &format!("public static func {name}"),
         &params,
-        "PolicyVerdict",
+        " -> PolicyVerdict {",
     );
+    w.indent();
     write_values(w, tree, &given);
     w.line(format!(
         "return {}Verdict(RuleObject(values), now.epochMilliseconds, {})",
@@ -464,7 +454,14 @@ fn write_can_function(
         docs.push_str("\n- Parameter flags: which feature flags are on");
     }
     doc_comment(w, Some(docs.trim_end()));
-    open_function(w, &format!("public static func {name}"), &params, "Bool");
+    call(
+        w,
+        1,
+        &format!("public static func {name}"),
+        &params,
+        " -> Bool {",
+    );
+    w.indent();
     let codes: Vec<&str> = checks.iter().map(|c| c.code.as_str()).collect();
     let needs_try = checks.iter().any(|c| c.needs_try);
     let body = format!(
@@ -508,10 +505,13 @@ fn policy_check(
             None => notes.push("the type of a computed argument of a policy".into()),
         }
     }
+    let line = args.join(", ");
     let object = if args.is_empty() {
         "[:]".into()
+    } else if line.len() <= WIDTH / 2 {
+        format!("[{line}]")
     } else {
-        format!("[{}]", args.join(", "))
+        format!("[\n    {},\n]", args.join(",\n    "))
     };
     let flags = if is_flagged(policy) { "flags" } else { "nil" };
     let now = "now.epochMilliseconds";

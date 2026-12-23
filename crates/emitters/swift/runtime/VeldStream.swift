@@ -13,6 +13,17 @@ public struct VeldStream<Element: Sendable>: AsyncSequence, Sendable {
     let options: StreamOptions
     let read: @Sendable (VeldReader) throws -> Element
 
+    init(
+        _ core: ClientCore, _ endpoint: Endpoint, _ request: RequestParts, _ options: StreamOptions,
+        read: @escaping @Sendable (VeldReader) throws -> Element
+    ) {
+        self.core = core
+        self.endpoint = endpoint
+        self.request = request
+        self.options = options
+        self.read = read
+    }
+
     public func makeAsyncIterator() -> AsyncIterator {
         AsyncIterator(stream: self, lastEventId: options.lastEventId)
     }

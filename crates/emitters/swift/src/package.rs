@@ -62,15 +62,22 @@ pub fn emit_namespaces(
         } else {
             format!("/// The declarations of the package `{}`.", package.name)
         });
-        w.open(format!("public enum {ns}"));
+        let mut body = CodeWriter::with_unit("    ");
         for d in tree.decls.iter().map(|d| tree.ir.decl(*d)) {
             if let (DeclKind::Const(c), true) = (&d.kind, d.package == id) {
-                models::write_const(&mut w, tree, d, c, &mut diags);
+                models::write_const(&mut body, tree, d, c, &mut diags);
             }
         }
-        messages::write_catalogs(&mut w, tree, id, &mut diags);
-        policy::write_policies(&mut w, tree, policies, id, &mut diags);
-        w.close();
+        messages::write_catalogs(&mut body, tree, id, &mut diags);
+        policy::write_policies(&mut body, tree, policies, id, &mut diags);
+        let body = body.finish();
+        if body.trim().is_empty() {
+            w.line(format!("public enum {ns} {{}}"));
+        } else {
+            w.open(format!("public enum {ns}"));
+            w.line(body.trim_matches('\n'));
+            w.close();
+        }
         let path = format!("{dir}/{}/{ns}.swift", folder(tree, id));
         add_file(files, &path, swift_file(&w.finish()))?;
     }

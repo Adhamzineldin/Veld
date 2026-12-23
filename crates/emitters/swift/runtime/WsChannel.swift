@@ -7,11 +7,11 @@ import Foundation
 ///     for try await heard in chat.messages { print(heard.text) }
 ///
 /// `messages` ends when the server closes normally or `close()` is called, and throws the typed
-/// error of the contract, or a `VeldTransportError` when the connection breaks. Letting go of the
-/// channel closes it.
+/// error of the contract, or a `VeldTransportError` when the connection breaks. The channel closes
+/// when nobody holds it or its `messages` any more.
 public final class WsChannel<In: Sendable, Out: Sendable>: Sendable {
     /// What the server sends. For one reader.
-    public let messages: AsyncThrowingStream<Out, any Error>
+    public let messages: WsMessages<Out>
 
     private let link: SocketLink
     private let write: @Sendable (In) throws -> Json
@@ -23,23 +23,20 @@ public final class WsChannel<In: Sendable, Out: Sendable>: Sendable {
     ) throws {
         try core.check(endpoint, request)
         let (messages, sink) = AsyncThrowingStream<Out, any Error>.makeStream()
-        self.messages = messages
         self.write = { message in
             let json = write(message)
             try core.check(endpoint, message: json, schema)
             return json
         }
-        link = SocketLink(core, endpoint, request, options) { event in
+        let link = SocketLink(core, endpoint, request, options) { event in
             switch event {
             case .frame(let json): sink.yield(try core.decode(endpoint, json, read))
             case .end(let error): sink.finish(throwing: error)
             }
         }
+        self.link = link
+        self.messages = WsMessages(stream: messages, owner: SocketOwner(link))
         link.start()
-    }
-
-    deinit {
-        link.close()
     }
 
     /// Checks a message and sends it. While the connection is being made it waits in a queue.
@@ -54,6 +51,35 @@ public final class WsChannel<In: Sendable, Out: Sendable>: Sendable {
     public func close() {
         link.close()
     }
+}
+
+/// What the server sends over a `WsChannel`. Reading it keeps the channel open.
+public struct WsMessages<Element: Sendable>: AsyncSequence, Sendable {
+    fileprivate let stream: AsyncThrowingStream<Element, any Error>
+    fileprivate let owner: SocketOwner
+
+    public func makeAsyncIterator() -> Iterator {
+        Iterator(base: stream.makeAsyncIterator(), owner: owner)
+    }
+
+    public struct Iterator: AsyncIteratorProtocol {
+        fileprivate var base: AsyncThrowingStream<Element, any Error>.Iterator
+        fileprivate let owner: SocketOwner
+
+        public mutating func next() async throws -> Element? {
+            defer { withExtendedLifetime(owner) {} }
+            return try await base.next()
+        }
+    }
+}
+
+/// Closes the connection when the channel, its messages and their reader are all gone.
+private final class SocketOwner: Sendable {
+    private let link: SocketLink
+
+    init(_ link: SocketLink) { self.link = link }
+
+    deinit { link.close() }
 }
 
 /// The side of a channel that has no messages.

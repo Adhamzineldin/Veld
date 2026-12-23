@@ -86,6 +86,28 @@ pub fn doc_comment(w: &mut CodeWriter, text: Option<&str>) {
     }
 }
 
+/// The longest line the generator writes when it can break it.
+pub const WIDTH: usize = 100;
+
+/// Writes `head(args)tail` on one line when it is short, else one argument per line. `depth` is
+/// how far the line is indented.
+pub fn call(w: &mut CodeWriter, depth: usize, head: &str, args: &[String], tail: &str) {
+    let line = format!("{head}({}){tail}", args.join(", "));
+    if depth * 4 + line.len() <= WIDTH || args.is_empty() {
+        w.line(line);
+        return;
+    }
+    w.line(format!("{head}(")).indent();
+    for (i, arg) in args.iter().enumerate() {
+        w.line(if i + 1 < args.len() {
+            format!("{arg},")
+        } else {
+            arg.clone()
+        });
+    }
+    w.dedent().line(format!("){tail}"));
+}
+
 /// Adds a file, reporting a clash of paths as `E0899`.
 ///
 /// # Errors

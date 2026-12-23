@@ -8,7 +8,7 @@ use crate::package::folder;
 use crate::policy::{self, Policies};
 use crate::tree::{Form, Tree};
 use crate::types::{read_fn, schema_expr, swift_type, write_fn};
-use crate::util::{add_file, doc_comment, one_line, swift_file, swift_str};
+use crate::util::{add_file, call, doc_comment, one_line, swift_file, swift_str};
 
 /// The member of the client that holds the runtime.
 const CORE: &str = "veldCore";
@@ -141,10 +141,8 @@ fn write_client(w: &mut CodeWriter, tree: &Tree<'_>, svc: &Service, name: &str, 
     if !validate {
         args.push("validates: false".into());
     }
-    w.line(format!(
-        "private static let service = ServiceInfo({})",
-        args.join(", ")
-    ));
+    let head = "private static let service = ServiceInfo";
+    call(w, 1, head, &args, "");
     w.close();
 }
 
@@ -272,11 +270,8 @@ fn write_parts(w: &mut CodeWriter, tree: &Tree<'_>, ep: &Endpoint) {
         } else {
             format!("{write}(self.{ident})")
         };
-        w.line(format!(
-            "parts.add({}, {}, {value})",
-            place(p),
-            schema_expr(tree, &p.ty, &p.constraints)
-        ));
+        let args = [place(p), schema_expr(tree, &p.ty, &p.constraints), value];
+        call(w, 3, "parts.add", &args, "");
     }
     if ep.rules.version.is_some() {
         w.line(format!(
@@ -363,7 +358,10 @@ fn method_docs(w: &mut CodeWriter, tree: &Tree<'_>, ep: &Endpoint) {
             .iter()
             .map(|e| format!("`{}`", tree.type_name(e.decl)))
             .collect();
-        text.push_str(&format!("\n\n- Throws: {}.", names.join(", ")));
+        text.push_str("\n\n- Throws: the errors of the contract, and `VeldHttpError` or `VeldTransportError`:");
+        for name in names {
+            text.push_str(&format!("\n  - {name}"));
+        }
     }
     doc_comment(w, Some(&text));
     if let Some(m) = &ep.deprecated {
@@ -385,48 +383,80 @@ fn write_method(w: &mut CodeWriter, tree: &Tree<'_>, ep: &Endpoint, m: &Members)
         Kind::Sse => "options: StreamOptions = StreamOptions()",
         Kind::Ws => "options: WsOptions = WsOptions()",
     };
-    let (params, parts) = if has_request(ep) {
-        (
-            format!("_ request: {}, {options}", m.request),
-            "request.veldParts()",
-        )
+    let mut params = Vec::new();
+    if has_request(ep) {
+        params.push(format!("_ request: {}", m.request));
+    }
+    params.push(options.to_string());
+    let parts = if has_request(ep) {
+        "request.veldParts()"
     } else {
-        (options.to_string(), "RequestParts()")
+        "RequestParts()"
     };
-    let head = format!("public func {}({params})", m.method);
-    let core = format!("Self.{}, {parts}", m.endpoint);
-    match (kind(ep), &ep.success.ty) {
+    let head = format!("public func {}", m.method);
+    let result = match (kind(ep), &ep.success.ty) {
         (Kind::Http, Some(ty)) => {
-            w.open(format!(
-                "{head} async throws -> {}",
-                swift_type(tree, ty, Form::Full)
-            ));
-            let read = read_fn(tree, ty, Form::Full);
-            w.line(format!("try await {CORE}.call({core}, options, {read})"));
+            format!(" async throws -> {}", swift_type(tree, ty, Form::Full))
         }
-        (Kind::Http, None) => {
-            w.open(format!("{head} async throws"));
-            w.line(format!("try await {CORE}.call({core}, options)"));
-        }
+        (Kind::Http, None) => " async throws".into(),
         (Kind::Sse, ty) => {
             let item = ty
                 .as_ref()
                 .map_or("Json".into(), |t| swift_type(tree, t, Form::Full));
-            let read = ty
-                .as_ref()
-                .map_or("Read.json".into(), |t| sendable_read(tree, t));
-            w.open(format!("{head} -> VeldStream<{item}>"));
-            w.line("VeldStream(").indent();
-            w.line(format!(
-                "core: {CORE}, endpoint: Self.{}, request: {parts},",
-                m.endpoint
-            ));
-            w.line(format!("options: options, read: {read})"));
-            w.dedent();
+            format!(" -> VeldStream<{item}>")
         }
-        (Kind::Ws, out) => write_ws(w, tree, ep, (&head, &core), out.as_ref()),
-    }
+        (Kind::Ws, out) => {
+            let sent = ep.params.iter().find(|p| p.stream);
+            let input = sent.map_or("Never".into(), |p| swift_type(tree, &p.ty, Form::Input));
+            let output = out
+                .as_ref()
+                .map_or("Never".into(), |t| swift_type(tree, t, Form::Full));
+            format!(" throws -> WsChannel<{input}, {output}>")
+        }
+    };
+    call(w, 1, &head, &params, &format!("{result} {{"));
+    w.indent();
+    write_body(w, tree, ep, m, parts);
     w.close();
+}
+
+fn write_body(w: &mut CodeWriter, tree: &Tree<'_>, ep: &Endpoint, m: &Members, parts: &str) {
+    let ty = ep.success.ty.as_ref();
+    let mut args = vec![
+        format!("Self.{}", m.endpoint),
+        parts.to_string(),
+        "options".into(),
+    ];
+    match kind(ep) {
+        Kind::Http => {
+            args.extend(ty.map(|t| read_fn(tree, t, Form::Full)));
+            call(w, 2, &format!("try await {CORE}.call"), &args, "");
+        }
+        Kind::Sse => {
+            let read = ty.map_or("Read.json".into(), |t| sendable_read(tree, t));
+            args.insert(0, CORE.into());
+            args.push(format!("read: {read}"));
+            call(w, 2, "VeldStream", &args, "");
+        }
+        Kind::Ws => {
+            let sent = ep.params.iter().find(|p| p.stream);
+            let schema = sent.map_or(".json".into(), |p| schema_expr(tree, &p.ty, &p.constraints));
+            let write = sent.map_or("NoMessages.write".into(), |p| {
+                let f = write_fn(tree, &p.ty, Form::Input);
+                if f.contains('(') {
+                    format!("{{ {f}($0) }}")
+                } else {
+                    f
+                }
+            });
+            let read = ty.map_or("NoMessages.read".into(), |t| sendable_read(tree, t));
+            args.insert(0, CORE.into());
+            args.push(format!("schema: {schema}"));
+            args.push(format!("write: {write}"));
+            args.push(format!("read: {read}"));
+            call(w, 2, "try WsChannel", &args, "");
+        }
+    }
 }
 
 /// The reader as a `@Sendable` closure. A composed one is built inside it.
@@ -437,31 +467,4 @@ fn sendable_read(tree: &Tree<'_>, ty: &Type) -> String {
     } else {
         read
     }
-}
-
-fn write_ws(
-    w: &mut CodeWriter,
-    tree: &Tree<'_>,
-    ep: &Endpoint,
-    (head, core): (&str, &str),
-    out: Option<&Type>,
-) {
-    let sent = ep.params.iter().find(|p| p.stream);
-    let input = sent.map_or("Never".into(), |p| swift_type(tree, &p.ty, Form::Input));
-    let output = out.map_or("Never".into(), |t| swift_type(tree, t, Form::Full));
-    let write = sent.map_or("NoMessages.write".into(), |p| {
-        let f = write_fn(tree, &p.ty, Form::Input);
-        if f.contains('(') {
-            format!("{{ {f}($0) }}")
-        } else {
-            f
-        }
-    });
-    let read = out.map_or("NoMessages.read".into(), |t| sendable_read(tree, t));
-    let schema = sent.map_or(".json".into(), |p| schema_expr(tree, &p.ty, &p.constraints));
-    w.open(format!("{head} throws -> WsChannel<{input}, {output}>"));
-    w.line("try WsChannel(").indent();
-    w.line(format!("{CORE}, {core}, options,"));
-    w.line(format!("schema: {schema}, write: {write}, read: {read})"));
-    w.dedent();
 }

@@ -399,11 +399,9 @@ fn convert(tree: &Tree<'_>, ty: &Type, form: Form, value: &str) -> Option<String
         Type::Map(t) => {
             convert(tree, t, form, "$0").map(|code| format!("{value}.mapValues {{ {code} }}"))
         }
-        Type::Page(t) => convert(tree, t, form, "$0").map(|code| {
-            format!(
-                "Page(items: {value}.items.map {{ {code} }}, total: {value}.total, page: {value}.page, size: {value}.size)"
-            )
-        }),
+        Type::Page(t) => {
+            convert(tree, t, form, "$0").map(|code| format!("{value}.map {{ {code} }}"))
+        }
         Type::Decl(id) => {
             let name = tree.form_name(*id, form);
             (name != tree.type_name(*id)).then(|| format!("{name}({value})"))

@@ -23,6 +23,9 @@ let client = {client}(ClientOptions(baseURL: "https://api.example.com", bearer: 
   `CallOptions` (a time limit, and `onResponse` for the status and the headers, such as the `ETag`).
 - Cancelling the task cancels the call, which then throws `CancellationError`.
 - Without another limit, and without one in the contract, a call ends after 60 seconds.
+- A `get` or an `@idempotent` call that the server refuses with `429` waits the time the server names
+  and is sent once more, when that fits in its time limit. `ClientOptions(retryOnLimit: false)` turns
+  the wait off.
 
 ## Errors
 

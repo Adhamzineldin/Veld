@@ -140,6 +140,8 @@ private final class SessionSocket: VeldSocket, TaskListener {
     private let task: URLSessionWebSocketTask
     #if canImport(FoundationNetworking)
         private let partial = Locked("")
+        /// What was still unread when the socket closed, once it has.
+        private let unread = Locked<ArraySlice<URLSessionWebSocketTask.Message>?>(nil)
     #endif
 
     init(_ task: URLSessionWebSocketTask) {
@@ -151,16 +153,31 @@ private final class SessionSocket: VeldSocket, TaskListener {
     }
 
     func receive() async throws -> VeldSocketEvent {
-        while true {
-            let message: URLSessionWebSocketTask.Message
-            do {
-                message = try await task.receive()
-            } catch {
-                return .closed(code: await closeCode())
-            }
+        while let message = await next() {
             if let text = whole(message) { return .text(text) }
         }
+        return .closed(code: await closeCode())
     }
+
+    #if canImport(FoundationNetworking)
+        /// FoundationNetworking fails every `receive` as soon as the server has closed the socket,
+        /// also when messages that came before are still in its buffer, such as the error right
+        /// before the close. Nothing gives them out, so they are read from the buffer itself. If a
+        /// later version has no such buffer, only those messages are lost.
+        private func next() async -> URLSessionWebSocketTask.Message? {
+            if unread.withLock({ $0 == nil }) {
+                if let message = try? await task.receive() { return message }
+                let buffer = Mirror(reflecting: task).children.first { $0.label == "receiveBuffer" }
+                let messages = buffer?.value as? [URLSessionWebSocketTask.Message] ?? []
+                unread.withLock { $0 = messages[...] }
+            }
+            return unread.withLock { $0?.popFirst() }
+        }
+    #else
+        private func next() async -> URLSessionWebSocketTask.Message? {
+            try? await task.receive()
+        }
+    #endif
 
     func close() {
         task.cancel(with: .normalClosure, reason: nil)

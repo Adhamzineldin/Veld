@@ -7,7 +7,7 @@ use veld_ir::{Decl, Expr, ExprKind, Field, Origin, Scalar, Type};
 use crate::expr::SwiftExpr;
 use crate::tree::{Form, Tree};
 use crate::types::write_fn;
-use crate::util::{str_array, swift_str};
+use crate::util::{WIDTH, str_array, swift_str};
 
 /// Whether a client has something to check or to compute for the declaration. Audited rules are
 /// the server's.
@@ -84,7 +84,12 @@ pub fn write_rule_set(
 /// `.init("id", "name", reads: [...]) { v in <body> },`
 fn write_closure(w: &mut CodeWriter, head: &[String], body: &str) {
     w.line(".init(").indent();
-    w.line(head.join(", "));
+    let line = head.join(", ");
+    w.line(if line.len() + 16 <= WIDTH {
+        line
+    } else {
+        head.join(",\n")
+    });
     w.dedent();
     // A closure that does not read the value would warn about `v`.
     let var = if body.contains("v.") { "v" } else { "_" };
