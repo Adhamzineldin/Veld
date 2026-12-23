@@ -126,3 +126,19 @@ After generating, writes one file for each generated interface that the applicat
 - `result.stubs` is `[ { "target", "implements", "path", "action": "create" | "keep" } ]`; with `--dry-run` nothing is written.
 
 The loop of an agent: `generate --stubs`, write the handlers, `check --impl`, `test`, until both pass.
+
+## 10. `veld mcp`
+
+The commands an agent needs, as a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin and stdout (newline-delimited JSON-RPC). It is optional and has no logic of its own: a call runs the same program with `--format json` and returns the document of section 2, as `structuredContent` and as text.
+
+| Tool | Arguments | Command |
+|---|---|---|
+| `check` | `paths`, `impl`, `strict` | `veld check` |
+| `context` | `packages` | `veld context` |
+| `impact` | `against`, `offline` | `veld impact` |
+| `generate` | `target`, `dry_run`, `stubs`, `accept_breaking` | `veld generate` |
+
+- All arguments are optional. One the tool does not have is error `-32602`. There is no argument for `--force`.
+- A document with `"ok": false` is a normal result: the tool worked and the contracts are at fault. `isError` is `true` only when the program printed no document.
+- `check`, `context` and `impact` are marked `readOnlyHint`. `generate` is not, and is neither destructive nor open-world.
+- The project is found from the directory the server is started in, or with `--config`.

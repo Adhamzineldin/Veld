@@ -7,11 +7,15 @@
 //! - `spec/diagnostics.md`: every diagnostic code, from `veld_compiler::codes`
 //! - `spec/ir.d.ts`: the TypeScript types of the IR and the plugin messages
 //! - `editors/veld.toml.schema.json`: the JSON Schema of `veld.toml`, for editor completion and validation, with copies bundled into the VS Code and JetBrains plugins
+//! - copies of `skills/veld/SKILL.md`, the skill for coding agents, in the npm and pip packages
 
 use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+
+/// The skill as it is written by hand; the packages carry copies.
+const SKILL: &str = include_str!("../../skills/veld/SKILL.md");
 
 /// `(path relative to the repository root, contents)` of every generated file.
 pub fn outputs() -> Result<Vec<(&'static str, String)>> {
@@ -20,6 +24,8 @@ pub fn outputs() -> Result<Vec<(&'static str, String)>> {
     language.push('\n');
     let grammar = crate::grammar::tm_language(&language)?;
     let schema = crate::schema::veld_toml();
+    // A checkout may have CRLF line ends.
+    let skill = SKILL.replace("\r\n", "\n");
     Ok(vec![
         ("editors/veld-language.json", language),
         (
@@ -41,6 +47,8 @@ pub fn outputs() -> Result<Vec<(&'static str, String)>> {
             "editors/jetbrains/src/main/resources/schemas/veld.toml.schema.json",
             schema,
         ),
+        ("distribution/npm/skills/veld/SKILL.md", skill.clone()),
+        ("distribution/pip/veld/skills/veld/SKILL.md", skill),
     ])
 }
 
@@ -80,7 +88,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         assert!(run(tmp.path(), true).is_err(), "nothing is generated yet");
         let written = run(tmp.path(), false).unwrap();
-        assert_eq!(written.len(), 8);
+        assert_eq!(written.len(), 10);
         assert!(run(tmp.path(), true).unwrap().is_empty());
         fs::write(tmp.path().join("editors/veld-language.json"), "{}").unwrap();
         let err = run(tmp.path(), true).unwrap_err().to_string();

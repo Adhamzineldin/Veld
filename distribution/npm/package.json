@@ -33,6 +33,7 @@
     "package.json",
     "bin/",
     "binaries/",
+    "skills/",
     "install.js",
     "README.md",
     "LICENSE"

@@ -48,6 +48,7 @@ pub fn run(ui: &Ui, config: Option<&std::path::Path>, command: &Command) -> Opti
         | Command::Debug(_)
         | Command::Doctor
         | Command::Completions { .. }
+        | Command::Mcp
         | Command::Lsp => return None,
     })
 }

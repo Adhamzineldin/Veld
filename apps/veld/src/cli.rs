@@ -74,6 +74,7 @@ impl Command {
             Command::Plugin(_) => "plugin",
             Command::Debug(_) => "debug",
             Command::Lsp => "lsp",
+            Command::Mcp => "mcp",
             Command::Completions { .. } => "completions",
             Command::Add(_) => "add",
             Command::Install(_) => "install",
@@ -90,7 +91,7 @@ impl Command {
         watches
             || matches!(
                 self,
-                Command::Watch(_) | Command::Lsp | Command::Completions { .. }
+                Command::Watch(_) | Command::Lsp | Command::Mcp | Command::Completions { .. }
             )
     }
 }
@@ -131,6 +132,8 @@ pub enum Command {
     /// Create and test emitter plugins
     #[command(subcommand)]
     Plugin(PluginCommand),
+    /// Offer check, context, impact and generate to a coding agent as MCP tools on stdin and stdout
+    Mcp,
 
     /// Internal commands for debugging the compiler
     #[command(hide = true, subcommand)]

@@ -30,6 +30,7 @@ const commands: Cmd[] = [
   { key: 'veld plugin', about: 'Create and test emitter plugins.' },
   { key: 'veld plugin new', about: 'Scaffold a plugin project in ./<name> (a TypeScript project by default).' },
   { key: 'veld plugin test', about: 'Run the protocol conformance suite against a plugin command. Exits 1 on any failure.' },
+  { key: 'veld mcp', about: 'Offer check, context, impact and generate to a coding agent as MCP tools on stdin and stdout. Each call returns the document of --format json.' },
   { key: 'veld add', about: 'Add a registry package to veld.toml, resolve the whole graph and pin it in veld.lock.' },
   { key: 'veld install', about: 'Install exactly the packages pinned in veld.lock, verifying every checksum.' },
   { key: 'veld publish', about: 'Pack this project\'s library or service and upload it to the registry.' },

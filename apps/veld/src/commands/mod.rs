@@ -17,6 +17,7 @@ mod hooks;
 mod impact;
 mod init;
 mod lsp;
+mod mcp;
 mod plugin;
 mod prove;
 mod registry;
@@ -66,6 +67,7 @@ pub fn run(cli: &Cli, ui: &Ui) -> Result<Exit> {
         Command::Doctor => doctor::run(ui, config),
         Command::Debug(cmd) => debug::run(ui, config, cmd),
         Command::Lsp => lsp::run(),
+        Command::Mcp => mcp::run(config),
         Command::Completions { shell } => {
             let mut script = Vec::new();
             clap_complete::generate(*shell, &mut Cli::command(), "veld", &mut script);

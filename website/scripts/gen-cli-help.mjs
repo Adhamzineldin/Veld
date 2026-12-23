@@ -22,7 +22,7 @@ const commands = [
   ['context'], ['impact'], ['guard'], ['test'],
   ['export'], ['export', 'openapi'], ['export', 'asyncapi'], ['export', 'rules'], ['export', 'runtime-schema'],
   ['export', 'slo'], ['export', 'retention'], ['export', 'ir'],
-  ['plugin'], ['plugin', 'new'], ['plugin', 'test'],
+  ['plugin'], ['plugin', 'new'], ['plugin', 'test'], ['mcp'],
   ['add'], ['install'], ['publish'], ['login'], ['logout'],
   ['registry'], ['registry', 'info'], ['registry', 'search'], ['registry', 'versions'], ['registry', 'token'],
 ];
