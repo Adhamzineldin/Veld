@@ -60,12 +60,15 @@ fn watch_regenerates_reports_errors_inline_and_recovers() {
     let mut tree_guard = ProcessTree::spawn_logged(&mut cmd, &log).unwrap();
 
     // The first run is announced, with the watched paths in the header.
-    let text = wait_until("the first run", &log, |t| t.contains("ready in"));
+    // Its last line is waited for: the log is read while it is written.
+    let text = wait_until("the first run", &log, |t| {
+        t.contains("watching for changes")
+    });
+    assert!(text.contains("ready in"), "{text}");
     assert!(
         text.contains("veld.toml") && text.contains("contracts"),
         "{text}"
     );
-    assert!(text.contains("watching for changes"), "{text}");
     assert!(any_file_contains(&dir.join("generated"), "Greeting"));
 
     // An edit regenerates, with a timestamp and the changed file.
