@@ -229,7 +229,12 @@ fn build() -> Result<Kotlin, Unavailable> {
     }
     generated.retain(|path, _| path.ends_with(".kt"));
     let compile = Compiler { script, work };
-    let strict = ["-jvm-target=1.8", "-Xexplicit-api=strict"];
+    // `-Xjdk-release` hides what the JDK got after Java 8, which `-jvm-target` alone does not.
+    let strict = [
+        "-jvm-target=1.8",
+        "-Xjdk-release=8",
+        "-Xexplicit-api=strict",
+    ];
     let gen_jar = compile.jar("generated", &okhttp, &strict, &generated);
     let mut classpath = vec![gen_jar];
     classpath.extend(okhttp);
