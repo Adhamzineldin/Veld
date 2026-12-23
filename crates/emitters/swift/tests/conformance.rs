@@ -67,3 +67,37 @@ fn a_capability_that_is_not_declared_is_reported_not_silently_ignored() {
         assert_eq!(reported, !caps.supports(feature), "{}", fixture.name);
     }
 }
+
+/// Every opt-in feature the client declares passes the gate and makes files.
+#[test]
+fn declared_features_are_generated() {
+    use veld_emit_conformance as shared;
+    type Check = fn(&dyn DynGenerator) -> Result<(), String>;
+    let checks: [(&str, Check); 12] = [
+        ("rollout", shared::check_rollout_is_generated),
+        ("derived", shared::check_derived_is_generated),
+        ("version", shared::check_version_is_generated),
+        ("idempotency", shared::check_idempotency_is_generated),
+        ("sagas", shared::check_sagas_are_generated),
+        ("timed", shared::check_timed_is_generated),
+        ("flags", shared::check_flags_are_generated),
+        ("timeouts", shared::check_timeouts_are_generated),
+        ("slo", shared::check_slo_is_generated),
+        ("tenancy", shared::check_tenancy_is_generated),
+        ("limits", shared::check_limits_are_generated),
+        ("messages", shared::check_messages_are_generated),
+    ];
+    for (name, check) in checks {
+        if let Err(why) = check(&Swift) {
+            panic!("{name}: {why}");
+        }
+    }
+}
+
+/// What only a server does leaves the client as it is.
+#[test]
+fn server_features_do_not_change_the_client() {
+    veld_emit_conformance::check_events_are_ignored_by_clients(&Swift).unwrap();
+    veld_emit_conformance::check_events_delivery_is_ignored_by_clients(&Swift).unwrap();
+    veld_emit_conformance::check_events_outbox_is_ignored_by_clients(&Swift).unwrap();
+}
