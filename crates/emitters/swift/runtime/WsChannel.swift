@@ -1,0 +1,215 @@
+import Foundation
+
+/// A typed WebSocket. It connects by itself; messages sent before it is open wait for it.
+///
+///     let chat = try client.chat(.init(room: "a"))
+///     try await chat.send(.init(text: "hello"))
+///     for try await heard in chat.messages { print(heard.text) }
+///
+/// `messages` ends when the server closes normally or `close()` is called, and throws the typed
+/// error of the contract, or a `VeldTransportError` when the connection breaks. Letting go of the
+/// channel closes it.
+public final class WsChannel<In: Sendable, Out: Sendable>: Sendable {
+    /// What the server sends. For one reader.
+    public let messages: AsyncThrowingStream<Out, any Error>
+
+    private let link: SocketLink
+    private let write: @Sendable (In) throws -> Json
+
+    init(
+        _ core: ClientCore, _ endpoint: Endpoint, _ request: RequestParts, _ options: WsOptions,
+        schema: VeldSchema, write: @escaping @Sendable (In) -> Json,
+        read: @escaping @Sendable (VeldReader) throws -> Out
+    ) throws {
+        try core.check(endpoint, request)
+        let (messages, sink) = AsyncThrowingStream<Out, any Error>.makeStream()
+        self.messages = messages
+        self.write = { message in
+            let json = write(message)
+            try core.check(endpoint, message: json, schema)
+            return json
+        }
+        link = SocketLink(core, endpoint, request, options) { event in
+            switch event {
+            case .frame(let json): sink.yield(try core.decode(endpoint, json, read))
+            case .end(let error): sink.finish(throwing: error)
+            }
+        }
+        link.start()
+    }
+
+    deinit {
+        link.close()
+    }
+
+    /// Checks a message and sends it. While the connection is being made it waits in a queue.
+    ///
+    /// - Throws: the `ValidationError` of the contract for a message that breaks it, and
+    ///   `VeldTransportError` when the channel is closed.
+    public func send(_ message: In) async throws {
+        try await link.send(write(message).canonicalText)
+    }
+
+    /// Closes the channel. `messages` ends without an error.
+    public func close() {
+        link.close()
+    }
+}
+
+/// The side of a channel that has no messages.
+enum NoMessages {
+    static func write(_ message: Never) -> Json {}
+    static func read(_ reader: VeldReader) throws -> Never {
+        throw VeldTransportError("the contract has no messages from the server here")
+    }
+}
+
+/// The connection under a `WsChannel`: opens it, opens it again when that is wanted, and keeps the
+/// messages that cannot be sent yet.
+private final class SocketLink: Sendable {
+    enum Event {
+        case frame(Json)
+        case end((any Error)?)
+    }
+
+    private struct State {
+        var socket: (any VeldSocket)?
+        var outbox: ArraySlice<String> = []
+        var isSending = false
+        var isClosed = false
+        var pump: Task<Void, Never>?
+    }
+
+    private let core: ClientCore
+    private let endpoint: Endpoint
+    private let request: RequestParts
+    private let reconnect: Reconnect?
+    private let report: @Sendable (Event) throws -> Void
+    private let state = Locked(State())
+
+    init(
+        _ core: ClientCore, _ endpoint: Endpoint, _ request: RequestParts, _ options: WsOptions,
+        report: @escaping @Sendable (Event) throws -> Void
+    ) {
+        self.core = core
+        self.endpoint = endpoint
+        self.request = request
+        reconnect = options.reconnect
+        self.report = report
+    }
+
+    func start() {
+        let pump = Task { await run() }
+        state.withLock { $0.pump = pump }
+    }
+
+    func close() { end(nil) }
+
+    /// Ends the channel once. Later calls do nothing.
+    private func end(_ error: (any Error)?) {
+        let last: State? = state.withLock { state in
+            if state.isClosed { return nil }
+            let last = state
+            state.isClosed = true
+            state.socket = nil
+            state.outbox = []
+            return last
+        }
+        guard let last else { return }
+        last.socket?.close()
+        last.pump?.cancel()
+        try? report(.end(error))
+    }
+
+    func send(_ text: String) async throws {
+        let isClosed = state.withLock { state in
+            if !state.isClosed { state.outbox.append(text) }
+            return state.isClosed
+        }
+        if isClosed { throw VeldTransportError("\(endpoint.name): the WebSocket is closed") }
+        await flush()
+    }
+
+    /// Sends what waits, one message at a time and in order. A message that could not be sent stays
+    /// for the next connection.
+    private func flush() async {
+        while true {
+            let next: (any VeldSocket, String)? = state.withLock { state in
+                guard !state.isSending, let socket = state.socket, let text = state.outbox.first else { return nil }
+                state.isSending = true
+                return (socket, text)
+            }
+            guard let (socket, text) = next else { return }
+            let isSent: Bool
+            do {
+                try await socket.send(text)
+                isSent = true
+            } catch {
+                isSent = false
+            }
+            state.withLock { state in
+                state.isSending = false
+                if isSent {
+                    state.outbox = state.outbox.dropFirst()
+                } else {
+                    // The reader hears that the connection broke and opens the next one.
+                    state.socket = nil
+                }
+            }
+        }
+    }
+
+    /// Keeps a connection open until the channel ends.
+    private func run() async {
+        var failures = 0
+        while !state.withLock({ $0.isClosed }) {
+            var lost: any Error
+            do {
+                let socket = try await core.openSocket(endpoint, request)
+                let opened = Date()
+                let isClosed = state.withLock { state in
+                    if !state.isClosed { state.socket = socket }
+                    return state.isClosed
+                }
+                if isClosed { return socket.close() }
+                let sender = Task { await flush() }
+                defer { sender.cancel() }
+                let (code, isHealthy) = try await read(socket)
+                if code == 1000 || code == 1005 { return end(nil) }
+                if isHealthy || Date().timeIntervalSince(opened) >= reconnect?.maxDelay ?? 0 { failures = 0 }
+                let reason = code.map { "the WebSocket closed (code \($0))" } ?? "the connection was lost"
+                lost = VeldTransportError("\(endpoint.name): \(reason)", cause: nil, isConnectionFailure: true)
+            } catch {
+                lost = error
+            }
+            state.withLock { $0.socket = nil }
+            guard let policy = reconnect, failures < policy.retries,
+                (lost as? VeldTransportError)?.isConnectionFailure == true
+            else { return end(lost) }
+            try? await core.options.sleep(policy.delay(after: failures))
+            failures += 1
+        }
+    }
+
+    /// Reads frames until the socket closes. Gives the close code and whether a frame came.
+    private func read(_ socket: any VeldSocket) async throws -> (code: Int?, isHealthy: Bool) {
+        var isHealthy = false
+        while true {
+            switch try await socket.receive() {
+            case .closed(let code): return (code, isHealthy)
+            case .text(let text):
+                isHealthy = true
+                guard let frame = try? Json.parse(text) else {
+                    throw VeldTransportError("\(endpoint.name): a frame is not valid JSON")
+                }
+                if let error = frame["error"] {
+                    throw core.failure(endpoint, 0, error)
+                } else if let data = frame["data"] {
+                    try report(.frame(data))
+                } else {
+                    throw VeldTransportError("\(endpoint.name): unrecognised frame")
+                }
+            }
+        }
+    }
+}
