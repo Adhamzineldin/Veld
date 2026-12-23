@@ -33,8 +33,9 @@ pub struct Tree<'a> {
     clients: BTreeMap<ServiceId, String>,
     /// Declarations that hold, at any depth, a field the server sets or computes.
     server_side: BTreeSet<DeclId>,
-    /// Declarations that hold, at any depth, a rule or a derived field.
-    ruled: BTreeSet<DeclId>,
+    /// Models and unions with a draft: those that hold, at any depth, a rule or a derived field,
+    /// and what lies below them with a field the server sets.
+    drafted: BTreeSet<DeclId>,
     /// Declarations a request carries.
     requested: BTreeSet<DeclId>,
 }
@@ -71,7 +72,7 @@ impl<'a> Tree<'a> {
             types,
             clients,
             server_side: BTreeSet::new(),
-            ruled: BTreeSet::new(),
+            drafted: BTreeSet::new(),
             requested: BTreeSet::new(),
         };
         tree.server_side = tree.closure(|d| {
@@ -79,10 +80,12 @@ impl<'a> Tree<'a> {
                 .iter()
                 .any(|f| f.server_set() || f.derived.is_some())
         });
-        tree.ruled = tree.closure(|d| {
+        tree.drafted = tree.closure(|d| {
             matches!(d.kind, DeclKind::Model(_))
                 && (d.rules().iter().any(|r| r.rollout.is_none()) || d.has_derived())
         });
+        let below = tree.reachable(tree.drafted.iter().copied().collect());
+        tree.drafted.extend(below.intersection(&tree.server_side));
         tree.requested = tree.request_side();
         Ok(tree)
     }
@@ -123,6 +126,11 @@ impl<'a> Tree<'a> {
                 }
             }
         }
+        self.reachable(todo)
+    }
+
+    /// `todo` and every declaration below it.
+    fn reachable(&self, mut todo: Vec<DeclId>) -> BTreeSet<DeclId> {
         let mut found = BTreeSet::new();
         while let Some(id) = todo.pop() {
             if found.insert(id) {
@@ -181,10 +189,14 @@ impl<'a> Tree<'a> {
         self.requested.contains(&id) && self.server_side.contains(&id)
     }
 
-    /// Whether a model has a draft: it, or something in it, has a rule or a derived field.
+    /// Whether a model or a union has a draft.
     #[must_use]
     pub fn has_draft(&self, id: DeclId) -> bool {
-        self.ruled.contains(&id) && matches!(self.ir.decl(id).kind, DeclKind::Model(_))
+        self.drafted.contains(&id)
+            && matches!(
+                self.ir.decl(id).kind,
+                DeclKind::Model(_) | DeclKind::Union(_)
+            )
     }
 
     /// Whether the value of a field of `owner` is stored in the value of `owner` itself and leads

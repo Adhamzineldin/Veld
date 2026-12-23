@@ -175,6 +175,10 @@ fn write_read(w: &mut CodeWriter, tree: &Tree<'_>, head: &str, props: &[Property
         let wire = swift_str(&p.field.wire);
         let is_json = matches!(&p.field.ty, Type::Scalar(veld_ir::Scalar::Json));
         let value = match (&p.default, p.optional) {
+            // What is there for a computed field is not looked at: it is computed again.
+            _ if form == Form::Draft && p.field.derived.is_some() => {
+                format!("try? reader.optional({wire}, {read})")
+            }
             (_, true) if is_json => format!("try reader.optionalJson({wire})"),
             (_, true) => format!("try reader.optional({wire}, {read})"),
             (Some(default), false) => {
@@ -497,20 +501,40 @@ fn write_union(w: &mut CodeWriter, tree: &Tree<'_>, d: &Decl, u: &Union) {
     write_union_codec(w, tree, u, Form::Full);
     w.close();
     if tree.has_input(d.id) {
-        w.blank().open(format!("extension {name}"));
-        w.line(format!(
-            "/// A `{}` in a request: without the fields the server sets or computes.",
-            d.name
-        ));
-        write_union_cases(w, tree, d.id, u, "Input", Form::Input);
-        w.close().blank();
-        w.open(format!("extension {name}.Input: VeldInput"));
-        w.line(format!("public static let sig = {name}.sig"));
-        w.line(format!("public static let schema = {name}.schema"));
-        w.blank();
-        write_union_codec(w, tree, u, Form::Input);
-        w.close();
+        let docs = "in a request: without the fields the server sets or computes";
+        write_union_form(w, tree, d, u, Form::Input, docs);
     }
+    if tree.has_draft(d.id) {
+        let docs = "that is still being filled in";
+        write_union_form(w, tree, d, u, Form::Draft, docs);
+    }
+}
+
+fn write_union_form(
+    w: &mut CodeWriter,
+    tree: &Tree<'_>,
+    d: &Decl,
+    u: &Union,
+    form: Form,
+    docs: &str,
+) {
+    let name = tree.type_name(d.id);
+    let (own, protocol) = match form {
+        Form::Draft => ("Draft", "VeldDraft"),
+        Form::Input | Form::Full => ("Input", "VeldInput"),
+    };
+    w.blank().open(format!("extension {name}"));
+    w.line(format!("/// A `{}` {docs}.", d.name));
+    write_union_cases(w, tree, d.id, u, own, form);
+    w.close().blank();
+    w.open(format!("extension {name}.{own}: {protocol}"));
+    if form == Form::Input {
+        w.line(format!("public static let sig = {name}.sig"));
+    }
+    w.line(format!("public static let schema = {name}.schema"));
+    w.blank();
+    write_union_codec(w, tree, u, form);
+    w.close();
 }
 
 fn write_union_cases(
@@ -531,7 +555,7 @@ fn write_union_cases(
     for (a, ident) in u.arms.iter().zip(&idents) {
         w.line(format!("case {ident}({})", tree.form_name(a.decl, form)));
     }
-    if form == Form::Input {
+    if form != Form::Full {
         w.blank();
         w.open(format!("public init(_ value: {})", tree.type_name(id)));
         w.line("switch value {");

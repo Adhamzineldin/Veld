@@ -13,6 +13,7 @@ veld-codegen.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+veld-emit-typescript.workspace = true
 veld-compiler.workspace = true
 veld-emit-node.workspace = true
 veld-emit-conformance.workspace = true

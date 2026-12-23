@@ -6,6 +6,12 @@ guard let group = arguments.first else {
     exit(2)
 }
 
+if group == "vectors" {
+    // The output is data: nothing else is printed.
+    try printVectors(arguments[1], arguments[2])
+    exit(0)
+}
+
 do {
     switch group {
     case "wire": try checkWire(arguments[1])

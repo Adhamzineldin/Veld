@@ -1,0 +1,2 @@
+# The runtime is embedded as it is: its bytes are part of the output.
+*.swift text eol=lf

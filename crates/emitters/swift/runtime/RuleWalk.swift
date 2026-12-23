@@ -140,6 +140,12 @@ extension VeldInput {
 }
 
 extension VeldDraft {
+    /// Reads a draft from its wire form, such as one the app stored.
+    public static func decode(_ json: Json) throws -> Self { try read(VeldReader(json)) }
+
+    /// The wire form of what is filled in.
+    public func json() -> Json { Self.write(self) }
+
     /// The rules that the filled-in part breaks. A rule that needs a missing field is skipped.
     public func check() -> [Violation] {
         RuleCheck().run(Self.schema, Self.write(self), "$")
