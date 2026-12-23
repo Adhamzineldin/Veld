@@ -550,6 +550,8 @@ pub enum ExportCommand {
     Openapi(DocOut),
     /// AsyncAPI 3.0 JSON: the channels, their messages and the operations of the services
     Asyncapi(DocOut),
+    /// The endpoints as MCP tools for an AI agent, as JSON: descriptions, rules and input schemas
+    Mcp(DocOut),
     /// The rules of the workspace as Markdown, for people who do not read contracts
     Rules(DocOut),
     /// JSON Schema of the runtime config of a target

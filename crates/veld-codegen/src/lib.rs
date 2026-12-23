@@ -13,6 +13,7 @@ pub mod generator;
 pub mod handlers;
 pub mod json_schema;
 pub mod lint;
+pub mod mcp;
 pub mod names;
 pub mod naming;
 pub mod profile;

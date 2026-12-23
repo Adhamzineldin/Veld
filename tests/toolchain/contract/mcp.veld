@@ -1,0 +1,76 @@
+// What a tool of `veld export mcp` and of the generated MCP server has to carry (spec/mcp.md): wire
+// names, server-set and derived fields, a union, a header, a version, a key, rules in words, and
+// what is left out. `crates/emitters/node/tests/mcp.rs` and `crates/veld-tools/tests/mcp.rs` read it.
+
+/// What the shop sells.
+model Item {
+  id: uuid @readonly
+  /// The name on the label.
+  label: string @wire("item_label") @length(min: 1, max: 40)
+  price: decimal @min(0)
+  count: int = 1
+  total: decimal = price * count
+  @version
+  revision: long
+
+  rule cheapInBulk: count > 10 implies price < 100.00
+    message "Bulk items cost less than 100"
+  @rollout(audit)
+  rule soon: price < 1000.00
+}
+
+model Card { number: string }
+model Cash { given: decimal }
+union Payment { card: Card, cash: Cash }
+
+enum Size {
+  /// Fits in a pocket.
+  small
+  large
+}
+
+/// Whoever calls.
+model Clerk {
+  id: uuid
+  blocked: bool
+}
+
+principal Clerk
+
+/// Clerks sell.
+policy Sell(who: Clerk) {
+  permit when true
+  forbid when who.blocked
+    message "Blocked clerks sell nothing"
+}
+
+/// Someone else has it.
+error Taken 409 { by: string }
+
+@auth(bearer)
+service Shop at "/shop" {
+  /// Finds items.
+  @auth(none)
+  get "/items" find(@query size: Size, @header("X-Region") region?: string) -> Item[]
+
+  @idempotent(required: true)
+  post "/items" add(body: Item) -> 201 Item | Taken {
+    allow Sell(user)
+    require notFree: body.price > 0.00 else Taken { by: "nobody" }
+      message "Nothing is free"
+  }
+
+  /// Changes an item.
+  @limit(10, per: minute, by: user)
+  put "/items/{id}" change(id: uuid, body: Item) -> Item {
+    fact item: Item = id
+  }
+
+  post "/items/{id}/pay" pay(id: uuid, body: Payment) -> 204
+
+  @agent(hidden)
+  delete "/items" wipe() -> 204
+
+  @auth(none)
+  get "/ticks" ticks() -> stream Item
+}

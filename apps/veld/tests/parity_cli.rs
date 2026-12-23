@@ -617,6 +617,14 @@ fn export_service_filters_and_rejects_unknown_services() {
         text.contains("/orders") && !text.contains("/payments"),
         "{text}"
     );
+    let out = veld(tmp.path())
+        .args(["export", "mcp", "--service", "Orders"])
+        .output()
+        .unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let tools = doc["tools"].as_array().unwrap();
+    let ours = |t: &serde_json::Value| t["name"].as_str().unwrap().starts_with("Orders_");
+    assert!(!tools.is_empty() && tools.iter().all(ours), "{doc}");
     veld(tmp.path())
         .args(["export", "openapi", "--service", "Nope"])
         .assert()
