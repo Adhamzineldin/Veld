@@ -539,6 +539,13 @@ mod tests {
         assert_eq!(java.clients, [Client::Java]);
         assert_eq!(pick("3", "1").clients, [Client::Rust("reqwest".into())]);
         assert_eq!(pick("3", "2").clients, [Client::Rust("ureq".into())]);
+        assert_eq!(pick("4", "1").clients, [Client::Kotlin(None)]);
+        assert_eq!(
+            pick("4", "2").clients,
+            [Client::Kotlin(Some("okhttp".into()))]
+        );
+        let swift = ask("\n\n\n\n5\n\n\n\n", "demo").unwrap();
+        assert_eq!(swift.clients, [Client::Swift]);
         let both = pick("1,2", "3");
         assert_eq!(both.clients, [Client::Ts(Some("vue".into())), Client::Java]);
         let none = ask("\n\n\n\n-\n\n\n\n", "demo").unwrap();

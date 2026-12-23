@@ -3,8 +3,8 @@
 use anyhow::Result;
 
 use super::answers::{
-    Answers, Client, JAVA_FRAMEWORKS, NODE_FRAMEWORKS, RUST_CLIENT_FRAMEWORKS, Server,
-    TS_FRAMEWORKS, check_base_url, default_base_url, parse_services, sanitize,
+    Answers, Client, JAVA_FRAMEWORKS, KOTLIN_FRAMEWORKS, NODE_FRAMEWORKS, RUST_CLIENT_FRAMEWORKS,
+    Server, TS_FRAMEWORKS, check_base_url, default_base_url, parse_services, sanitize,
 };
 use super::detect::Detected;
 use super::render;
@@ -126,6 +126,10 @@ fn ts_hint(f: &str) -> &'static str {
     }
 }
 
+fn kotlin_hint(_: &str) -> &'static str {
+    "OkHttp sends the requests; needed for WebSockets"
+}
+
 /// Language first, then its framework. `pref` (what the folder already contains) only moves the
 /// initial selection.
 fn ask_server(p: &mut dyn Prompter, label: &str, pref: Option<&Server>) -> Result<Server> {
@@ -176,6 +180,8 @@ fn ask_clients(p: &mut dyn Prompter, pref: Option<&Client>) -> Result<Vec<Client
         Choice::new("TypeScript", "typed fetch client"),
         Choice::new("Java", "typed client for JVM apps"),
         Choice::new("Rust", "typed client, bring your own HTTP stack"),
+        Choice::new("Kotlin", "typed client for Android and JVM apps"),
+        Choice::new("Swift", "typed client for iOS and macOS apps"),
     ];
     let picked = p.multiselect("Client stacks (space selects)", &items, &[0])?;
     let mut clients = Vec::new();
@@ -196,10 +202,19 @@ fn ask_clients(p: &mut dyn Prompter, pref: Option<&Client>) -> Result<Vec<Client
             ));
         } else if i == 1 {
             clients.push(Client::Java);
-        } else {
+        } else if i == 2 {
             let fws = frameworks(&RUST_CLIENT_FRAMEWORKS, rust_hint);
             let k = p.select("Rust HTTP transport", &fws, 0)?;
             clients.push(Client::Rust(RUST_CLIENT_FRAMEWORKS[k].to_string()));
+        } else if i == 3 {
+            let mut fws = vec![Choice::new("None", "the HTTP client of the platform")];
+            fws.extend(frameworks(&KOTLIN_FRAMEWORKS, kotlin_hint));
+            let k = p.select("Kotlin HTTP library", &fws, 0)?;
+            clients.push(Client::Kotlin(
+                k.checked_sub(1).map(|j| KOTLIN_FRAMEWORKS[j].to_string()),
+            ));
+        } else {
+            clients.push(Client::Swift);
         }
     }
     Ok(clients)
