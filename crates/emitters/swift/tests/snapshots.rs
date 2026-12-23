@@ -49,15 +49,15 @@ fn rules() {
         "App/AppAPI+Status.swift",
         "App/DeskClient.swift",
     ];
-    snapshot("rules", &swift(&ir, &Value::Null), &paths);
+    let files = swift(&ir, &Value::Null);
+    insta::assert_snapshot!("rules_README.md", text(&files, "README.md"));
+    snapshot("rules", &files, &paths);
 }
 
 #[test]
 fn streaming() {
     let ir = contract_ir("streaming", "live.veld", "streaming");
-    snapshot(
-        "streaming",
-        &swift(&ir, &Value::Null),
-        &["Streaming/LiveClient.swift"],
-    );
+    let files = swift(&ir, &Value::Null);
+    insta::assert_snapshot!("streaming_README.md", text(&files, "README.md"));
+    snapshot("streaming", &files, &["Streaming/LiveClient.swift"]);
 }

@@ -40,7 +40,11 @@ fn streaming() {
         &read("tests/toolchain/contract/streaming/live.veld"),
     );
     let files = generate(&ir, Some("okhttp"), "gen");
-    snapshot("streaming", &files, &["gen/live/LiveClient.kt"]);
+    snapshot(
+        "streaming",
+        &files,
+        &["README.md", "gen/live/LiveClient.kt"],
+    );
 }
 
 #[test]
@@ -70,5 +74,9 @@ fn rules() {
 #[test]
 fn messages() {
     let files = generate(&messages_ir(), None, "gen");
-    snapshot("messages", &files, &["gen/bookings/Messages.kt"]);
+    snapshot(
+        "messages",
+        &files,
+        &["README.md", "gen/bookings/Messages.kt"],
+    );
 }
