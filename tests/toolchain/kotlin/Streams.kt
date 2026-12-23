@@ -114,6 +114,15 @@ object Streams {
         check(!reader.isAlive && System.nanoTime() - start < 1_000_000_000, "an idle stream closes at once")
     }
 
+    /** A server that takes the request and never answers: the time to connect ends it. */
+    private fun silent() = Stub { _, _ -> Thread.sleep(5_000) }.use { stub ->
+        val outcome = java.util.concurrent.ArrayBlockingQueue<Result<Boolean>>(1)
+        val stream = LiveClient(ClientOptions(stub.url, timeoutMillis = 300)).forever()
+        thread(isDaemon = true) { outcome.add(runCatching { stream.hasNext() }) }
+        val e = outcome.poll(2, java.util.concurrent.TimeUnit.SECONDS)?.exceptionOrNull()
+        check(e is VeldTransportError && "timed out" in e.message.orEmpty(), "no answer: $e")
+    }
+
     private fun auth(url: String) {
         equal(2, VaultClient(ClientOptions(url, bearer = { "good" })).feed().asSequence().count(), "with a token")
         thrown<Unauthorized>("without a token") { VaultClient(ClientOptions(url)).feed().next() }
@@ -190,6 +199,7 @@ object Streams {
 
     private fun broken() {
         idle()
+        silent()
         Stub { _, socket -> socket.reply(200, "data: {\"n\":1,\"label\":\"a\",\"when\":\"2024-05-01T12:00:00Z\"}\n\ndata: {") }.use { stub ->
             val stream = LiveClient(ClientOptions(stub.url)).forever()
             equal(1, stream.next().n, "a whole event")

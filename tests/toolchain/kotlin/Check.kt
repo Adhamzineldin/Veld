@@ -36,3 +36,20 @@ fun eventually(what: String, condition: () -> Boolean) {
         Thread.sleep(10)
     }
 }
+
+/** Runs every check and names all that failed, not only the first. */
+fun all(vararg checks: Pair<String, () -> Unit>) {
+    val failed = checks.mapNotNull { (name, body) ->
+        runCatching(body).exceptionOrNull()?.let { "$name: ${it.message ?: it}" }
+    }
+    check(failed.isEmpty(), "${failed.size} of ${checks.size} failed\n" + failed.joinToString("\n"))
+}
+
+/** Runs [body], whose outcome does not matter. */
+fun attempt(body: () -> Unit) {
+    try {
+        body()
+    } catch (_: RuntimeException) {
+        // Only what the call did before it failed is looked at.
+    }
+}

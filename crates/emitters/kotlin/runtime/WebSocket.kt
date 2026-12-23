@@ -1,6 +1,7 @@
 package dev.veld.runtime
 
 import java.io.Closeable
+import java.net.SocketTimeoutException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
@@ -45,7 +46,7 @@ public class ChannelOptions @JvmOverloads constructor(
 /**
  * A WebSocket endpoint: [send] messages, and read the answers with [collect] in a coroutine or as an
  * iterator on a thread that may wait. A final error frame raises the typed error. Close it when you
- * are done.
+ * are done. Whatever ends the channel closes its socket.
  */
 public class VeldChannel<I : Any, O : Any> internal constructor(
     private val core: ClientCore,
@@ -91,7 +92,9 @@ public class VeldChannel<I : Any, O : Any> internal constructor(
         val text = Wire.prepare(body.schema, json, request = true).canonical()
         synchronized(this) {
             if (closed) throw VeldTransportError("${ep.route}: the WebSocket is closed")
-            if (socket?.send(text) != true) outbox.add(text)
+            // Behind what still waits, so that messages arrive in the order they were sent.
+            outbox.add(text)
+            socket?.flush()
         }
     }
 
@@ -139,48 +142,72 @@ public class VeldChannel<I : Any, O : Any> internal constructor(
     }
 
     /** Closes the socket. A read that waits on another thread ends. */
-    override fun close() {
-        val open = synchronized(this) { socket }
-        end(Arrival.End)
-        open?.connection?.close(NORMAL, "client closed")
-    }
+    override fun close(): Unit = end(Arrival.End)
 
+    /** Ends the channel once, and closes the socket it has. Later calls do nothing. */
     private fun end(last: Arrival<O>) {
-        synchronized(this) {
+        val open = synchronized(this) {
             if (closed) return
             closed = true
+            outbox.clear()
+            socket.also { socket = null }
         }
         arrived.add(last)
         unlink?.invoke()
+        open?.connection?.close(NORMAL, "client closed")
     }
 
     private fun connect() {
+        val opening = Socket()
         try {
             val transport = options.transport as? WebSocketTransport
                 ?: throw VeldTransportError("${ep.route}: the transport of this client has no WebSocket")
             val url = core.webSocketUrl(ep, values)
             synchronized(this) {
                 if (closed) return
-                val opening = Socket()
                 socket = opening
-                opening.connection = transport.connect(url, opening)
+                opening.start(transport.connect(url, opening))
             }
         } catch (e: RuntimeException) {
             end(Arrival.Failed(e))
+        } catch (e: Exception) {
+            // The caller's `bearer` or `apiKey` could not answer: the same as no connection.
+            synchronized(this) { socket = opening }
+            opening.onFailure(e)
         }
     }
 
     /** One connection of the channel. A connection that was replaced is not heard any more. */
     private inner class Socket : SocketListener {
         var connection: SocketConnection? = null
-        private var openedAt: Long? = null
-        private var sawError = false
 
-        fun send(text: String): Boolean = openedAt != null && connection?.send(text) == true
+        @Volatile
+        private var openedAt: Long? = null
+
+        /** Takes the [connection] of the transport, which may have opened, or failed, already. */
+        fun start(connection: SocketConnection) {
+            this.connection = connection
+            if (closed) return connection.close(NORMAL, "client closed")
+            flush()
+            Workers.timer.schedule(::expire, options.timeoutMillis ?: ClientCore.DEFAULT_TIMEOUT, TimeUnit.MILLISECONDS)
+        }
+
+        /** Sends what waits. What the socket does not take stays for the next connection. */
+        fun flush() {
+            if (openedAt == null) return
+            while (outbox.isNotEmpty() && connection?.send(outbox.first()) == true) outbox.removeFirst()
+        }
+
+        /** Gives up a connection that is still not open. */
+        private fun expire() {
+            if (openedAt != null || synchronized(this@VeldChannel) { socket !== this }) return
+            connection?.close(NORMAL, "not opened in time")
+            onFailure(SocketTimeoutException("not open in time"))
+        }
 
         override fun onOpen(): Unit = synchronized(this@VeldChannel) {
             openedAt = System.nanoTime()
-            while (outbox.isNotEmpty() && connection?.send(outbox.first()) == true) outbox.removeFirst()
+            flush()
         }
 
         override fun onText(text: String) {
@@ -190,31 +217,23 @@ public class VeldChannel<I : Any, O : Any> internal constructor(
                 val data = frame?.get("data")
                 val answer = ep.answer
                 when {
-                    frame?.get("error") != null -> {
-                        sawError = true
-                        arrived.add(Arrival.Failed(core.errorOf(ep, 0, frame["error"])))
-                    }
+                    frame?.get("error") != null -> end(Arrival.Failed(core.errorOf(ep, 0, frame["error"])))
                     data != null && answer != null -> arrived.add(Arrival.Item(read(answer, data)))
                     else -> throw VeldTransportError("${ep.route}: unrecognised frame")
                 }
             } catch (e: JsonParseException) {
-                refuse(VeldTransportError("${ep.route}: a frame is not valid JSON", e))
+                end(Arrival.Failed(VeldTransportError("${ep.route}: a frame is not valid JSON", e)))
             } catch (e: VeldTransportError) {
-                refuse(e)
+                end(Arrival.Failed(e))
             }
         }
 
         private fun read(answer: Body<O>, data: Json): O =
             Wire.decode(answer.schema, data, answer.codec::read) { "${ep.route}: a frame does not match the contract" }
 
-        private fun refuse(error: VeldTransportError) {
-            end(Arrival.Failed(error))
-            connection?.close(NORMAL, "client closed")
-        }
-
         override fun onClosed(code: Int) {
-            if (sawError || code == NORMAL || code == NO_STATUS) return end(Arrival.End)
-            lost(VeldTransportError("${ep.route}: the WebSocket closed (code $code)"))
+            val isEnd = code == NORMAL || code == NO_STATUS
+            lost(if (isEnd) null else VeldTransportError("${ep.route}: the WebSocket closed (code $code)"))
         }
 
         override fun onFailure(error: Throwable) {
@@ -222,19 +241,21 @@ public class VeldChannel<I : Any, O : Any> internal constructor(
             lost(VeldTransportError("${ep.route}: $what", error))
         }
 
-        /** Tries again when that is wanted. A connection that lived long was a healthy one. */
-        private fun lost(error: VeldTransportError) {
+        /** Tries again after an [error] when that is wanted. A connection that lived long was a healthy one. */
+        private fun lost(error: VeldTransportError?) {
             val policy = channel.reconnect
-            val since = openedAt
-            synchronized(this@VeldChannel) {
+            val delay = synchronized(this@VeldChannel) {
                 if (closed || socket !== this) return
                 socket = null
+                val since = openedAt
                 if (policy != null && since != null && System.nanoTime() - since >= policy.maxMillis * 1_000_000) failures = 0
+                if (error == null || policy == null || failures >= policy.retries) null else policy.delay(failures++)
             }
-            if (sawError) return end(Arrival.End)
-            if (policy == null || failures >= policy.retries) return end(Arrival.Failed(error))
-            Workers.timer.schedule({ open() }, policy.delay(failures), TimeUnit.MILLISECONDS)
-            failures++
+            when {
+                error == null -> end(Arrival.End)
+                delay == null -> end(Arrival.Failed(error))
+                else -> Workers.timer.schedule({ open() }, delay, TimeUnit.MILLISECONDS)
+            }
         }
     }
 

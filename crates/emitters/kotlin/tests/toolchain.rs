@@ -104,6 +104,14 @@ fn web_sockets() {
     assert!(out.contains("sockets ok"), "{out}");
 }
 
+#[test]
+fn streams_and_sockets_give_their_connections_back() {
+    if let Some(k) = kotlin("streams_and_sockets_give_their_connections_back") {
+        let out = k.run("veldtest.Cleanup", &[]);
+        assert!(out.contains("cleanup ok"), "{out}");
+    }
+}
+
 /// The README promises Android from API level 26.
 #[test]
 fn android_8_has_everything_the_client_uses() {

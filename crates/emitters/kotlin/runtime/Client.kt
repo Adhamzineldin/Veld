@@ -44,7 +44,10 @@ public class ClientOptions @JvmOverloads constructor(
     public val apiKey: (() -> String)? = null,
     /** Headers to add to every request. */
     public val headers: (() -> Map<String, String>)? = null,
-    /** The time a whole call may take. Without it an endpoint's own `@timeout` counts, else 30 seconds. */
+    /**
+     * The time a whole call may take, and a stream or a WebSocket to open. Without it an endpoint's own
+     * `@timeout` counts for its calls, else 30 seconds.
+     */
     public val timeoutMillis: Long? = null,
     /** Whether requests are checked before they are sent. */
     public val validate: Boolean = VELD_VALIDATE,

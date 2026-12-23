@@ -122,6 +122,7 @@ internal class ClientCore(private val options: ClientOptions, private val servic
             }
         } catch (e: RejectedExecutionException) {
             timer.cancel(false)
+            unlink?.invoke()
             pending.complete(Result.failure(VeldTransportError("${ep.route}: the executor refused the call", e)))
         }
         return pending to cancel

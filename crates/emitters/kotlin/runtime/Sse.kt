@@ -3,7 +3,10 @@ package dev.veld.runtime
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStreamReader
+import java.net.SocketTimeoutException
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 
 /** Options of a Server-Sent Events call. */
 public class StreamOptions @JvmOverloads constructor(
@@ -17,6 +20,8 @@ public class StreamOptions @JvmOverloads constructor(
     public val headers: Map<String, String> = emptyMap(),
     /** Ends the stream when it is cancelled. */
     public val cancel: Cancel? = null,
+    /** Sees the status and the headers of every answer: one for each connection. */
+    public val onResponse: ((ResponseInfo) -> Unit)? = null,
 )
 
 /**
@@ -36,10 +41,16 @@ public class VeldStream<T : Any> internal constructor(
     private val unlink = stream.cancel?.onCancel(::close)
     private val ready = ArrayDeque<SseMessage>()
     private val buffer = CharArray(8192)
+
+    /** Held by the thread that reads, which then is the one to close the connection. */
+    private val turn = ReentrantLock()
     private var parser = SseParser()
     private var response: TransportResponse? = null
     private var reader: InputStreamReader? = null
     private var failures = 0
+    private var unlinkAttempt: (() -> Unit)? = null
+
+    @Volatile
     private var ended = false
 
     /** The id of the last event, to resume from it later. */
@@ -48,25 +59,45 @@ public class VeldStream<T : Any> internal constructor(
         private set
 
     /** Waits for the next item; `false` when the server ended the stream or it was closed. */
-    override fun hasNext(): Boolean {
+    override fun hasNext(): Boolean = reading {
         while (ready.isEmpty() || cancel.isCancelled) {
-            if (ended || cancel.isCancelled) return false
-            try {
-                if (!fill()) finish()
-            } catch (e: IOException) {
-                release()
-                if (cancel.isCancelled) return false
-                retryOr(VeldTransportError("${ep.route}: the stream broke", e))
-            } catch (e: RuntimeException) {
-                finish()
-                if (cancel.isCancelled) return false
-                throw e
-            }
+            if (cancel.isCancelled) finish()
+            if (ended) return@reading false
+            advance()
         }
-        return true
+        true
     }
 
-    override fun next(): T {
+    /** Runs [work] as the one reader of the connection, and closes it when it is given up meanwhile. */
+    private fun <R> reading(work: () -> R): R {
+        turn.lock()
+        try {
+            return work()
+        } catch (e: InterruptedException) {
+            finish()
+            Thread.currentThread().interrupt()
+            throw VeldTransportError("${ep.route} was interrupted", e)
+        } finally {
+            turn.unlock()
+            if (cancel.isCancelled) settle()
+        }
+    }
+
+    /** Reads until there is an event, or takes one step towards the next connection. */
+    private fun advance() {
+        try {
+            if (!fill()) finish()
+        } catch (e: IOException) {
+            release()
+            if (cancel.isCancelled) return
+            retryOr(VeldTransportError(if (e is SocketTimeoutException) e.message.orEmpty() else "${ep.route}: the stream broke", e))
+        } catch (e: RuntimeException) {
+            finish()
+            if (!cancel.isCancelled) throw e
+        }
+    }
+
+    override fun next(): T = reading {
         if (!hasNext()) throw NoSuchElementException("the stream has ended")
         val message = ready.removeFirst()
         message.id?.let {
@@ -85,7 +116,7 @@ public class VeldStream<T : Any> internal constructor(
         }
         failures = 0
         val answer = checkNotNull(ep.answer) { "a stream has an item type" }
-        return try {
+        try {
             Wire.decode(answer.schema, body, answer.codec::read) { "${ep.route}: an event does not match the contract" }
         } catch (e: VeldTransportError) {
             finish()
@@ -114,11 +145,23 @@ public class VeldStream<T : Any> internal constructor(
     override fun close() {
         unlink?.invoke()
         cancel.cancel()
+        // On a thread of its own: closing may block, and Android refuses that on the main thread.
+        if (!ended) Workers.shared.execute(::settle)
+    }
+
+    /** Frees the connection of a stream that was given up, unless a reader is at it: that one does it. */
+    private fun settle() {
+        if (!turn.tryLock()) return
+        try {
+            finish()
+        } finally {
+            turn.unlock()
+        }
     }
 
     /** Reads until there is an event; `false` at the end of the body. */
     private fun fill(): Boolean {
-        val from = reader ?: open()
+        val from = reader ?: connect()
         while (ready.isEmpty()) {
             val count = from.read(buffer)
             if (count < 0) return false
@@ -127,13 +170,30 @@ public class VeldStream<T : Any> internal constructor(
         return true
     }
 
-    private fun open(): InputStreamReader {
+    /** Opens a connection. Until the answer has begun, it has the time of a call. */
+    private fun connect(): InputStreamReader {
+        val limit = Deadline(options.timeoutMillis ?: ClientCore.DEFAULT_TIMEOUT)
+        val attempt = Cancel()
+        val timer = Workers.timer.schedule({ attempt.cancel() }, limit.millis, TimeUnit.MILLISECONDS)
+        unlinkAttempt = cancel.onCancel(attempt::cancel)
+        try {
+            val opened = open(limit, attempt)
+            if (attempt.isCancelled) throw SocketTimeoutException()
+            return opened
+        } catch (e: IOException) {
+            if (cancel.isCancelled || (e !is SocketTimeoutException && limit.left() > 0)) throw e
+            throw SocketTimeoutException("${ep.route} timed out after ${limit.millis} ms").apply { initCause(e) }
+        } finally {
+            timer.cancel(false)
+        }
+    }
+
+    private fun open(limit: Deadline, attempt: Cancel): InputStreamReader {
         val extra = lastEventId?.let { mapOf("last-event-id" to it) }.orEmpty()
-        val timeout = options.timeoutMillis ?: ClientCore.DEFAULT_TIMEOUT
-        val request = core.request(ep, values, stream.headers, timeout, cancel, streaming = true, extra = extra)
+        val request = core.request(ep, values, stream.headers, limit.millis, attempt, streaming = true, extra = extra)
         val opened = options.transport.execute(request)
         response = opened
-        core.observe(opened, null)
+        core.observe(opened, stream.onResponse)
         if (opened.status !in 200..299) {
             val text = opened.body.readBytes().toString(Charsets.UTF_8)
             throw core.errorOf(ep, opened.status, problem(opened.status, text))
@@ -163,6 +223,7 @@ public class VeldStream<T : Any> internal constructor(
         val open = response
         response = null
         reader = null
+        unlinkAttempt?.invoke()
         try {
             open?.close()
         } catch (_: IOException) {
