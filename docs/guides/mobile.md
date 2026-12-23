@@ -4,7 +4,7 @@ A contract gives an Android app and an iOS app the same typed client, the same e
 
 What each one can do is the table of [`spec/targets/mobile.md`](../../spec/targets/mobile.md). How it looks in the language is [`kotlin.md`](../../spec/targets/kotlin.md) and [`swift.md`](../../spec/targets/swift.md).
 
-**What has been tested.** The Kotlin client runs on a JVM and is compiled against the API of Java 8, not run on an Android device. The Swift client has been run on Windows, and CI has jobs that build and run it on macOS and Linux. It has not been run on an iPhone or a simulator.
+**What has been tested.** The Kotlin client runs on a JVM and is compiled against the API of Java 8, not run on an Android device. CI builds the Swift client and runs it on macOS and Linux; it has also been run on Windows, for development only. It has not been run on an iPhone or a simulator.
 
 ## Set it up
 

@@ -7,7 +7,7 @@
 - [`CONTRIBUTING.md`](../CONTRIBUTING.md): workspace layout, commands, the definition of done, the commit convention.
 
 ## Guides
-- [Getting started](guides/getting-started.md), [generated output](guides/generated-output.md), [workspaces](guides/workspaces.md), [microservices](guides/microservices.md), [mobile clients](guides/mobile.md), [CI](guides/ci.md), [testing with examples](guides/testing.md), [business rules](guides/rules.md), [events](guides/events.md), [the typed runtime config](guides/runtime-config.md), [platform features](guides/platform.md), [sagas (experimental)](guides/sagas.md)
+- [Getting started](guides/getting-started.md), [generated output](guides/generated-output.md), [workspaces](guides/workspaces.md), [microservices](guides/microservices.md), [mobile clients](guides/mobile.md), [AI agents and MCP](guides/agents.md), [CI](guides/ci.md), [testing with examples](guides/testing.md), [business rules](guides/rules.md), [events](guides/events.md), [the typed runtime config](guides/runtime-config.md), [platform features](guides/platform.md), [sagas (experimental)](guides/sagas.md)
 - [Developer guide](DEVELOPER_GUIDE.md): the compiler, generators and tests, for contributors
 - [Writing an emitter](emitter-guide.md): built-in Rust emitters and plugins, and the tests they need.
 - [`distribution/`](../distribution): how the npm, pip, Homebrew, apt/rpm, Chocolatey and Scoop packages and the release workflow fit together.
@@ -21,10 +21,13 @@
 - [`spec/config.md`](../spec/config.md): `veld.toml`.
 - [`spec/workspace.md`](../spec/workspace.md): the workspace layout: members, defaults, `-p`, `--affected`, `owners`.
 - [`spec/plugin-protocol.md`](../spec/plugin-protocol.md): how Veld talks to emitter plugins.
+- [`spec/agent-cli.md`](../spec/agent-cli.md): the JSON output of the commands, fix-its and `veld mcp`.
+- [`spec/mcp.md`](../spec/mcp.md): the endpoints of a contract as tools for an AI agent.
 - [`spec/targets/`](../spec/targets): one document per built-in target.
 
 ## Proposals
 - [Rules and events](proposals/rules-and-events.md): business rules (invariants, state machines, policies, guarantees) and event-driven messaging (Kafka, RabbitMQ, NATS, SQS), platform features, a workspace config layout and AI agent support. Not normative.
+- [Mobile clients, AI and MCP](proposals/mobile-and-agents-status.md): what is built, the evidence, and what has not been shown.
 
 ## Other
 - [`CLAUDE.md`](../CLAUDE.md): repository map, commands and the non-negotiable rules.
