@@ -84,6 +84,19 @@ veld test --live http://localhost:3000 --dry-run
 
 An example writes down only part of an answer: `-> RoomFull { capacity: 2 }` says nothing about the violations. So when the answer agrees with the example, `veld test` also asks the reference evaluator what the whole error must be, and the server has to give exactly that: the same type, title, status, operation and fields, sent as `application/problem+json`, and the same violations in the same order, each with the same rule id, path, fields, message and error. (When a parameter contains a map, the violations are compared without their order, because the order of map entries is not defined.) Every answer must also carry the service's rules digest in `Veld-Rules`. A server that answers the right error with the wrong violation fails the example, and the report says what the evaluator expected.
 
+The test handler is generated with `testing = true` under `[server.options]`. Mount it in a small program of its own, and never deploy that program: whoever calls it chooses the facts, the caller and the clock.
+
+```ts
+import express from 'express';
+import { toExpress } from '@veld/api';
+import { createBookingsTestHandler } from '@veld/api/server/bookings-test-handler';
+import { bookingsService } from './bookings-service';
+
+express().use(toExpress(createBookingsTestHandler(bookingsService))).listen(3001, '127.0.0.1');
+```
+
+The facts of an example are not in your store. A handler that writes to the row of a fact (a state machine's move, say) finds it only when the test server puts it there first: [`examples/bookings/server/src/test-server.ts`](../../examples/bookings/server/src/test-server.ts) shows how. Your loaders and your auth hook do not run here.
+
 An example without `returns` runs the application's real handler, so `-> ok { ... }` checks what it answered. With `--dry-run` such an example stops before the handler: the test handler answers `204` with `Veld-Test-Passed: 1` when every check passed. That makes a live run check exactly what an offline run checks.
 
 Before the first example, `veld test` asks `GET /__veld/test`. A test handler answers that it is one and names the services it serves; a server that does not is refused, so a production server is never sent test headers. Examples and fuzz requests of a service the handler does not name are reported as skipped, not sent: in a project with several services, run `veld test --live` once per test handler.

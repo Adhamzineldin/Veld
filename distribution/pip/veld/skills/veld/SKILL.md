@@ -20,18 +20,24 @@ The contract (`contracts/**/*.veld`) is the source of the API. Servers and clien
 ## Change the contract
 
 1. Edit the `.veld` file.
-2. `veld check --format json`. Each diagnostic has a code, a range and often `fixes` with exact edits. Apply a fix only if the range still holds its `old_text`, then check again. Codes are explained in Veld's `spec/diagnostics.md`.
+2. `veld check --format json`. Each diagnostic has a code, a range and often `fixes` with exact edits. Apply a fix only if the range still holds its `old_text`, then check again. Codes are explained in [`spec/diagnostics.md`](https://github.com/Adhamzineldin/Veld/blob/master/spec/diagnostics.md).
 3. `veld impact --format json` says who uses what you changed. Tell the user about a breaking change before you go on.
 4. `veld generate`.
 
 ## Write the server
 
 1. `veld generate --stubs` writes a file with failing handlers for each interface that is not implemented. It never changes an existing file.
-2. Write the bodies. A handler gets checked input and the loaded facts. A fact loader returns the value or nothing when there is none; it does not decide who may see it.
+2. Write the bodies. A handler gets checked input, the loaded facts and, when the endpoint moves a state, the `transition`: the comment of each stub lists them. Write a transition only while the stored state is still `transition.from`, and answer `InvalidTransition` otherwise: another request may have been faster. A fact loader returns the value or nothing when there is none; it does not decide who may see it.
 3. `veld check --impl` compiles the application and names what is missing: `E1401` an operation, `E1402` a fact loader, `E1403` another compiler error.
-4. `veld test` checks the `example` blocks against the rules, without your server. `veld test --live <url>` sends them to your running server and is the acceptance test.
+4. `veld test` checks the `example` blocks against the rules, **without your server**: it passes with stubs too. `veld test --live <url>` sends them to a **test server** that runs your handlers.
 
-Work until both `veld check --impl` and `veld test` pass. If an example looks wrong, ask; do not change it to make it pass.
+The test server is a small program of its own, never deployed: it lets a request choose the facts, the clock and the caller. Set `testing = true` under `[server.options]`, generate, and mount `create<Service>TestHandler` (for `node` from `<package>/server/<service>-test-handler`) with your implementation. The facts of an example come with the request and are not in your store, so put the fact there first in the test server when a handler writes to its row.
+
+Work until `veld check --impl`, `veld test` and `veld test --live` pass. If an example looks wrong, ask; do not change it to make it pass.
+
+`--live` does not cover everything. Your loaders, the auth hook, what is stored, and any value no `example` or rule mentions (a price, the order of a list) are not checked: try them on the real server. Tell the user what you had to decide because the contract does not say it.
+
+In TypeScript a `decimal` and a `long` are strings (`"179.00"`), because a number would lose digits. Do not calculate with `Number`.
 
 ## The language in one look
 
@@ -59,7 +65,7 @@ service Bookings at "/bookings" {
 }
 ```
 
-Fields are required unless marked `name?`. The full language is in Veld's `spec/language.md` and `spec/rules.md`.
+Fields are required unless marked `name?`. The full language is in [`spec/language.md`](https://github.com/Adhamzineldin/Veld/blob/master/spec/language.md) and [`spec/rules.md`](https://github.com/Adhamzineldin/Veld/blob/master/spec/rules.md).
 
 ## Tools
 

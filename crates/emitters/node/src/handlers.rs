@@ -8,7 +8,7 @@ use veld_codegen::handlers::{
 use veld_codegen::{CodeWriter, naming};
 use veld_emit_typescript::tree::Tree;
 use veld_emit_typescript::util::{doc_comment, method_key, ts_str};
-use veld_ir::Service;
+use veld_ir::{AuthKind, Service};
 
 use crate::{events, rules, sagas};
 
@@ -54,7 +54,18 @@ fn operations(tree: &Tree<'_>, svc: &Service, name: &str, package: &str) -> Part
     let notes = |contract: &str| {
         own()
             .find(|ep| ep.name == contract)
-            .map(|ep| operation_notes(tree.ir, svc, ep))
+            .map(|ep| {
+                let mut notes = operation_notes(tree.ir, svc, ep);
+                if let Some(p) = svc
+                    .principal
+                    .as_ref()
+                    .filter(|_| ep.auth.kind != AuthKind::None)
+                {
+                    let ty = &tree.ir.decl(p.decl).name;
+                    notes.push(format!("The caller is `ctx.principal as {ty}`."));
+                }
+                notes
+            })
             .unwrap_or_default()
     };
     let names = (format!("{name}Service"), format!("create{name}Handler"));
@@ -73,7 +84,7 @@ fn facts(svc: &Service, name: &str, package: &str) -> Part {
     let names = (rules::loaders_name(name), format!("create{name}Handler"));
     let notes = |fact: &str| {
         vec![format!(
-            "Loads the fact `{fact}`; `undefined` when there is none."
+            "Loads the fact `{fact}` by its key, the first argument; `undefined` when there is none."
         )]
     };
     part(PartKind::Facts, svc, names, members, package, &notes)

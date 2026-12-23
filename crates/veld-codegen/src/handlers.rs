@@ -77,6 +77,7 @@ pub fn operation_notes(ir: &Ir, svc: &Service, ep: &Endpoint) -> Vec<String> {
         .map(str::to_string)
         .collect();
     out.push(format!("{} {}", ep.method.as_str().to_uppercase(), ep.path));
+    out.extend(received(ep));
     let examples: Vec<String> = ir
         .examples
         .iter()
@@ -87,6 +88,21 @@ pub fn operation_notes(ir: &Ir, svc: &Service, ep: &Endpoint) -> Vec<String> {
         out.push(format!("Examples: {}", examples.join(", ")));
     }
     out
+}
+
+/// What the handler is given, in the words of the contract.
+fn received(ep: &Endpoint) -> Option<String> {
+    let names: Vec<String> = ep
+        .params
+        .iter()
+        .map(|p| format!("`{}`", p.name))
+        .chain(ep.rules.facts.iter().map(|f| format!("the fact `{}`", f.name)))
+        .chain(ep.rules.transition.iter().map(|t| {
+            let (from, to) = (t.from.join(" or "), &t.to);
+            format!("the transition ({from} -> {to}: write it only while the stored state is still the old one)")
+        }))
+        .collect();
+    (!names.is_empty()).then(|| format!("Gets: {}", names.join(", ")))
 }
 
 /// The members of the subscriber of a service, by the names `code` gives them.

@@ -121,11 +121,11 @@ The registry is asked when a changed member is published (it has an organisation
 
 After generating, writes one file for each generated interface that the application does not implement yet: the operations of a service, its fact loaders, its event handlers. `--stubs=<dir>` says where; without it they go to the application's source directory (next to the generated code when that lies inside `src`, `src/main/java` for Java).
 
-- Each member fails when it is called, with the text `veld stub: <Service>.<member> is not written yet`. While that text is there, `check --impl` reports the member. Its comment holds the documentation of the contract, the route, and the names of the `example` blocks that must pass.
+- Each member fails when it is called, with the text `veld stub: <Service>.<member> is not written yet`. While that text is there, `check --impl` reports the member. Its comment holds the documentation of the contract, the route, what the handler gets, and the names of the `example` blocks that must pass.
 - The files belong to the application. They are in no manifest, and **an existing file is never changed**. An interface whose name occurs in the application's sources gets no stub.
 - `result.stubs` is `[ { "target", "implements", "path", "action": "create" | "keep" } ]`; with `--dry-run` nothing is written.
 
-The loop of an agent: `generate --stubs`, write the handlers, `check --impl`, `test`, until both pass.
+The loop of an agent: `generate --stubs`, write the handlers, `check --impl`, `test`, and `test --live` against a server with the test handler, until all pass.
 
 ## 10. `veld mcp`
 
