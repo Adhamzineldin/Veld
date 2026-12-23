@@ -60,7 +60,7 @@ fn refs(ir: &Ir, id: DeclId, out: &mut Vec<DeclId>) {
     }
 }
 
-fn closure(ir: &Ir, mut stack: Vec<DeclId>) -> BTreeSet<DeclId> {
+pub(super) fn closure(ir: &Ir, mut stack: Vec<DeclId>) -> BTreeSet<DeclId> {
     let mut seen = BTreeSet::new();
     while let Some(id) = stack.pop() {
         if seen.insert(id) {

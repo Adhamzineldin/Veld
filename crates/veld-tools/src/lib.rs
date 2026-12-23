@@ -5,6 +5,7 @@
 //! touches the file system.
 
 pub mod asyncapi;
+pub mod context;
 pub mod deps;
 pub mod diff;
 pub mod fmt;
@@ -18,9 +19,11 @@ pub mod slo;
 mod timed;
 
 pub use asyncapi::{NoChannels, asyncapi};
+pub use context::{Context, context};
 pub use deps::{DepGraph, DepsFormat, deps, deps_with_owners};
 pub use diff::{
-    Change, ChangeKind, ChangedRule, RuleSite, Severity, changed_rules, diff, has_breaking,
+    Change, ChangeKind, ChangedRule, Offered, RuleSite, Severity, Touched, changed_rules, diff,
+    has_breaking, touched,
 };
 pub use fmt::format;
 pub use gate::{GateDecision, GatePolicy, GateResult, breaking_gate};

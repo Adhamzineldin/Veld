@@ -23,6 +23,7 @@ mod events;
 pub(crate) mod expr_text;
 mod flags;
 mod limits;
+mod reach;
 mod retention;
 mod rules;
 mod saga;
@@ -32,6 +33,7 @@ mod usage;
 mod visibility;
 
 pub use changed::{ChangedRule, RuleSite, changed_rules};
+pub use reach::{Offered, Touched, touched};
 use serde::Serialize;
 use veld_ir::{Constraints, Ir, Type};
 

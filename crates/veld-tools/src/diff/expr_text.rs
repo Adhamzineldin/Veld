@@ -19,7 +19,13 @@ const ATOM: u8 = 8;
 /// The rule expression as Veld source text.
 #[must_use]
 pub fn expr_text(e: &Expr) -> String {
-    node(e, 0)
+    node(e, 0, "principal")
+}
+
+/// The same, with the caller under the name the contract gives it (`user` for `principal User`).
+#[must_use]
+pub(crate) fn expr_text_as(e: &Expr, caller: &str) -> String {
+    node(e, 0, caller)
 }
 
 fn op_info(op: Op) -> (&'static str, u8) {
@@ -67,8 +73,8 @@ fn quantifier_name(q: Quantifier) -> &'static str {
 }
 
 /// Prints `e`, wrapping it in parentheses when it binds looser than `min`.
-fn node(e: &Expr, min: u8) -> String {
-    let (text, prec) = raw(e);
+fn node(e: &Expr, min: u8, who: &str) -> String {
+    let (text, prec) = raw(e, who);
     if prec < min {
         format!("({text})")
     } else {
@@ -76,41 +82,44 @@ fn node(e: &Expr, min: u8) -> String {
     }
 }
 
-fn list(items: &[Expr]) -> String {
+fn list(items: &[Expr], who: &str) -> String {
     items
         .iter()
-        .map(|a| node(a, 0))
+        .map(|a| node(a, 0, who))
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-fn raw(e: &Expr) -> (String, u8) {
+fn raw(e: &Expr, who: &str) -> (String, u8) {
     match &e.e {
         ExprKind::Lit(l) => lit(l),
-        ExprKind::Path(p) => (path(p), ATOM),
+        ExprKind::Path(p) => (path(p, who), ATOM),
         ExprKind::Now(_) => ("now".to_string(), ATOM),
-        ExprKind::Not(x) => (format!("not {}", node(x, UNARY)), UNARY),
-        ExprKind::Neg(x) => (format!("-{}", node(x, UNARY)), UNARY),
-        ExprKind::Bin(b) => bin(b.op, &b.l, &b.r),
-        ExprKind::Has(p) => (format!("has({})", path(p)), ATOM),
-        ExprKind::Call(c) => (format!("{}({})", builtin_name(c.f), list(&c.args)), ATOM),
+        ExprKind::Not(x) => (format!("not {}", node(x, UNARY, who)), UNARY),
+        ExprKind::Neg(x) => (format!("-{}", node(x, UNARY, who)), UNARY),
+        ExprKind::Bin(b) => bin(b.op, &b.l, &b.r, who),
+        ExprKind::Has(p) => (format!("has({})", path(p, who)), ATOM),
+        ExprKind::Call(c) => (
+            format!("{}({})", builtin_name(c.f), list(&c.args, who)),
+            ATOM,
+        ),
         ExprKind::Quant(q) => (
             format!(
                 "{}({}, {} => {})",
                 quantifier_name(q.q),
-                node(&q.list, 0),
+                node(&q.list, 0, who),
                 q.var,
-                node(&q.body, 0)
+                node(&q.body, 0, who)
             ),
             ATOM,
         ),
-        ExprKind::List(items) => (format!("[{}]", list(items)), ATOM),
-        ExprKind::Widen(x) => raw(x),
-        ExprKind::Old(x) => (format!("old({})", node(x, 0)), ATOM),
+        ExprKind::List(items) => (format!("[{}]", list(items, who)), ATOM),
+        ExprKind::Widen(x) => raw(x, who),
+        ExprKind::Old(x) => (format!("old({})", node(x, 0, who)), ATOM),
     }
 }
 
-fn bin(op: Op, l: &Expr, r: &Expr) -> (String, u8) {
+fn bin(op: Op, l: &Expr, r: &Expr, who: &str) -> (String, u8) {
     let (sym, prec) = op_info(op);
     // `implies` is right associative, a comparison does not associate, the rest are left
     // associative.
@@ -119,13 +128,16 @@ fn bin(op: Op, l: &Expr, r: &Expr) -> (String, u8) {
         Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::In => (prec + 1, prec + 1),
         Op::And | Op::Or | Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem => (prec, prec + 1),
     };
-    (format!("{} {sym} {}", node(l, lmin), node(r, rmin)), prec)
+    (
+        format!("{} {sym} {}", node(l, lmin, who), node(r, rmin, who)),
+        prec,
+    )
 }
 
-fn path(p: &PathRef) -> String {
+fn path(p: &PathRef, who: &str) -> String {
     let head: Option<&str> = match &p.root {
         Root::SelfValue => None,
-        Root::Principal => Some("principal"),
+        Root::Principal => Some(who),
         Root::Result => Some("result"),
         Root::Var(n) | Root::Param(n) | Root::Fact(n) => Some(n.as_str()),
     };
