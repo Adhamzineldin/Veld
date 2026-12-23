@@ -114,6 +114,7 @@ pub fn endpoint(
         slo: None,
         timeout_ms: None,
         audited: false,
+        agent_hidden: false,
         limit: None,
         name: name.to_owned(),
         method: Method::Post,

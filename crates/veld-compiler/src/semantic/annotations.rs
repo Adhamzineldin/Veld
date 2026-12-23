@@ -33,6 +33,8 @@ pub struct Anns<'a> {
     pub tenant: bool,
     /// `@audited` on a service or an endpoint (`spec/platform.md` section 4).
     pub audited: bool,
+    /// `@agent(hidden)` on a service or an endpoint (`spec/mcp.md` section 2).
+    pub agent_hidden: bool,
     /// `@limit` on a service or an endpoint (`spec/platform.md` section 5).
     pub limit: Option<LimitAnn>,
     /// `@idempotent` on an endpoint.
@@ -160,6 +162,7 @@ fn hidden_from(spec: &language::AnnotationSpec, target: Target) -> bool {
             | "tenant"
             | "audited"
             | "limit"
+            | "agent"
     );
     (!events_only(&target) && spec.targets.iter().all(events_only))
         || (!rules_only(&target) && spec.targets.iter().all(rules_only))
@@ -178,7 +181,7 @@ fn unknown(a: &Annotation, target: Target) -> Diagnostic {
         .filter(|s| {
             !matches!(
                 s.name,
-                "pii" | "secret" | "retain" | "visible" | "tenant" | "audited" | "limit"
+                "pii" | "secret" | "retain" | "visible" | "tenant" | "audited" | "limit" | "agent"
             )
         })
         .map(|s| format!("@{}", s.name))
@@ -288,6 +291,7 @@ fn apply<'a>(
         ("discriminator", _) => out.discriminator = Some(one_string(args)?),
         ("header", _) => out.header = Some((one_string(args)?, a.span)),
         ("topic", _) => out.topic = Some(one_string(args)?),
+        ("agent", _) => out.agent_hidden = agent_arg(args)?,
         ("rollout", _) => out.rollout = Some(rollout_arg(args)?),
         ("idempotent", _) => out.idempotent = Some(idempotent_args(args, a.span)?),
         ("retry", _) => out.retry = Some(retry_args(args)?),
@@ -452,6 +456,16 @@ fn rollout_arg(args: &[Arg]) -> Result<Rollout, String> {
         )),
         ArgValue::Literal(_) | ArgValue::Call { .. } => {
             Err("expected the word `audit`".to_string())
+        }
+    }
+}
+
+/// `@agent` takes the word `hidden`.
+fn agent_arg(args: &[Arg]) -> Result<bool, String> {
+    match &one(args)?.value {
+        ArgValue::Ident(i) if i.name == "hidden" => Ok(true),
+        ArgValue::Ident(_) | ArgValue::Literal(_) | ArgValue::Call { .. } => {
+            Err("expected the word `hidden`".to_string())
         }
     }
 }

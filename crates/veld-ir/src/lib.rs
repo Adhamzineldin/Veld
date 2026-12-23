@@ -1349,6 +1349,10 @@ pub struct Endpoint {
     /// request that matched the endpoint. Omitted from the JSON when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub audited: bool,
+    /// `@agent(hidden)` (`spec/mcp.md` section 2), on the endpoint or its service: `veld export
+    /// mcp` leaves the endpoint out. Omitted from the JSON when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_hidden: bool,
     /// `@limit` (`spec/platform.md` section 5), from the endpoint or its service. Omitted from
     /// the JSON when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]

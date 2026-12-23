@@ -19,6 +19,7 @@ struct Defaults {
     timeout: Option<service_levels::Timeout>,
     slo: Option<service_levels::SloArgs>,
     audited: bool,
+    agent_hidden: bool,
     limit: Option<annotations::LimitAnn>,
 }
 
@@ -94,6 +95,7 @@ fn analyze_service(
             timeout: anns.timeout,
             slo: anns.slo.clone(),
             audited: anns.audited,
+            agent_hidden: anns.agent_hidden,
             limit: anns.limit,
         };
         if let Some(ep) = ctx.endpoint(e, &prefix, (&auth, &middleware, &svc), diags) {
@@ -266,6 +268,7 @@ impl Ctx<'_, '_> {
             timeout_ms: None,
             slo: None,
             audited: false,
+            agent_hidden: false,
             limit: None,
             span: e.name.span,
         };
@@ -805,6 +808,7 @@ impl Ctx<'_, '_> {
         // An endpoint's own `@audited` is kept even where it streams: a generator that implements
         // the audit log refuses it (`E0801`). A service's `@audited` skips such an endpoint.
         ep.audited = anns.audited || (svc.audited && !streams);
+        ep.agent_hidden = anns.agent_hidden || svc.agent_hidden;
         self.limit(anns, svc, streams, ep, diags);
         if streams {
             return;

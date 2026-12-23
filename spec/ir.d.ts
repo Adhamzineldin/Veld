@@ -697,6 +697,7 @@ export interface Endpoint {
   timeout_ms?: string;
   slo?: Slo;
   audited?: boolean;
+  agent_hidden?: boolean;
   limit?: Limit;
   origin: Origin;
 }

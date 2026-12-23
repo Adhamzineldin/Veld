@@ -22,6 +22,8 @@ mod flags;
 mod flags_tests;
 pub use collect::module_path;
 #[cfg(test)]
+mod agent_tests;
+#[cfg(test)]
 mod audited_tests;
 mod inherit;
 #[cfg(test)]
@@ -278,6 +280,8 @@ pub struct REndpoint {
     pub slo: Option<service_levels::SloArgs>,
     /// `@audited`, from the endpoint or its service (`spec/platform.md` section 4).
     pub audited: bool,
+    /// `@agent(hidden)`, on the endpoint or its service (`spec/mcp.md` section 2).
+    pub agent_hidden: bool,
     /// `@limit`, from the endpoint or its service (`spec/platform.md` section 5).
     pub limit: Option<veld_ir::Limit>,
     pub span: Span,

@@ -182,6 +182,8 @@ pub enum ArgShape {
     Visible,
     /// `10, per: minute, by: user` (`spec/platform.md` section 5).
     Limit,
+    /// The word `hidden` (`spec/mcp.md` section 2).
+    Agent,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -203,7 +205,7 @@ const DEPRECATABLE: [Target; 12] = [
 ];
 
 /// The annotation table of `spec/language.md` section 7.
-pub const ANNOTATIONS: [AnnotationSpec; 30] = [
+pub const ANNOTATIONS: [AnnotationSpec; 31] = [
     AnnotationSpec {
         name: "auth",
         targets: &[Service, Endpoint],
@@ -383,6 +385,12 @@ pub const ANNOTATIONS: [AnnotationSpec; 30] = [
         targets: &[Service, Endpoint],
         args: ArgShape::Limit,
         usage: "@limit(10, per: minute, by: user)",
+    },
+    AnnotationSpec {
+        name: "agent",
+        targets: &[Service, Endpoint],
+        args: ArgShape::Agent,
+        usage: "@agent(hidden)",
     },
 ];
 

@@ -174,6 +174,7 @@ const ENDPOINT: Fields = &[
     ("timeout_ms", T::Optional(&T::Str)),
     ("slo", T::Optional(&T::Ref("Slo"))),
     ("audited", T::Optional(&T::Bool)),
+    ("agent_hidden", T::Optional(&T::Bool)),
     ("limit", T::Optional(&T::Ref("Limit"))),
     ("origin", ORIGIN),
 ];

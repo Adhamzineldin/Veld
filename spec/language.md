@@ -258,6 +258,7 @@ An unknown annotation is `E0601`. Annotations with the wrong arguments or the wr
 | `@ordered` | channel | One total order across keys (`spec/events.md` §10.2). Takes no argument. |
 | `@pii` | field of a model, an error or an event | The field holds personal data (`spec/rules.md` §19.3). No argument. Changes nothing on the wire. |
 | `@secret` | field of a model, an error or an event | The value must never be shown: a password, a token, a key (`spec/rules.md` §19.3). No argument. Changes nothing on the wire. |
+| `@agent(hidden)` | service, endpoint | `veld export mcp` leaves the endpoint out of the tools it offers an AI agent (`spec/mcp.md` §2). It is no access control and changes nothing in a server or a client. |
 
 ### 7.1 Regex subset
 The allowed syntax is literal characters, `.`, classes `[...]`, `\d \w \s`, the quantifiers `* + ? {n,m}`, groups `( )`, alternation `|`, and the anchors `^ $`. Lookaround and backreferences are `E0603`, because every target must enforce the same pattern.

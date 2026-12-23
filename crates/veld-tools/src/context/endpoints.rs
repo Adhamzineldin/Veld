@@ -127,6 +127,9 @@ fn marks(e: &Endpoint) -> Vec<String> {
     if e.audited {
         out.push("@audited".to_string());
     }
+    if e.agent_hidden {
+        out.push("@agent(hidden)".to_string());
+    }
     if e.saga.is_some() {
         out.push("saga".to_string());
     }

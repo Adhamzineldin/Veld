@@ -564,6 +564,7 @@ fn annotation_snippet(name: &str, shape: ArgShape) -> String {
         ArgShape::Length => format!("{name}(min: ${{1:n}}, max: ${{2:n}})"),
         ArgShape::Format => format!("{name}(${{1|email,uri,hostname,ipv4,ipv6|}})"),
         ArgShape::Rollout => format!("{name}(audit)"),
+        ArgShape::Agent => format!("{name}(hidden)"),
         // The arguments are optional: `@idempotent` alone is the usual form.
         ArgShape::Idempotent => name.to_string(),
         ArgShape::Retry => format!("{name}(max: ${{1:3}}, backoff: ${{2|exponential,fixed|}})"),
@@ -587,6 +588,7 @@ pub(crate) fn annotation_args(name: &str) -> Vec<CompletionItem> {
         Some(ArgShape::Format) => &["email", "uri", "hostname", "ipv4", "ipv6"],
         Some(ArgShape::Length) => &["min", "max"],
         Some(ArgShape::Rollout) => &["audit"],
+        Some(ArgShape::Agent) => &["hidden"],
         Some(ArgShape::Idempotent) => &["header", "required"],
         _ => &[],
     };

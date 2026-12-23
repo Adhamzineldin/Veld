@@ -190,6 +190,7 @@ Model   += { "retain": { "after_ms": "2592000000", "since": "checkedOutAt", "the
 ```jsonc
 Endpoint += { "limit": { "count": 10, "per": "minute", "by": "user" } }   // @limit; per: second | minute | hour | day, by: user | tenant | ip
 Endpoint += { "audited": true }               // @audited, on the endpoint or on its service; omitted when false
+Endpoint += { "agent_hidden": true }          // @agent(hidden) (spec/mcp.md section 2), on the endpoint or on its service; omitted when false
 Field += { "tenant": true,                       // @tenant: set by the server, never by the caller
            "tenant_id": "veld:app/Booking.tenant@4d83fde944ed8600" }   // present exactly when `tenant` is
 Field += { "visible": Expr,                 // @visible(when: e): bool; roots are `self`, `principal` and `now`

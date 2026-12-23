@@ -663,6 +663,7 @@ mod tests {
             slo: None,
             timeout_ms: None,
             audited: false,
+            agent_hidden: false,
             limit: None,
             name: "feed".into(),
             method: Method::Get,

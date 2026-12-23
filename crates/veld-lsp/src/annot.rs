@@ -59,6 +59,9 @@ pub fn note(name: &str) -> Option<&'static str> {
         "audited" => {
             "Every call is written to the audit log with the caller, the time and the outcome."
         }
+        "agent" => {
+            "`@agent(hidden)`: `veld export mcp` leaves the endpoint out of the tools it offers an AI agent. It is no access control: whoever may call the endpoint still may."
+        }
         "limit" => {
             "A rate limit: at most `n` calls per `second`, `minute`, `hour` or `day`, counted `by` the user, the tenant or the IP address."
         }
