@@ -4,7 +4,7 @@ A contract gives an Android app and an iOS app the same typed client, the same e
 
 What each one can do is the table of [`spec/targets/mobile.md`](../../spec/targets/mobile.md). How it looks in the language is [`kotlin.md`](../../spec/targets/kotlin.md) and [`swift.md`](../../spec/targets/swift.md).
 
-**What has been tested.** The Kotlin client runs on a JVM and is compiled against the API of Java 8, not run on an Android device. CI builds the Swift client and runs it on macOS and Linux; it has also been run on Windows, for development only. It has not been run on an iPhone or a simulator.
+**What has been tested.** The Kotlin client runs on a JVM, from Java 8 with Kotlin 2.0 to Java 21 with Kotlin 2.5, and uses only what Android 8.0 (API 26) has; it has not been run on an Android device. CI builds the Swift client and runs it on macOS and Linux, from Swift 5.9; it has also been run on Windows, for development only. It has not been run on an iPhone or a simulator.
 
 ## Set it up
 
@@ -67,7 +67,7 @@ do {
 
 A declared error is its own type. Any other answer that is not a success is `VeldHttpError`; no answer, or one that breaks the contract, is `VeldTransportError`. A request that breaks the contract fails before anything is sent.
 
-A Swift task that is cancelled cancels its call. Kotlin's standard library has no job, so pass a handle: `CallOptions(cancel = cancel)`, then `cancel.cancel()`.
+A Swift task that is cancelled cancels its call. Kotlin's standard library has no job, so pass a handle: `CallOptions(cancel = cancel)`, then `cancel.cancel()`. The generated `README.md` has a function that does it for a coroutine, and complete examples with the endpoints of your contract.
 
 ## Rules without a network
 
@@ -87,4 +87,4 @@ The server decides in the end: it checks every request again. When its rules are
 
 ## Streams
 
-Server-Sent Events work in both without a library. WebSockets work in Swift, and in Kotlin with `framework = "okhttp"`, because the platform library of Android has none; without it a `ws` endpoint is `E0801`. Neither connects again by itself unless you pass a `Reconnect`.
+Server-Sent Events work in both without a library. WebSockets work in Swift, and in Kotlin with `framework = "okhttp"`, because the platform library of Android has none; without it a `ws` endpoint is `E0801`. Add OkHttp 4 or 5 to the app: `implementation("com.squareup.okhttp3:okhttp:5.5.1")`. Neither connects again by itself unless you pass a `Reconnect`. Leaving the loop, `close()` and every error close the connection.

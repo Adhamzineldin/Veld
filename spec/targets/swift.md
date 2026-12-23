@@ -90,7 +90,7 @@ let order = try await orders.getOrder(.init(id: id))
 - An endpoint is a method. It takes one request value (`OrdersClient.GetOrderRequest`) with every parameter, the body, `ifMatch` for `@version` and `idempotencyKey` for `@idempotent`, and `CallOptions`. An endpoint without parameters takes only the options.
 - `URLSession` with `async`/`await`. Cancelling the task cancels the request, and the call throws `CancellationError`.
 - `ClientOptions`: `baseURL`, the credentials `bearer`, `basic` and `apiKey`, `headers`, `validate`, `rules`, `timeout`, `retryOnLimit`, `onContractMismatch` and `transport`. Credentials and headers are `async` closures that run for every request, and what they throw comes out of the call unchanged.
-- The time limit is, in this order: `CallOptions.timeout`, `ClientOptions.timeout`, the `@timeout` of the endpoint, 60 seconds.
+- The time limit is, in this order: `CallOptions.timeout`, `ClientOptions.timeout`, the `@timeout` of the endpoint, 60 seconds. A stream and a WebSocket have `ClientOptions.timeout`, else 60 seconds, to open, and no limit after that.
 - A `429` with a numeric `retryAfter` is waited for and sent again once, for a `get` or an `@idempotent` endpoint with `@limit`, when the wait fits in the time limit (`spec/platform.md` section 5). `retryOnLimit: false` turns that off; then, and for every other call, `VeldAPI.TooManyRequests` comes at once.
 - `CallOptions.onResponse` receives the status and the headers, with `etag`.
 - `VeldTransport` is a protocol with `send` and `connect`. An app or a test can bring its own.
@@ -102,7 +102,7 @@ A contract error is a `struct` with `data` (its fields) and `context` (`status`,
 ## 4. Streaming
 
 - SSE: `ticks(request)` returns a `VeldStream<T>`, an `AsyncSequence`. It connects when the loop starts, and leaving the loop closes it. It reads through a `URLSessionDataDelegate`, because `URLSession.bytes` does not exist outside Apple platforms. `StreamOptions` has `lastEventId`, `onEventId` and `reconnect`.
-- WebSocket: `URLSessionWebSocketTask`, as a `WsChannel<In, Out>` with `send`, `messages` and `close`. The side that has no messages is `Never`. The channel closes when neither it nor its `messages` are held any more.
+- WebSocket: `URLSessionWebSocketTask`, as a `WsChannel<In, Out>` with `send`, `messages` and `close`. The side that has no messages is `Never`. The channel closes when neither it nor its `messages` are held any more. Every ending closes the socket: `close()`, the server, a typed error, a message that breaks the contract.
 - Both connect again only with a `Reconnect` in their options (first wait 1 s, longest 30 s, 10 tries in a row). An answer of the server, such as a typed error, is never tried again.
 
 ## 5. Rules
@@ -143,4 +143,4 @@ Linux and Windows, where Foundation's own implementation of `URLSession` is used
 
 ## 8. Tests
 
-`cargo test -p veld-emit-swift`. The compiler is `VELD_SWIFT`, or `swift` on `PATH`; the round trips also need Node and `npm ci` in `tests/toolchain/ts`. The program that runs the checks is `tests/toolchain/swift/Checks`, and all generated packages are built once per test process, warnings as errors, in the Swift 6 language mode.
+`cargo test -p veld-emit-swift`. The compiler is `VELD_SWIFT`, or `swift` on `PATH`; the round trips also need Node and `npm ci` in `tests/toolchain/ts`. The program that runs the checks is `tests/toolchain/swift/Checks`, and all generated packages are built once per test process, warnings as errors, in the Swift 6 language mode. The examples of the generated `README.md` files are part of that build. CI runs all of it with the newest compiler on macOS and Linux and with Swift 5.9 on Linux, and builds the packages for iOS 15; the deployment target of macOS 12 is in `Package.swift`, so the compiler refuses a newer API.

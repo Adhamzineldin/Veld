@@ -47,6 +47,9 @@ The matrix is a claim, so a test holds it: `tests/capabilities.rs` of each crate
 | `bytes` | padded base64 on the wire |
 | unknown enum value | a decode error (`VeldTransportError`), never a silent default |
 | unknown members | ignored when decoding an answer |
+| `null` for a field that is optional or has a default | a decode error, as `spec/language.md` section 5.3 says: only a field of type `json` has the value `null` |
+| a missing field with a default | the default, at every depth, in an answer and in a value that is read back |
+| `@readonly`, `@tenant` and derived fields | left out of every request at every depth: inside lists, maps, unions, optional and recursive models, query objects and WebSocket messages |
 
 `canonical(value)` reproduces `tests/wire/jcs.json` and `tests/wire/models.json` byte for byte. `same(a, b)` is `spec/ir.md` section 5.4: signature, operation (errors) and canonical bytes, never type identity.
 
@@ -61,7 +64,7 @@ The model checks and helpers are pure functions: they need no client, no network
 ## 6. Tests every change must keep green
 
 1. The shared conformance suite and the capability matrix above.
-2. A compile with the real compiler, warnings as errors, of every fixture contract.
+2. A compile with the real compiler, warnings as errors, of every fixture contract, and of every example in the generated `README.md`.
 3. A round trip of the compiled client against the generated **Node** server: success, every declared error, `ValidationError`, auth, headers, paging, SSE and WebSocket.
 4. The wire goldens (`tests/wire`) and the rule vectors (`tests/rules/core`).
 5. Equality across two separately generated packages.
