@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use veld_codegen::text::is_hidden;
 use veld_codegen::{CodeWriter, naming};
 
 /// First line of every generated file.
@@ -61,8 +62,8 @@ pub fn writer() -> CodeWriter {
     CodeWriter::with_unit("    ")
 }
 
-/// A Kotlin string literal. Anything outside printable ASCII is escaped, so the text does not
-/// depend on how a tool reads the file; `$` never starts a template.
+/// A Kotlin string literal. Text of any language stays readable (the compiler reads its files as
+/// UTF-8); what would not be seen is escaped, and `$` never starts a template.
 #[must_use]
 pub fn kt_str(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
@@ -75,7 +76,7 @@ pub fn kt_str(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            ' '..='~' => out.push(c),
+            c if !is_hidden(c) => out.push(c),
             c => {
                 let mut units = [0u16; 2];
                 for u in c.encode_utf16(&mut units) {
@@ -252,8 +253,8 @@ mod tests {
     #[test]
     fn a_literal_has_no_template_and_no_raw_control_character() {
         assert_eq!(
-            kt_str("a$b\"\\\n\u{7}é😀"),
-            "\"a\\$b\\\"\\\\\\n\\u0007\\u00e9\\ud83d\\ude00\""
+            kt_str("a$b\"\\\n\u{7}é😀\u{202e}"),
+            "\"a\\$b\\\"\\\\\\n\\u0007é😀\\u202e\""
         );
     }
 

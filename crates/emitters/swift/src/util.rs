@@ -1,5 +1,6 @@
 //! Text helpers: string literals, doc comments and numbers in Swift.
 
+use veld_codegen::text::is_hidden;
 use veld_codegen::{CodeWriter, FileSet, GenDiagnostic};
 
 /// The first line of every generated file (`spec/targets/swift.md` section 0).
@@ -17,11 +18,7 @@ pub fn swift_str(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            // Controls, the line separators and the direction overrides would hide what the
-            // literal holds.
-            c if c.is_control()
-                || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}') =>
-            {
+            c if is_hidden(c) => {
                 out.push_str(&format!("\\u{{{:X}}}", u32::from(c)));
             }
             c => out.push(c),
