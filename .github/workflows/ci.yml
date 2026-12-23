@@ -184,9 +184,22 @@ jobs:
       - name: Swift version of the runner
         run: swift --version
       - name: Test
-        run: cargo test -p veld-emit-swift
+        shell: bash
+        run: |
+          set -o pipefail
+          swift --version 2>&1 | head -1 > swift.log
+          cargo test -p veld-emit-swift --no-fail-fast 2>&1 | tee -a swift.log
         env:
           VELD_REQUIRE_TOOLCHAINS: "1"
+      # The compiler differs per platform: the errors belong on the page of the run.
+      - name: Say what failed
+        if: failure()
+        shell: bash
+        run: |
+          text=$(sed 's/\x1b\[[0-9;]*m//g' swift.log |
+            grep -E "Swift version|error:|panicked at|FAILED|[0-9]+ failed:|Fatal error|failed" -A3 | awk '!seen[$0]++' | head -c 12000)
+          text=${text//'%'/'%25'}; text=${text//$'\r'/}; text=${text//$'\n'/'%0A'}
+          echo "::error title=Swift on ${{ matrix.os }}::$text"
 
   determinism:
     name: determinism (${{ matrix.os }})
