@@ -10,9 +10,11 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use common::{
-    contract_ir, contracts_ir, dir_map, file_map, missing, orders_ir, repo_root, run_ok, succeeds,
-    swift_command, swift_module, sync_dir, vectors_ir,
+    Server, build_node, contract_ir, contracts_ir, dir_map, file_map, missing, node_server,
+    orders_ir, repo_root, run_ok, start_node, succeeds, swift_command, swift_module, sync_dir,
+    typescript_client, vectors_ir,
 };
+use serde_json::json;
 use veld_codegen::FileSet;
 use veld_ir::DeclKind;
 use veld_rules::vectors::{Case, Produced, compare_produced, load_cases};
@@ -50,9 +52,7 @@ fn vector_models(vectors: &FileSet) -> String {
         .map(|(_, b)| String::from_utf8_lossy(b))
         .collect();
     let (ir, _) = vectors_ir();
-    let mut out = String::from(
-        "import Vectors\n\nlet vectorModels: [String: VectorModel] = [\n",
-    );
+    let mut out = String::from("import Vectors\n\nlet vectorModels: [String: VectorModel] = [\n");
     for d in &ir.decls {
         let package = &ir.package(d.package).name;
         let ty = format!("{}API.{}", veld_codegen::naming::pascal(package), d.name);
@@ -66,7 +66,10 @@ fn vector_models(vectors: &FileSet) -> String {
         {
             continue;
         }
-        out.push_str(&format!("    \"{package}/{}\": .init(full: {ty}.self", d.name));
+        out.push_str(&format!(
+            "    \"{package}/{}\": .init(full: {ty}.self",
+            d.name
+        ));
         for (label, form) in [("input", "Input"), ("draft", "Draft")] {
             if all.contains(&format!("extension {ty}.{form}: ")) {
                 out.push_str(&format!(", {label}: {ty}.{form}.self"));
@@ -113,19 +116,27 @@ fn build() -> PathBuf {
     work.join("build/debug").join(exe)
 }
 
-/// The program, or `None` (after a note) without a Swift compiler.
+/// The program, or `None` (after a note) without a Swift compiler. A build that failed is not tried
+/// again by the next test.
 fn checks() -> Option<PathBuf> {
-    static BUILT: OnceLock<Option<PathBuf>> = OnceLock::new();
-    BUILT
-        .get_or_init(|| {
-            if succeeds(swift_command().arg("--version")) {
-                Some(build())
-            } else {
-                missing("`swift` is not on PATH and VELD_SWIFT is not set");
-                None
-            }
+    static BUILT: OnceLock<Result<Option<PathBuf>, String>> = OnceLock::new();
+    let built = BUILT.get_or_init(|| {
+        if !succeeds(swift_command().arg("--version")) {
+            return Ok(None);
+        }
+        std::panic::catch_unwind(build).map(Some).map_err(|e| {
+            let text = e.downcast_ref::<String>().cloned();
+            text.unwrap_or_else(|| "the build failed".into())
         })
-        .clone()
+    });
+    match built {
+        Ok(Some(exe)) => Some(exe.clone()),
+        Ok(None) => {
+            missing("`swift` is not on PATH and VELD_SWIFT is not set");
+            None
+        }
+        Err(why) => panic!("{why}"),
+    }
 }
 
 /// Runs one group of checks, which must print `<name> ok`.
@@ -138,6 +149,105 @@ fn run_checks(name: &str, args: &[&str]) {
     let out = run_ok(&mut cmd, name, Duration::from_secs(120));
     assert!(out.contains(&format!("{name} ok")), "{out}");
     print!("{out}");
+}
+
+/// The Node servers, compiled once: `(folder, script)`.
+fn node_server_of(name: &'static str) -> Option<Server> {
+    static MISSING: OnceLock<Option<String>> = OnceLock::new();
+    if let Some(why) = MISSING.get_or_init(common::node_missing) {
+        missing(why);
+        return None;
+    }
+    let work = match name {
+        "serve" => {
+            static BUILT: OnceLock<PathBuf> = OnceLock::new();
+            BUILT.get_or_init(|| {
+                let ir = orders_ir("orders");
+                let server = node_server(&ir, &["Orders"], &["Iam"], &json!({}));
+                build_node("swift-orders", &["ts/serve.ts"], &[("server", server)])
+            })
+        }
+        "app_server" => {
+            static BUILT: OnceLock<PathBuf> = OnceLock::new();
+            BUILT.get_or_init(|| {
+                let server = node_server(&contracts_ir(), &["app:Desk"], &[], &json!({}));
+                build_node("swift-app", &["swift/app_server.ts"], &[("server", server)])
+            })
+        }
+        _ => {
+            static BUILT: OnceLock<PathBuf> = OnceLock::new();
+            BUILT.get_or_init(|| {
+                let ir = contracts_ir();
+                let services = ["streaming:Live", "streaming:Vault"];
+                let server = node_server(&ir, &services, &[], &json!({}));
+                let client = typescript_client(&ir, &services);
+                build_node(
+                    "swift-stream",
+                    &["ts/stream_server.ts", "ts/flaky.ts", "ts/flaky_serve.ts"],
+                    &[("server", server), ("client", client)],
+                )
+            })
+        }
+    };
+    Some(start_node(work, name))
+}
+
+/// Runs one group of checks against a fresh server.
+fn run_against(group: &str, server: &'static str) {
+    if checks().is_none() {
+        return;
+    }
+    if let Some(server) = node_server_of(server) {
+        run_checks(group, &[&server.url]);
+    }
+}
+
+/// The calls of the shared orders contract, as every other client makes them.
+#[test]
+fn calls_the_node_server() {
+    run_against("orders", "serve");
+}
+
+/// Versions, idempotency, limits, deadlines, every way to sign in, and answers no generated server
+/// gives.
+#[test]
+fn covers_the_platform_features() {
+    run_against("platform", "app_server");
+}
+
+#[test]
+fn streams_from_the_node_server() {
+    run_against("streams", "stream_server");
+}
+
+#[test]
+fn talks_over_websockets() {
+    run_against("sockets", "stream_server");
+}
+
+/// The flaky server drops connections on purpose.
+#[test]
+fn connects_again_after_a_drop() {
+    run_against("reconnect", "flaky_serve");
+}
+
+/// Everything a client does without a network.
+#[test]
+fn works_offline() {
+    let cases = repo_root().join("tests/wire/messages/cases.json");
+    run_checks("offline", &[&cases.to_string_lossy()]);
+}
+
+#[test]
+fn reads_event_streams_as_the_golden_says() {
+    let golden = repo_root().join("tests/wire/streaming/sse.json");
+    run_checks("sse", &[&golden.to_string_lossy()]);
+}
+
+/// The requests as they leave the client, through an injected transport.
+#[test]
+fn builds_requests() {
+    run_checks("requests", &[]);
 }
 
 /// One line of the program for a rule vector.
@@ -196,7 +306,12 @@ fn rule_vectors() {
         }
     }
     println!("rule vectors: {passed} passed");
-    assert!(failures.is_empty(), "{} failed:\n{}", failures.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 #[test]

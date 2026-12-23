@@ -2,8 +2,9 @@
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -11,6 +12,7 @@ use veld_codegen::{DynGenerator, FileSet, GenDiagnostic, GenRequest, Role, check
 use veld_compiler::{CompileInput, PackageInput, SourceFile, compile};
 use veld_emit_swift::Swift;
 use veld_ir::{Ir, PackageKind, ServiceId};
+use veld_test_support::ProcessTree;
 
 pub fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
@@ -85,7 +87,7 @@ pub fn orders_ir(name: &str) -> Ir {
 
 /// The contracts of `tests/toolchain/contract` and of this test, one package each, in one IR:
 /// Swift compiles the runtime once for all of them.
-const CONTRACTS: [(&str, &str); 27] = [
+const CONTRACTS: [(&str, &str); 28] = [
     ("app", "tests/toolchain/swift/app.veld"),
     ("audit", "tests/toolchain/contract/platform_p1/audit.veld"),
     (
@@ -122,6 +124,7 @@ const CONTRACTS: [(&str, &str); 27] = [
         "mixed",
         "tests/toolchain/contract/streaming_mixed/mixed.veld",
     ),
+    ("names", "tests/toolchain/swift/names.veld"),
     ("rollout", "tests/toolchain/contract/rollout/rollout.veld"),
     ("rules", "tests/toolchain/contract/rules/bookings.veld"),
     ("ruleslive", "tests/toolchain/contract/rules_live/live.veld"),
@@ -152,6 +155,15 @@ pub fn contracts_ir() -> Ir {
     let mut ir = compiled(packages.collect(), BTreeMap::new());
     if let Some(app) = ir.packages.iter_mut().find(|p| p.name == "app") {
         app.messages = app_messages();
+    }
+    ir
+}
+
+/// `app.veld` alone, with its catalogs.
+pub fn app_ir() -> Ir {
+    let mut ir = compile_path("tests/toolchain/swift/app.veld", "app");
+    for package in ir.packages.iter_mut().filter(|p| p.name == "app") {
+        package.messages = app_messages();
     }
     ir
 }
@@ -306,12 +318,14 @@ fn files_below(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Makes `dir` hold exactly `files`.
+/// Makes `dir` hold exactly `files`, next to what a compiler wrote into `dir/out`.
 pub fn sync_dir(dir: &Path, files: &BTreeMap<String, Vec<u8>>) {
     let wanted: BTreeSet<PathBuf> = files.keys().map(|p| dir.join(p)).collect();
     let mut there = Vec::new();
     files_below(dir, &mut there);
-    for old in there.iter().filter(|p| !wanted.contains(*p)) {
+    let out = dir.join("out");
+    let is_stale = |p: &&PathBuf| !wanted.contains(*p) && !p.starts_with(&out);
+    for old in there.iter().filter(is_stale) {
         std::fs::remove_file(old).unwrap();
     }
     for (path, bytes) in files {
@@ -389,4 +403,111 @@ fn tail(text: &str, max: usize) -> &str {
         at += 1;
     }
     &text[at..]
+}
+
+// ---------------------------------------------------------------------------
+// The Node servers of tests/toolchain/ts
+// ---------------------------------------------------------------------------
+
+fn ts_dir() -> PathBuf {
+    repo_root().join("tests/toolchain/ts")
+}
+
+/// Whether `node` and the packages of `tests/toolchain/ts` are there, else a reason.
+pub fn node_missing() -> Option<String> {
+    if !succeeds(Command::new("node").arg("--version")) {
+        return Some("`node` is not on PATH".into());
+    }
+    let packages = ["typescript/bin/tsc", "ws/package.json"];
+    let modules = ts_dir().join("node_modules");
+    packages
+        .iter()
+        .find(|p| !modules.join(p).exists())
+        .map(|p| {
+            format!(
+                "{} is missing; run `npm ci` in tests/toolchain/ts",
+                modules.join(p).display()
+            )
+        })
+}
+
+/// Compiles the scripts and the generated trees below `ts/.work/<name>` and returns the folder.
+pub fn build_node(name: &str, scripts: &[&str], trees: &[(&str, FileSet)]) -> PathBuf {
+    let work = ts_dir().join(".work").join(name);
+    let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for (dir, tree) in trees {
+        for (path, bytes) in file_map(tree) {
+            files.insert(format!("{dir}/{path}"), bytes);
+        }
+    }
+    for script in scripts {
+        let path = repo_root().join("tests/toolchain").join(script);
+        let file = path.file_name().unwrap().to_string_lossy().into_owned();
+        files.insert(file, std::fs::read(&path).unwrap());
+    }
+    let mut include = vec!["*.ts".to_string()];
+    include.extend(trees.iter().map(|(dir, _)| format!("{dir}/**/*.ts")));
+    let config = json!({
+        "compilerOptions": {
+            "strict": true, "target": "ES2022", "lib": ["ES2022"], "types": ["node"],
+            "module": "commonjs", "moduleResolution": "node10", "esModuleInterop": true,
+            "skipLibCheck": true, "outDir": "out", "rootDir": "."
+        },
+        "include": include
+    });
+    files.insert("tsconfig.json".into(), config.to_string().into_bytes());
+    sync_dir(&work, &files);
+    run_ok(
+        Command::new("node")
+            .arg(ts_dir().join("node_modules/typescript/bin/tsc"))
+            .args(["-p", "tsconfig.json"])
+            .current_dir(&work),
+        "tsc",
+        Duration::from_secs(300),
+    );
+    work
+}
+
+/// A client for TypeScript, which `flaky.ts` takes a signature from.
+pub fn typescript_client(ir: &Ir, services: &[&str]) -> FileSet {
+    let req = GenRequest {
+        ir,
+        role: Role::Client,
+        services: services.iter().map(|n| service_id(ir, n)).collect(),
+        consumes: vec![],
+        framework: None,
+    };
+    veld_emit_typescript::TypeScript
+        .generate_dyn(&req, &veld_codegen::with_target_name(&Value::Null, "t"))
+        .unwrap_or_else(|d| panic!("generation failed: {d:?}"))
+}
+
+/// A running server. Dropping it ends the process.
+pub struct Server {
+    _tree: ProcessTree,
+    pub url: String,
+}
+
+/// Starts `node out/<script>.js`, which prints `PORT=<n>` and serves until its stdin closes.
+pub fn start_node(work: &Path, script: &str) -> Server {
+    let log = work.join(format!("{script}.log"));
+    let mut cmd = Command::new("node");
+    cmd.arg(format!("out/{script}.js"))
+        .current_dir(work)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(std::fs::File::create(&log).unwrap());
+    let mut tree = ProcessTree::spawn(&mut cmd).unwrap_or_else(|e| panic!("{script}: {e}"));
+    let mut line = String::new();
+    BufReader::new(tree.child_mut().stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let port = line
+        .trim()
+        .strip_prefix("PORT=")
+        .unwrap_or_else(|| panic!("{script} gave no port: {line:?}; log: {}", log.display()));
+    Server {
+        url: format!("http://127.0.0.1:{port}"),
+        _tree: tree,
+    }
 }

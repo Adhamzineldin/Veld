@@ -1,0 +1,62 @@
+// Names of the contract that are also names of Swift, of Foundation, of the generated runtime or of
+// what the generator adds next to a service. The package must build, and every type must be usable.
+
+model HoldRequest { roomId: string }
+model RoomsClient { a: string }
+model VeldRequest { a: string }
+model ClientOptions { page: Pages }
+model Pages { items: Json[] }
+model Json { value: json, date: datetime }
+model Task { result: Result }
+model Result { success: bool, failure?: Error }
+model Error { throws: string }
+model String { string: string }
+model Data { data: bytes }
+model Input { id: uuid @readonly, input: Draft }
+model Draft { id: uuid @readonly, a: int, b: int = a + 1, rule ok: a < b }
+model Sendable { copy: int }
+model Never { never: bool }
+model NamesAPI { names: string }
+model VeldAPI { veld: string }
+model Self_ { self_: string }
+
+/// Members that mean something else after a dot, in Swift or to `Hashable`.
+model Members {
+  type: string @wire("Type")
+  hash: int
+  hashValue: int
+  description: string
+  debugDescription: string
+  json: string
+  canonical: string
+  schema: string
+  sig: string
+  check: string
+  validate: string
+  object: string
+  value: string
+  reader: string
+  parts: string
+  init: string
+  self: string
+}
+
+enum Kind { sig, schema, allCases, rawValue, hashValue, none, some, isFinal, nextStates, init, self }
+
+union Shape { json: Json, read: Data, write: Never, fail: Error }
+
+error Timeout 408 { data: string, context: string, status: int }
+
+const MESSAGES: string = "a"
+const messageKeys: int = 1
+
+service Rooms at "/rooms" {
+  post "/hold" hold(body: HoldRequest) -> RoomsClient | Timeout
+  post "/a" call(body: VeldRequest, @query options: string, @query parts: string) -> ClientOptions
+  post "/b" shared(body: Task) -> Members
+  post "/c" init(body: String) -> Data
+  post "/d" async(body: Input) -> Sendable
+  post "/e" veldCore(body: Never, @query body2: string) -> NamesAPI
+  post "/f" send(body: Shape) -> Kind
+  post "/g" veld(body: VeldAPI) -> Self_
+}
