@@ -119,13 +119,23 @@ fn properties<'a>(
     out
 }
 
+/// The documentation of a field, and who sets it when a request leaves it out.
+fn field_docs(f: &Field) -> Option<String> {
+    let note = match (&f.derived, f.server_set()) {
+        (Some(_), _) => "Computed by the server; never sent.",
+        (None, true) => "Set by the server; never sent.",
+        (None, false) => return doc_text(f.docs.as_deref(), f.deprecated.as_deref()),
+    };
+    let docs = f.docs.as_deref().map(str::trim_end);
+    let docs = docs.filter(|d| !d.is_empty());
+    let docs = docs.map_or_else(|| note.to_string(), |d| format!("{d}\n\n{note}"));
+    doc_text(Some(&docs), f.deprecated.as_deref())
+}
+
 fn write_properties(w: &mut CodeWriter, props: &[Property<'_>]) {
     for p in props {
         let f = p.field;
-        doc_comment(
-            w,
-            doc_text(f.docs.as_deref(), f.deprecated.as_deref()).as_deref(),
-        );
+        doc_comment(w, field_docs(f).as_deref());
         let wrapper = if p.boxed { "@Boxed " } else { "" };
         w.line(format!("{wrapper}public var {}: {}", p.ident, p.ty));
     }
