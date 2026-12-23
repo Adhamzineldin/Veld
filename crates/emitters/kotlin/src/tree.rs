@@ -290,8 +290,22 @@ impl<'t, 'a> FileCtx<'t, 'a> {
             out.push_str("@file:Suppress(\"DEPRECATION\")\n");
         }
         out.push_str(&format!("\npackage {}\n", self.package));
-        let imports: BTreeSet<&str> = self
-            .names
+        let imports = self.imports(body);
+        if !imports.is_empty() {
+            out.push('\n');
+            imports
+                .iter()
+                .for_each(|i| out.push_str(&format!("import {i}\n")));
+        }
+        out.push('\n');
+        out.push_str(body);
+        out
+    }
+
+    /// The names `body` has to import, sorted.
+    #[must_use]
+    pub fn imports(&self, body: &str) -> BTreeSet<&str> {
+        self.names
             .values()
             .map(String::as_str)
             .filter(|fqn| {
@@ -302,16 +316,7 @@ impl<'t, 'a> FileCtx<'t, 'a> {
                     && !package.starts_with("kotlin")
                     && !fqn.contains(".<nested>.")
             })
-            .collect();
-        if !imports.is_empty() {
-            out.push('\n');
-            imports
-                .iter()
-                .for_each(|i| out.push_str(&format!("import {i}\n")));
-        }
-        out.push('\n');
-        out.push_str(body);
-        out
+            .collect()
     }
 }
 

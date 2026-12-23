@@ -69,13 +69,15 @@ impl Requests {
             .collect()
     }
 
-    fn get(&self, svc: &Service, at: usize) -> String {
+    /// The request class of an endpoint, by its position.
+    #[must_use]
+    pub fn get(&self, svc: &Service, at: usize) -> String {
         self.0.get(&(svc.id, at)).cloned().unwrap_or_default()
     }
 }
 
 /// The parameters a request carries: all but the messages of a WebSocket.
-fn shown(ep: &Endpoint) -> impl Iterator<Item = &Param> {
+pub fn shown(ep: &Endpoint) -> impl Iterator<Item = &Param> {
     ep.params.iter().filter(|p| !p.stream)
 }
 
@@ -84,8 +86,15 @@ fn has_request(ep: &Endpoint) -> bool {
 }
 
 /// Whether every member of the request may be left out.
-fn all_optional(ep: &Endpoint) -> bool {
+#[must_use]
+pub fn all_optional(ep: &Endpoint) -> bool {
     shown(ep).all(|p| p.optional) && !ep.idempotency.as_ref().is_some_and(|i| i.required)
+}
+
+/// The `suspend` function, or the one that opens a stream, of each endpoint.
+#[must_use]
+pub fn method_names(svc: &Service) -> Vec<String> {
+    Members::new(svc).call
 }
 
 /// A name for each endpoint's members: they share one class.

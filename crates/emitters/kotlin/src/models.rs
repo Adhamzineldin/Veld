@@ -61,7 +61,7 @@ pub fn enum_entry(fc: &mut FileCtx<'_, '_>, id: DeclId, variant: &str) -> Option
 }
 
 /// The classes of the arms, named after their types. None may hide the union or its companion.
-fn arm_names(ir: &veld_ir::Ir, d: &Decl, u: &Union) -> Vec<String> {
+pub fn arm_names(ir: &veld_ir::Ir, d: &Decl, u: &Union) -> Vec<String> {
     let mut names = vec![d.name.clone(), "Companion".to_string()];
     names.extend(u.arms.iter().map(|a| ir.decl(a.decl).name.clone()));
     unique(names).split_off(2)

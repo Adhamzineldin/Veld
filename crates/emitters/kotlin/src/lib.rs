@@ -9,6 +9,7 @@
 
 mod clashes;
 mod client;
+mod examples;
 mod expr;
 mod messages;
 mod models;
@@ -122,7 +123,7 @@ impl Generator for Kotlin {
         add(
             &mut files,
             "README.md".to_string(),
-            readme::render(&tree, &parts),
+            readme::render(&tree, &parts, &requests),
         )?;
         Ok(files)
     }

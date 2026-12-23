@@ -121,6 +121,15 @@ fn streams_and_sockets_give_their_connections_back() {
     }
 }
 
+/// The function of the README that ties a call to a coroutine.
+#[test]
+fn a_cancelled_coroutine_gives_its_call_up() {
+    if let Some(k) = kotlin("a_cancelled_coroutine_gives_its_call_up") {
+        let out = k.run("veldtest.Coroutines", &[]);
+        assert!(out.contains("coroutines ok"), "{out}");
+    }
+}
+
 /// The README promises Android from API level 26.
 #[test]
 fn android_8_has_everything_the_client_uses() {

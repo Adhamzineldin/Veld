@@ -58,6 +58,13 @@ const OKHTTP_4: [Jar; 2] = [
     ),
 ];
 
+/// What the example of the README that cancels a call needs.
+const COROUTINES: [Jar; 1] = [(
+    "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.8.1",
+    "kotlinx-coroutines-core-jvm-1.8.1.jar",
+    "f3d4f5de1c391bbcc20f3b3435ccbac013521e76b6902d7d59635ec15c1f797e",
+)];
+
 /// What `ApiLevel.java` needs: the API of Android 8.0 (level 26), and what compares with it.
 const ANDROID: [Jar; 3] = [
     (
@@ -317,17 +324,20 @@ fn build() -> Result<Kotlin, Unavailable> {
             .map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
             .collect()
     });
+    let coroutines = jars(&COROUTINES)?;
     let mut classpath = gen_jars;
     classpath.extend(okhttp);
+    let with_coroutines = [classpath.clone(), coroutines.clone()].concat();
     let tests = compile.jar(
         "programs",
-        &classpath,
+        &with_coroutines,
         &[],
         &programs(&fixtures),
         &["generated_a", "generated_b"],
     );
     classpath.push(plain(&home.join("lib/kotlin-stdlib.jar")));
     let libraries = classpath.clone();
+    classpath.extend(coroutines);
     classpath.push(tests);
     Ok(Kotlin {
         classpath: classpath.join(SEPARATOR),
@@ -375,12 +385,30 @@ fn programs(fixtures: &[Fixture]) -> BTreeMap<String, String> {
         );
         out.insert(format!("programs/okhttp/{name}"), twin);
     }
+    for fixture in fixtures {
+        let files = fixture.files();
+        let readme = String::from_utf8_lossy(files.get("README.md").unwrap()).into_owned();
+        let name = fixture.base.trim_start_matches("gen.");
+        for (i, code) in examples(&readme).enumerate() {
+            let package = format!("package readme.{name}.example{i}");
+            let text = format!("@file:Suppress(\"DEPRECATION\")\n\n{package}\n\n{code}");
+            out.insert(format!("readme/{name}_{i}.kt"), text);
+        }
+    }
     for group in VECTORS {
         let base = format!("gen.v_{group}");
         let fixture = fixtures.iter().find(|f| f.base == base).unwrap();
         out.insert(format!("programs/{group}.kt"), vector_types(group, fixture));
     }
     out
+}
+
+/// The Kotlin files of a README: its examples that say what they import.
+fn examples(readme: &str) -> impl Iterator<Item = &str> {
+    let blocks = readme.split("```kotlin\n").skip(1);
+    blocks
+        .filter_map(|b| b.split("```").next())
+        .filter(|code| code.starts_with("import "))
 }
 
 /// A table of the models and unions of a vector fixture, for `Vectors.kt`.

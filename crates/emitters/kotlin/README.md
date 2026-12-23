@@ -11,7 +11,8 @@ is specified in `spec/targets/mobile.md` and `spec/targets/kotlin.md`; this page
 | `src/models.rs` | models, enums, unions, errors, state machines |
 | `src/client.rs`, `src/policies.rs` | the client of a service, `can<Endpoint>`; policy functions |
 | `src/rules.rs`, `src/expr.rs` | invariants and derived fields; expressions through `veld_codegen::expr` |
-| `src/messages.rs`, `src/readme.rs` | message catalogs; the `README.md` of the output |
+| `src/messages.rs` | message catalogs |
+| `src/readme.rs`, `src/examples.rs` | the `README.md` of the output; its calls, written from the contract |
 | `src/runtime.rs`, `runtime/*.kt` | the runtime, real Kotlin files with `// #if` regions |
 | `src/clashes.rs` | names that Kotlin cannot tell apart (`E0801`) |
 
@@ -24,7 +25,7 @@ cargo test -p veld-emit-kotlin
 `tests/toolchain.rs` needs a Kotlin 2 compiler (`VELD_KOTLINC`: the script or the folder with
 `bin/kotlinc`; else `kotlinc` on PATH), `java` and, for the servers, `npm ci` in
 `tests/toolchain/ts`. Without them its tests are skipped with a message;
-`VELD_REQUIRE_TOOLCHAINS=1` makes that a failure. The first run fetches OkHttp and Okio from Maven
+`VELD_REQUIRE_TOOLCHAINS=1` makes that a failure. The first run fetches OkHttp, Okio and `kotlinx-coroutines` (for one test) from Maven
 Central into `tests/toolchain/kotlin/.jars` and checks their SHA-256.
 
 The compiler runs three times: twice at the same time, over half of the clients of every contract of
