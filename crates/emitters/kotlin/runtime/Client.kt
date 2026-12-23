@@ -51,7 +51,7 @@ public class ClientOptions @JvmOverloads constructor(
     /** Whether that check includes the rules of the contract. */
     public val checkRules: Boolean = true,
     /** Whether a `429` that says when to come back is waited out once, for a call that may be repeated. */
-    public val retryOnLimit: Boolean = false,
+    public val retryOnLimit: Boolean = true,
     /** What sends the requests. */
     // #if no_okhttp
     public val transport: Transport = UrlConnectionTransport(),

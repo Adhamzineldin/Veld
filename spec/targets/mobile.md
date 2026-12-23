@@ -27,7 +27,7 @@ Status: normative for the built-in `kotlin` and `swift` generators. Both have th
 | `rules_policies` | yes | yes | policy functions and `can<Operation>` |
 | `rules_flags`, `rules_rollout` | yes | yes | a flagged rule needs its flag; an audited rule is not enforced locally |
 | `rules_version`, `idempotency`, `sagas` | yes | yes | `ifMatch` and idempotency key per call; the answer's `ETag` |
-| `timeouts`, `limits`, `slo` | yes | yes | the timeout is the default deadline of the call; `429` with `Retry-After` waits only when asked |
+| `timeouts`, `limits`, `slo` | yes | yes | the timeout is the default deadline of the call; one `429` is waited out (`platform.md` section 5); `retryOnLimit` turns that off |
 | `tenancy` | yes | yes | a `@tenant` field is never sent |
 | `messages` | yes | yes | catalogs of rule messages, by language |
 | `events` | yes | yes | nothing: a client generates nothing for events |

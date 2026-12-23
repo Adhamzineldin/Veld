@@ -247,13 +247,15 @@ object Transport {
         Stub { _, socket ->
             if (count.getAndIncrement() % 2 == 0) socket.reply(429, limited, "Retry-After" to "1") else socket.reply(200, ITEM)
         }.use { stub ->
-            val patient = ProbeClient(ClientOptions(stub.url, bearer = { "good" }, retryOnLimit = true))
+            val patient = ProbeClient(ClientOptions(stub.url, bearer = { "good" }))
             val start = System.nanoTime()
             equal("a", patient.limitedBlocking().id, "waited out")
             check(System.nanoTime() - start >= 1_000_000_000, "the wait the server asked for")
             equal(2, stub.seen.size, "one more request")
 
-            val e = thrown<TooManyRequests>("not asked to wait") { client(stub.url).limitedBlocking() }
+            val e = thrown<TooManyRequests>("asked not to wait") {
+                ProbeClient(ClientOptions(stub.url, bearer = { "good" }, retryOnLimit = false)).limitedBlocking()
+            }
             equal(429 to 1, e.status to e.data.retryAfter, "the typed error")
             count.set(0)
             thrown<TooManyRequests>("a POST that is not idempotent") { patient.limitedPostBlocking(LimitedPostRequest(Change())) }
