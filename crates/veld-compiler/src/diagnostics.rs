@@ -77,6 +77,8 @@ pub struct Diagnostic {
     pub labels: Vec<(Span, String)>,
     pub notes: Vec<String>,
     pub help: Option<String>,
+    /// Proposed repairs; read them through [`SourceMap::fixes`].
+    pub fixes: Vec<crate::fixes::Fix>,
 }
 
 impl Diagnostic {
@@ -101,6 +103,7 @@ impl Diagnostic {
             labels: Vec::new(),
             notes: Vec::new(),
             help: None,
+            fixes: Vec::new(),
         }
     }
     #[must_use]
@@ -118,7 +121,7 @@ impl Diagnostic {
         self.help = Some(text.into());
         self
     }
-    /// Help text `did you mean `x`?` when `word` is close to one of `candidates`;
+    /// Help text `did you mean `x`?`, with the rename as a fix-it, when `word` is close to one of `candidates`;
     /// otherwise `fallback` (when given) is the help text.
     #[must_use]
     pub fn did_you_mean<'a>(
@@ -127,12 +130,10 @@ impl Diagnostic {
         candidates: impl IntoIterator<Item = &'a str>,
         fallback: Option<String>,
     ) -> Diagnostic {
-        match veld_ir::suggest::closest(word, candidates) {
-            Some(s) => self.with_help(format!("did you mean `{s}`?")),
-            None => match fallback {
-                Some(f) => self.with_help(f),
-                None => self,
-            },
+        match (self.rename_fix(word, candidates), fallback) {
+            (Some((help, fix)), _) => self.with_help(help).with_fix(fix),
+            (None, Some(f)) => self.with_help(f),
+            (None, None) => self,
         }
     }
     #[must_use]

@@ -11,8 +11,9 @@ use super::{
     Resolved,
 };
 use crate::diagnostics::{Diagnostic, Span};
+use crate::fixes::{Applicability, Fix, FixEdit};
 use crate::language::Target;
-use crate::syntax::ast::{self, DeclKind, LitKind, TypeExpr, TypeExprKind, doc_text};
+use crate::syntax::ast::{self, DeclKind, Ident, LitKind, TypeExpr, TypeExprKind, doc_text};
 use veld_ir::{Literal, Scalar, Type};
 
 type LitError = (&'static str, String);
@@ -189,7 +190,7 @@ fn import_use(
         );
         return;
     };
-    for imp in &u.imports {
+    for (index, imp) in u.imports.iter().enumerate() {
         let key = (target_mod, imp.name.name.clone());
         let (decl, policy, channel) = (
             by_name.decls.get(&key).copied(),
@@ -251,6 +252,7 @@ fn import_use(
             local: local.name.clone(),
             span: imp.span,
             used: std::cell::Cell::new(false),
+            removal: Fix::remove_import(u, index),
         });
         let import = Some(scope.imports.len() - 1);
         if let Some(decl) = decl {
@@ -302,11 +304,10 @@ fn declared_in(prog: &Program<'_>, module: usize) -> String {
 pub fn report_unused_imports(prog: &Program<'_>, diags: &mut Vec<Diagnostic>) {
     for scope in &prog.scopes {
         for imp in scope.imports.iter().filter(|i| !i.used.get()) {
-            diags.push(Diagnostic::warning(
-                "W0201",
-                format!("unused import `{}`", imp.local),
-                imp.span,
-            ));
+            let mut d =
+                Diagnostic::warning("W0201", format!("unused import `{}`", imp.local), imp.span);
+            d.fixes.extend(imp.removal.clone());
+            diags.push(d);
         }
     }
 }
@@ -342,14 +343,28 @@ impl Program<'_> {
         v
     }
 
-    fn suggest_import(&self, module: usize, name: &str) -> Option<String> {
+    fn suggest_import(&self, module: usize, name: &str) -> Option<(String, Fix)> {
         let here = self.modules[module].pkg;
         let hit = self
             .decls
             .iter()
             .filter(|d| d.name == name && d.pkg != self.prelude_pkg)
             .min_by_key(|d| (d.pkg != here, d.qualified.clone()))?;
-        Some(self.import_line(here, hit))
+        let help = self.import_line(here, hit);
+        let fix = Fix {
+            title: help.clone(),
+            applicability: Applicability::Suggested,
+            edits: vec![self.import_edit(module, hit)],
+        };
+        Some((help, fix))
+    }
+
+    /// The edit that makes `hit` visible in `module`.
+    fn import_edit(&self, module: usize, hit: &DeclInfo<'_>) -> FixEdit {
+        let m = &self.modules[module];
+        let package = (hit.pkg != m.pkg).then(|| self.packages[hit.pkg].name.as_str());
+        let target = &self.modules[hit.module].path;
+        crate::fixes::import_edit(m.file, &m.ast.uses, package, target, &hit.name)
     }
 
     /// `add `use pkg:module.{Name}``, for a declaration of some other module.
@@ -365,10 +380,10 @@ impl Program<'_> {
 
     /// A declaration of another module whose name is a near miss of `name` (`Usr` for `User`):
     /// `did you mean `User`? add `use ...``.
-    fn suggest_near_import(&self, module: usize, name: &str) -> Option<String> {
+    fn suggest_near_import(&self, module: usize, name: &Ident) -> Option<(String, Fix)> {
         let here = self.modules[module].pkg;
         let near = veld_ir::suggest::closest(
-            name,
+            &name.name,
             self.decls
                 .iter()
                 .filter(|d| d.pkg != self.prelude_pkg)
@@ -379,10 +394,11 @@ impl Program<'_> {
             .iter()
             .filter(|d| d.name == near && d.pkg != self.prelude_pkg)
             .min_by_key(|d| (d.pkg != here, d.qualified.clone()))?;
-        Some(format!(
-            "did you mean `{near}`? {}",
-            self.import_line(here, hit)
-        ))
+        let import = self.import_line(here, hit);
+        let mut fix = Fix::rename(name.span, &name.name, &near);
+        fix.title = format!("{}, and {import}", fix.title);
+        fix.edits.insert(0, self.import_edit(module, hit));
+        Some((format!("did you mean `{near}`? {import}"), fix))
     }
 
     /// Resolves a syntactic type. `allow_error` permits error declarations.
@@ -450,18 +466,13 @@ impl Program<'_> {
             }
             let mut d =
                 Diagnostic::error("E0205", format!("unknown type `{}`", name.name), name.span);
-            d = match self.suggest_import(module, &name.name) {
-                Some(h) => d.with_help(h),
-                None => {
-                    match veld_ir::suggest::closest(&name.name, self.visible_type_names(module)) {
-                        Some(s) => d.with_help(format!("did you mean `{s}`?")),
-                        None => match self.suggest_near_import(module, &name.name) {
-                            Some(h) => d.with_help(h),
-                            None => d,
-                        },
-                    }
-                }
-            };
+            let repair = self
+                .suggest_import(module, &name.name)
+                .or_else(|| d.rename_fix(&name.name, self.visible_type_names(module)))
+                .or_else(|| self.suggest_near_import(module, name));
+            if let Some((help, fix)) = repair {
+                d = d.with_help(help).with_fix(fix);
+            }
             diags.push(d);
             return None;
         };

@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 pub mod access;
 pub mod codes;
 pub mod diagnostics;
+pub mod fixes;
 pub mod index;
 pub mod language;
 pub mod lower;

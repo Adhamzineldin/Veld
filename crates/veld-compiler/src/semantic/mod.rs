@@ -314,6 +314,8 @@ pub struct ImportRec {
     pub local: String,
     pub span: Span,
     pub used: Cell<bool>,
+    /// The fix-it that removes the import when nothing uses it.
+    pub removal: Option<crate::fixes::Fix>,
 }
 
 #[derive(Debug, Clone, Copy)]
