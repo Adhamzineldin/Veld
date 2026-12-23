@@ -495,6 +495,21 @@ pub const CODES: &[CodeInfo] = &[
         C,
         "`@retain` is wrong: the duration, the `since` field, `then`, or `anonymize` without a `@pii` field",
     ),
+    e(
+        "E1401",
+        "veld check --impl",
+        "An operation or an event handler of the contract has no implementation in the application, or only its stub",
+    ),
+    e(
+        "E1402",
+        "veld check --impl",
+        "A fact of the contract has no loader in the application, or only its stub",
+    ),
+    e(
+        "E1403",
+        "veld check --impl",
+        "The application does not compile against the generated code: the error is the compiler's own",
+    ),
     w("W0001", C, "Doc comment is not attached to anything"),
     w("W0201", C, "Unused import"),
     w("W0202", C, "Declaration shadows a prelude declaration"),

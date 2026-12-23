@@ -122,6 +122,8 @@ pub struct Finding {
     pub line: u32,
     pub col: u32,
     pub notes: Vec<String>,
+    /// The file on disk, for a file that is not a contract; `file` is then how it is shown.
+    pub path: Option<PathBuf>,
 }
 
 impl Finding {
@@ -146,9 +148,8 @@ impl Finding {
 
     pub fn json(&self, names: &FileNames) -> Value {
         let known = !self.file.is_empty();
-        let text = names
-            .on_disk(&self.file)
-            .and_then(|p| std::fs::read_to_string(p).ok());
+        let on_disk = self.path.clone().or_else(|| names.on_disk(&self.file));
+        let text = on_disk.and_then(|p| std::fs::read_to_string(p).ok());
         let at = json!({
             "line": self.line,
             "column": self.col,
@@ -158,7 +159,10 @@ impl Finding {
             "code": self.code,
             "severity": self.severity,
             "message": self.message,
-            "file": known.then(|| names.qualified(&self.file)),
+            "file": known.then(|| match &self.path {
+                Some(path) => names.path(path),
+                None => names.qualified(&self.file),
+            }),
             "range": known.then(|| json!({ "start": at, "end": at })),
             "labels": [],
             "notes": self.notes,
@@ -286,6 +290,7 @@ mod tests {
             line: 2,
             col: 3,
             notes: vec!["x (lint rule `y`)".into()],
+            path: None,
         };
         assert_eq!(
             f.render(),

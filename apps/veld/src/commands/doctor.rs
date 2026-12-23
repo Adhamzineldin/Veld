@@ -10,6 +10,7 @@ use veld_plugin_host::{HostConfig, PluginGenerator};
 use veld_project::config::{EmitterRef, Project, Role, TargetSpec};
 use veld_project::packages::{Lockfile, install_state};
 
+use super::tools::find_on_path;
 use crate::error::Exit;
 use crate::pipeline;
 use crate::registry;
@@ -416,28 +417,6 @@ fn tool_line(title: &str, program: &str, why: &str, optional: bool) -> Line {
             &format!("install {program} ({why})"),
         ),
     }
-}
-
-/// `program` on `PATH` (with the `PATHEXT` extensions on Windows), without running it.
-fn find_on_path(program: &str) -> Option<PathBuf> {
-    let exts: Vec<String> = if cfg!(windows) {
-        std::env::var("PATHEXT")
-            .unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".to_string())
-            .split(';')
-            .map(str::to_ascii_lowercase)
-            .collect()
-    } else {
-        Vec::new()
-    };
-    std::env::split_paths(&std::env::var_os("PATH")?).find_map(|dir| {
-        let plain = dir.join(program);
-        if plain.is_file() {
-            return Some(plain);
-        }
-        exts.iter()
-            .map(|e| dir.join(format!("{program}{e}")))
-            .find(|p| p.is_file())
-    })
 }
 
 fn print(ui: &Ui, lines: &[Line]) -> Exit {

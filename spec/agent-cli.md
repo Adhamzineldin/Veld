@@ -55,7 +55,7 @@ Edit = { "file", "range", "old_text": "Bokking", "new_text": "Booking" }
 | Command | `result` |
 |---|---|
 | `check` | `{ "services", "endpoints", "types" }`; with `--impl` also `"impl"` (section 5); with `--graph` only `{ "graph" }` |
-| `generate` | `{ "dry_run", "targets": [ { "name", "out", "created", "updated", "deleted", "unchanged", "conflicts": [path], "modified": [path], "stale": [ { "action", "path" } ] } ] }`. `stale` has entries with `--check` only |
+| `generate` | `{ "dry_run", "targets": [ { "name", "out", "created", "updated", "deleted", "unchanged", "conflicts": [path], "modified": [path], "stale": [ { "action", "path" } ] } ] }`. `stale` has entries with `--check` only; with `--stubs` also `"stubs"` (section 9) |
 | `diff` | `{ "against", "breaking", "changes": [ Change ] }` |
 | `test` | `{ "passed", "failed", "skipped", "examples": [ { "name", "status", "ok", "file", "line", "detail": [line] } ] }` |
 | `context` | the compact contract, section 6 |
@@ -82,7 +82,21 @@ Registry = { "consulted": true | false, "asked": [ "@org/package" ], "reason": "
 
 ## 5. `veld check --impl`
 
-Compiles the generated code together with the application's own handlers, with the target's own compiler (`tsc`, `javac`, `cargo check`), and reports in the words of the contract: `E1401` an operation without a handler, `E1402` a fact without a loader, `E1403` any other compiler error in a file that implements a generated interface. A missing compiler is a message, never a pass.
+Compiles the application around each generated server with the target's own compiler and reports in the words of the contract. `--impl=<target>` checks one target. Clients and plugin targets have nothing to implement and are not checked.
+
+| Code | Meaning |
+|---|---|
+| `E1401` | an operation or an event handler has no implementation, or only its stub |
+| `E1402` | a fact has no loader, or only its stub |
+| `E1403` | any other error of the compiler, with the compiler's own code and text |
+
+`"impl": { "targets": [ { "target", "status": "ok" | "failed" | "stale" | "not-compiled", "tool", "problems" } ] }`
+
+- What compiles the application: `tsc --noEmit` with the nearest `tsconfig.json`, from the application's own `node_modules`; `mvn compile` or `gradle compileJava` when there is a build file (the wrapper of the project first), else `javac`; `cargo check`.
+- The file of such a diagnostic is a file of the application. A note says where the contract declares the member.
+- Two things no compiler reports are found in the sources: an interface that nothing in the application names, and a stub that was never written (section 9).
+- **Nothing that was not compiled is a pass.** Generated code that is out of date (`stale`), a missing compiler or build file (`not-compiled`) and an implementing file that the compiler was not given (left out of `tsconfig.json`, or without a `mod` line) are messages, and the exit code is `1`.
+- `javac` names only the first missing method of a class. Veld adds the others that the class does not name, unless the class extends another one.
 
 ## 6. `veld context`
 
@@ -102,3 +116,13 @@ Compares the generated files with what the last `veld generate` recorded in each
 Who a change reaches: the changes since `--against` (a git ref, default `HEAD`), the workspace members that consume what changed, the published packages that depend on it, and the generated files that a `veld generate` would write. It writes nothing. Its exit code is `0` also when a change is breaking: `veld diff --strict` is the gate.
 
 The registry is asked when a changed member is published (it has an organisation) and `--offline` is not given. When it was not asked or did not answer, `consulted` is `false`, `reason` says why, and the report covers the workspace only.
+
+## 9. `veld generate --stubs`
+
+After generating, writes one file for each generated interface that the application does not implement yet: the operations of a service, its fact loaders, its event handlers. `--stubs=<dir>` says where; without it they go to the application's source directory (next to the generated code when that lies inside `src`, `src/main/java` for Java).
+
+- Each member fails when it is called, with the text `veld stub: <Service>.<member> is not written yet`. While that text is there, `check --impl` reports the member. Its comment holds the documentation of the contract, the route, and the names of the `example` blocks that must pass.
+- The files belong to the application. They are in no manifest, and **an existing file is never changed**. An interface whose name occurs in the application's sources gets no stub.
+- `result.stubs` is `[ { "target", "implements", "path", "action": "create" | "keep" } ]`; with `--dry-run` nothing is written.
+
+The loop of an agent: `generate --stubs`, write the handlers, `check --impl`, `test`, until both pass.

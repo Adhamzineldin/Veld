@@ -151,7 +151,10 @@ mod code_table_tests {
         assert!(files.len() > 50, "found only {} sources", files.len());
         let mut missing = Vec::new();
         for file in files {
-            if file.ends_with("veld-compiler/src/codes.rs") {
+            // The second one reads the codes of `rustc`.
+            if file.ends_with("veld-compiler/src/codes.rs")
+                || file.ends_with("commands/check_impl/rust.rs")
+            {
                 continue;
             }
             let text = fs::read_to_string(&file).unwrap_or_default();

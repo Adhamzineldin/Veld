@@ -120,6 +120,9 @@ never reused. The ranges are listed in `language.md` section 9.
 | `E1203` | error | veld-compiler | A saga is not well formed: two steps with one name, a step called like a parameter, an expression that reads a later step, a last step whose type is not the success type, a missing or wrong `timeout`, a saga without a step, or a statement of an endpoint block in it |
 | `E1301` | error | veld-compiler | A message catalog is not a flat table of strings, or its file name is not a language tag |
 | `E1310` | error | veld-compiler | `@retain` is wrong: the duration, the `since` field, `then`, or `anonymize` without a `@pii` field |
+| `E1401` | error | veld check --impl | An operation or an event handler of the contract has no implementation in the application, or only its stub |
+| `E1402` | error | veld check --impl | A fact of the contract has no loader in the application, or only its stub |
+| `E1403` | error | veld check --impl | The application does not compile against the generated code: the error is the compiler's own |
 | `W0001` | warning | veld-compiler | Doc comment is not attached to anything |
 | `W0201` | warning | veld-compiler | Unused import |
 | `W0202` | warning | veld-compiler | Declaration shadows a prelude declaration |

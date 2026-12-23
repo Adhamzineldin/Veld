@@ -61,7 +61,6 @@ pub fn run(ui: &Ui, config: Option<&Path>, args: &CheckArgs) -> Result<Exit> {
         }
         return Ok(Exit::Ok);
     }
-    ui.result(|| pipeline::size_json(&ir));
     let issues = match args.no_lint {
         true => Vec::new(),
         false => {
@@ -78,6 +77,17 @@ pub fn run(ui: &Ui, config: Option<&Path>, args: &CheckArgs) -> Result<Exit> {
         true => super::prove::check(ui, &project, &ir, scope.as_ref(), &args.prove),
         false => 0,
     };
+    let (impl_problems, implementation) = match &args.implementation {
+        Some(target) => super::check_impl::check(ui, &project, &ir, target)?,
+        None => (0, serde_json::Value::Null),
+    };
+    ui.result(|| {
+        let mut result = pipeline::size_json(&ir);
+        if args.implementation.is_some() {
+            result["impl"] = implementation.clone();
+        }
+        result
+    });
     summarize(
         ui,
         &ir,
@@ -86,6 +96,7 @@ pub fn run(ui: &Ui, config: Option<&Path>, args: &CheckArgs) -> Result<Exit> {
         Failures {
             examples: example_errors,
             proofs: prove_errors,
+            implementation: impl_problems,
         },
         args.strict,
         started,
@@ -98,6 +109,8 @@ struct Failures {
     examples: usize,
     /// `E0970` of `--prove`. `W0970` (unknown or unsupported) is never counted here.
     proofs: usize,
+    /// `E1401` to `E1403` of `--impl`, and a server that could not be compiled.
+    implementation: usize,
 }
 
 fn deps_format(f: GraphFormat) -> DepsFormat {
@@ -219,6 +232,7 @@ fn summarize(
     let Failures {
         examples: example_errors,
         proofs: prove_errors,
+        implementation,
     } = failures;
     let lint_errors = issues
         .iter()
@@ -228,6 +242,7 @@ fn summarize(
     let failed = lint_errors > 0
         || example_errors > 0
         || prove_errors > 0
+        || implementation > 0
         || (strict && counts.warnings > 0);
     if failed {
         let mut parts = Vec::new();
@@ -236,6 +251,9 @@ fn summarize(
         }
         if prove_errors > 0 {
             parts.push(pipeline::plural(prove_errors, "proof finding"));
+        }
+        if implementation > 0 {
+            parts.push(pipeline::plural(implementation, "implementation problem"));
         }
         if lint_errors > 0 {
             parts.push(pipeline::plural(lint_errors, "lint error"));

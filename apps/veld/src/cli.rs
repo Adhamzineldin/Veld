@@ -227,6 +227,11 @@ pub struct CheckArgs {
     /// Print the service dependency graph instead of the summary
     #[arg(long, value_name = "FORMAT", num_args = 0..=1, default_missing_value = "text", value_enum)]
     pub graph: Option<GraphFormat>,
+    /// Compile your server with its own compiler (tsc, javac, cargo) and report the operations
+    /// without a handler and the facts without a loader; one target, or all servers
+    #[arg(long = "impl", value_name = "TARGET", num_args = 0..=1, require_equals = true,
+          default_missing_value = "")]
+    pub implementation: Option<String>,
     #[command(flatten)]
     pub prove: ProveArgs,
 }
@@ -364,6 +369,11 @@ pub struct GenerateArgs {
     /// Run `veld setup` after generating
     #[arg(long)]
     pub setup: bool,
+    /// Write a file with failing handlers for each interface your server does not implement yet,
+    /// into DIR or its source directory. A file that exists is never changed
+    #[arg(long, value_name = "DIR", num_args = 0..=1, require_equals = true,
+          conflicts_with_all = ["check", "watch"])]
+    pub stubs: Option<Option<PathBuf>>,
 }
 
 impl GenerateArgs {

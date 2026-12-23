@@ -10,6 +10,7 @@ use veld_project::config::{EmitterRef, Selection, TargetSpec};
 use veld_project::output::{self, PlanAction, WriteOptions};
 use veld_tools::{GateDecision, GatePolicy};
 
+use crate::app;
 use crate::cli::GenerateArgs;
 use crate::error::{Exit, user};
 use crate::pipeline::{self, Compiled, Written};
@@ -292,16 +293,33 @@ fn write_and_finish(
         }
     }
     let names = FileNames::of(&done.project);
-    ui.result(|| {
-        let targets: Vec<Value> = written
-            .iter()
-            .map(|w| target_json(&names, &w.name, &w.out, &w.plan))
-            .collect();
-        json!({ "dry_run": args.dry_run, "targets": targets })
-    });
+    let conflicts = written.iter().any(|w| !w.plan.conflicts().is_empty());
+    let stubs = match &args.stubs {
+        Some(dir) if !conflicts => Some(dir),
+        _ => None,
+    };
+    let set_result = |stubs: Option<Value>| {
+        ui.result(|| {
+            let targets: Vec<Value> = written
+                .iter()
+                .map(|w| target_json(&names, &w.name, &w.out, &w.plan))
+                .collect();
+            let mut result = json!({ "dry_run": args.dry_run, "targets": targets });
+            if let Some(stubs) = &stubs {
+                result["stubs"] = stubs.clone();
+            }
+            result
+        })
+    };
+    set_result(None);
     let clean = print_results(ui, &written, args.dry_run, started);
     if !clean {
         return Ok(Exit::User);
+    }
+    if let Some(dir) = stubs {
+        let how = (dir.as_deref(), args.dry_run);
+        let written = app::stubs::write(ui, &done.project, &done.ir, targets, how)?;
+        set_result(Some(written));
     }
     if args.dry_run {
         return Ok(Exit::Ok);

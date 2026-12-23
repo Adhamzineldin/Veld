@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use veld_codegen::handlers::Handlers;
 use veld_codegen::{
     DynGenerator, FileSet, GenDiagnostic, GenRequest, Role, check_capabilities, resolve_profile,
 };
@@ -704,6 +705,22 @@ pub fn job_warnings(ir: &Ir, job: &Job<'_>) -> Vec<String> {
         .iter()
         .map(|d| format_diag("warning", d, name))
         .collect()
+}
+
+/// What the application writes against a server target; `None` for a client and for a generator
+/// that does not say.
+pub fn job_handlers(ir: &Ir, job: &Job<'_>) -> Option<Handlers> {
+    let req = GenRequest {
+        ir,
+        role: job.role,
+        services: job.services.clone(),
+        consumes: job.consumes.clone(),
+        framework: job.target.framework.clone(),
+    };
+    if req.role != Role::Server || req.services.is_empty() {
+        return None;
+    }
+    job.generator.get().handlers_dyn(&req, &job.gen_options())
 }
 
 /// Checks capabilities, then generates the target's files.

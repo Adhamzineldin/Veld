@@ -1,6 +1,7 @@
 //! One module per command. `run` dispatches the parsed command line.
 
 mod check;
+mod check_impl;
 mod clean;
 mod consumers;
 mod context;
@@ -25,6 +26,7 @@ mod test;
 mod test_coverage;
 mod test_fuzz;
 mod test_violation;
+pub mod tools;
 mod watch;
 
 use anyhow::Result;
