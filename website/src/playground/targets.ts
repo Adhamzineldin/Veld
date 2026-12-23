@@ -17,6 +17,8 @@ const LABELS: Record<string, string> = {
   'java:client': 'Java client',
   'rust:server': 'Rust server',
   'rust:client': 'Rust client',
+  'kotlin:client': 'Kotlin client',
+  'swift:client': 'Swift client',
 };
 
 const ORDER = Object.keys(LABELS);

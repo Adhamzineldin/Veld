@@ -89,7 +89,7 @@ try {
 
   const streaming = cases.filter((c) => c.name.startsWith('preset:streaming / t'));
   assert(streaming.length > 0);
-  const labels = { node: 'Node.js', typescript: 'TypeScript', java: 'Java', rust: 'Rust' };
+  const labels = { node: 'Node.js', typescript: 'TypeScript', java: 'Java', rust: 'Rust', kotlin: 'Kotlin', swift: 'Swift' };
   for (const { target, ok, expected } of streaming) {
     await button(labels[target.emitter] + ' ' + target.role).click();
     if (target.framework) await page.getByLabel('Framework', { exact: true }).selectOption(target.framework);

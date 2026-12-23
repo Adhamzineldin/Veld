@@ -15,6 +15,10 @@ function fenceLang(info: string): Lang {
     case 'rust':
     case 'rs':
       return 'rust';
+    case 'kotlin':
+      return 'kotlin';
+    case 'swift':
+      return 'swift';
     case 'toml':
       return 'toml';
     case 'json':

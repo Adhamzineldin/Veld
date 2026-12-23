@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import styles from './highlight.module.css';
 
-export type Lang = 'veld' | 'ts' | 'java' | 'rust' | 'json' | 'toml' | 'md' | 'text';
+export type Lang = 'veld' | 'ts' | 'java' | 'rust' | 'kotlin' | 'swift' | 'json' | 'toml' | 'md' | 'text';
 
 /** A text range to underline (offsets into the source), for diagnostics. */
 export interface Mark {
@@ -25,6 +25,11 @@ export function langOf(path: string): Lang {
       return 'java';
     case 'rs':
       return 'rust';
+    case 'kt':
+    case 'kts':
+      return 'kotlin';
+    case 'swift':
+      return 'swift';
     case 'json':
       return 'json';
     case 'toml':
@@ -46,6 +51,12 @@ const JAVA_KEYWORDS = words(
 );
 const RUST_KEYWORDS = words(
   'use pub mod fn let mut const static struct enum impl trait type where for in if else match loop while return break continue as ref move async await dyn crate self Self super true false unsafe extern',
+);
+const KOTLIN_KEYWORDS = words(
+  'package import public private protected internal open override abstract final sealed data value class interface object companion enum fun val var constructor init return if else when for while do try catch finally throw is as in out by suspend inline operator infix lateinit const null true false this super typealias where reified vararg',
+);
+const SWIFT_KEYWORDS = words(
+  'import public private fileprivate internal open final class struct enum protocol extension actor func let var init deinit return if else guard switch case default for in while repeat do try catch throw throws async await is as some any inout static mutating indirect where nil true false self Self super associatedtype typealias subscript get set defer',
 );
 const VELD_KEYWORDS = words('model enum error union service const use as at extends stream true false null');
 const VELD_BUILTINS = words('string int long float decimal bool date datetime time uuid bytes json');
@@ -90,6 +101,22 @@ const RULES: Record<Lang, Rule[]> = {
     ['string', STRING_DQ],
     ['annotation', '#!?\\[[^\\]\\n]*\\]'],
     ['keyword', RUST_KEYWORDS],
+    ['type', '\\b[A-Z][A-Za-z0-9]*\\b'],
+    ['number', NUMBER],
+  ],
+  kotlin: [
+    ['comment', '//[^\\n]*|/\\*[\\s\\S]*?\\*/'],
+    ['string', STRING_DQ],
+    ['annotation', '@\\w+(?::\\w+)?'],
+    ['keyword', KOTLIN_KEYWORDS],
+    ['type', '\\b[A-Z][A-Za-z0-9]*\\b'],
+    ['number', NUMBER],
+  ],
+  swift: [
+    ['comment', '//[^\\n]*|/\\*[\\s\\S]*?\\*/'],
+    ['string', STRING_DQ],
+    ['annotation', '[@#]\\w+'],
+    ['keyword', SWIFT_KEYWORDS],
     ['type', '\\b[A-Z][A-Za-z0-9]*\\b'],
     ['number', NUMBER],
   ],
