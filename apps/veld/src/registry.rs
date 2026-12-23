@@ -2,8 +2,10 @@
 
 use veld_codegen::DynGenerator;
 use veld_emit_java::Java;
+use veld_emit_kotlin::Kotlin;
 use veld_emit_node::Node;
 use veld_emit_rust::Rust;
+use veld_emit_swift::Swift;
 use veld_emit_typescript::TypeScript;
 
 /// Every generator compiled into this binary, in a fixed order.
@@ -12,7 +14,9 @@ pub fn generators() -> &'static [&'static dyn DynGenerator] {
         &Java,
         &Node,
         &TypeScript,
-        &Rust, // xtask:new-emitter rust
+        &Rust,   // xtask:new-emitter rust
+        &Kotlin, // xtask:new-emitter kotlin
+        &Swift,  // xtask:new-emitter swift
     ]
 }
 
@@ -33,10 +37,16 @@ mod tests {
 
     #[test]
     fn lists_the_built_in_generators() {
-        assert_eq!(ids(), ["java", "node", "typescript", "rust"]);
+        assert_eq!(
+            ids(),
+            ["java", "node", "typescript", "rust", "kotlin", "swift"]
+        );
         assert!(find("node").is_some_and(|g| g.roles() == [Role::Server]));
         assert!(find("typescript").is_some_and(|g| g.roles() == [Role::Client]));
         assert!(find("java").is_some_and(|g| g.roles() == [Role::Server, Role::Client]));
+        for mobile in ["kotlin", "swift"] {
+            assert!(find(mobile).is_some_and(|g| g.roles() == [Role::Client]));
+        }
         assert!(find("cobol").is_none());
     }
 }

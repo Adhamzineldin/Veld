@@ -105,6 +105,8 @@ package = "com.acme.payments"    # java: the base Java package
 | `java` | client | none | `package`, `java` |
 | `rust` | server | `axum` (`"0.8"`, the default) | `crate-name`, `transport`, `validate`, `testing` |
 | `rust` | client | `reqwest` (`"0.13"`, the default), `ureq` (`"2"`, blocking) | `crate-name`, `validate` |
+| `kotlin` | client | none, or `okhttp` | `package`, `validate` |
+| `swift` | client | none | `module`, `validate` |
 
 `messaging` (`node` server): `"kafka"`, `"rabbitmq"` or a list of both generates the broker adapters and names their library as a peer dependency (`spec/events.md` section 10.7).
 
@@ -162,13 +164,13 @@ Edits keep the file's formatting, are idempotent, and never touch unrelated keys
 - `[lint]` maps a lint rule name to `"off"`, `"warn"` or `"error"` (`veld check` runs the rules; see `spec/diagnostics.md`, codes `L####`). An unknown rule name is a configuration error that lists the valid names; rules not listed keep their default level (`warn`). `veld check` exits 1 when a rule set to `error` finds something.
 - `[hooks]` (optional): `post-generate` is a shell command or a list of commands. `veld generate` runs them in order, from the directory of the root `veld.toml`, once per run, after a successful write (never on `--dry-run` or `--check`); their output is streamed. A failing hook is a warning and generate still exits 0, unless `fail = true` is set, which makes it exit 1. An unknown key under `[hooks]` is `E0701`.
 - A target needs an `emitter`. Its role is the table name (`[server]` or `[client]`), and the services it serves come from the member (`workspace.md`, section 6).
-  - `out` is relative to the member's directory. It has a default for each built-in emitter (`src/generated` for `node` and `typescript`, `src/main/java` for `java`, `generated` for `rust`); a plugin must set it (`E0700`).
+  - `out` is relative to the member's directory. It has a default for each built-in emitter (`src/generated` for `node` and `typescript`, `src/main/java` for `java`, `generated` for `rust` and `swift`, `src/main/kotlin` for `kotlin`); a plugin must set it (`E0700`).
   - `app` (optional) is the directory of the app that consumes the output, for `veld setup`.
   - Two targets MUST NOT share an `out` directory (`E0703`). The message names both targets and the directory.
   - `out` MUST NOT be the workspace root or a contracts directory (`E0704`).
   - A target's `name` selects it in `veld generate <name>` and names the package `@veld/<name>`. It defaults to the member's name, to `<member>-server` and `<member>-client` when the member has both, and must be set when a member has several targets of one role (`E0710`).
 - `[plugins.x].entry` is optional. When set, Veld runs `command` with the entry path appended (unless `command` already contains it), and `sha256` is the hash of the entry file, checked before every run. Without `entry`, `sha256` is the hash of the executable that `command` resolves to. For a script plugin always set `entry`, because hashing the interpreter protects nothing.
-- `emitter` is either a built-in id (`node`, `typescript`, `java`, `rust`) or `plugin:<name>`.
+- `emitter` is either a built-in id (`node`, `typescript`, `java`, `rust`, `kotlin`, `swift`) or `plugin:<name>`.
 - `base-url` resolution in generated clients, highest priority first:
   1. the constructor argument
   2. the env var `VELD_<SERVICE>_URL` (service name in UPPER_SNAKE)

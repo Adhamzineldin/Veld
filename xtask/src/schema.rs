@@ -141,6 +141,7 @@ const FRAMEWORKS: &[(&str, &str, &[&str])] = &[
     ("java", "server", &["jdk", "spring"]),
     ("rust", "server", &["axum"]),
     ("rust", "client", &["reqwest", "ureq"]),
+    ("kotlin", "client", &["okhttp"]),
 ];
 
 fn emitter_rules(role: &str) -> Vec<Value> {
@@ -152,10 +153,12 @@ fn emitter_rules(role: &str) -> Vec<Value> {
         }));
     }
     if role == "client" {
-        rules.push(json!({
-            "if": { "properties": { "emitter": { "const": "java" } }, "required": ["emitter"] },
-            "then": { "properties": { "framework": false } }
-        }));
+        for emitter in ["java", "swift"] {
+            rules.push(json!({
+                "if": { "properties": { "emitter": { "const": emitter } }, "required": ["emitter"] },
+                "then": { "properties": { "framework": false } }
+            }));
+        }
     }
     rules
 }
@@ -168,11 +171,12 @@ fn options() -> Value {
             "java": { "enum": ["17", "21"], "default": "17", "description": "`java` emitter: the language version (default `17`, the oldest supported)." },
             "typescript": { "enum": ["es2020", "es2022"], "default": "es2020", "description": "`typescript` and `node` emitters: the TypeScript target." },
             "framework-version": { "type": "string", "description": "The framework version: `spring` `\"3\"`, `nest` `\"10\"`, `react` `\"18\"`, `vue` `\"3\"`. Needs a `framework`; unversioned frameworks reject it (E0803)." },
-            "package": { "type": "string", "description": "`java` emitter: the base Java package.", "examples": ["com.acme.payments"] },
+            "package": { "type": "string", "description": "`java` and `kotlin` emitters: the base package.", "examples": ["com.acme.payments"] },
             "package-name": { "type": "string", "description": "`node` and `typescript` emitters: the generated `package.json` name (default `@veld/<target-name>`)." },
+            "module": { "type": "string", "description": "`swift` emitter: the name of the generated module and package (default `VeldGenerated`).", "examples": ["OrdersKit"] },
             "crate-name": { "type": "string", "description": "`rust` emitter: the generated crate name (default `<package>-<role>`).", "examples": ["orders-server"] },
             "transport": { "enum": ["reqwest", "ureq", "none"], "default": "reqwest", "description": "`rust` server: the HTTP transport of the clients for consumed services." },
-            "validate": { "type": "boolean", "default": true, "description": "`node`, `typescript`, `java` and `rust` emitters: `false` skips run-time request validation by default and keeps the types." }
+            "validate": { "type": "boolean", "default": true, "description": "`node`, `typescript`, `java`, `rust`, `kotlin` and `swift` emitters: `false` skips run-time request validation by default and keeps the types." }
         },
         "additionalProperties": true
     })
@@ -188,13 +192,13 @@ fn target(role: &str) -> Value {
             "name": string("Name used by `veld generate <name>` and for the package name `@veld/<name>`. Default: the member's name, `<member>-server` or `<member>-client` when the member has both; required when a member has several targets of one role."),
             "emitter": {
                 "anyOf": [
-                    { "enum": ["node", "typescript", "java", "rust"] },
+                    { "enum": ["node", "typescript", "java", "rust", "kotlin", "swift"] },
                     { "type": "string", "pattern": "^plugin:[A-Za-z0-9_-]+$" }
                 ],
-                "description": "A built-in emitter (`node`, `typescript`, `java`, `rust`) or `plugin:<name>` naming a `[plugins.<name>]` entry."
+                "description": "A built-in emitter (`node`, `typescript`, `java`, `rust`, `kotlin`, `swift`) or `plugin:<name>` naming a `[plugins.<name>]` entry."
             },
-            "framework": { "type": "string", "description": "The framework of the target. Valid values depend on emitter and role (E0803 lists them): node server `express`, `fastify`, `hono`, `node-http`, `nest`; typescript client `react`, `vue`; java server `jdk`, `spring`; rust server `axum`, rust client `reqwest`, `ureq`." },
-            "out": string("Output directory, relative to the member's directory. Default: `src/generated` (node, typescript), `src/main/java` (java), `generated` (rust); a plugin has none. Two targets must not share one (E0703); it must not be the workspace root or a contracts directory (E0704)."),
+            "framework": { "type": "string", "description": "The framework of the target. Valid values depend on emitter and role (E0803 lists them): node server `express`, `fastify`, `hono`, `node-http`, `nest`; typescript client `react`, `vue`; java server `jdk`, `spring`; rust server `axum`, rust client `reqwest`, `ureq`; kotlin client `okhttp`." },
+            "out": string("Output directory, relative to the member's directory. Default: `src/generated` (node, typescript), `src/main/java` (java), `generated` (rust, swift), `src/main/kotlin` (kotlin); a plugin has none. Two targets must not share one (E0703); it must not be the workspace root or a contracts directory (E0704)."),
             "clients": { "type": "boolean", "default": true, "description": "Server targets only: set `false` to skip the generated clients for consumed services." },
             "app": string("The directory of the app that consumes the output, relative to the member, for `veld setup`. Default: the nearest ancestor of `out` with a `package.json`, `pom.xml` or `build.gradle[.kts]`."),
             "options": options()
@@ -390,7 +394,7 @@ mod tests {
         let t = &schema()["properties"]["server"]["oneOf"][0]["properties"];
         assert_eq!(
             t["emitter"]["anyOf"][0]["enum"],
-            json!(["node", "typescript", "java", "rust"])
+            json!(["node", "typescript", "java", "rust", "kotlin", "swift"])
         );
         assert!(t.get("role").is_none() && t.get("service").is_none());
     }

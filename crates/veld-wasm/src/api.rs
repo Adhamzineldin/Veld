@@ -818,6 +818,9 @@ mod tests {
     fn describes_the_generators() {
         let d = describe();
         let ids: Vec<&str> = d.emitters.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids, ["java", "node", "typescript", "rust"]);
+        assert_eq!(
+            ids,
+            ["java", "node", "typescript", "rust", "kotlin", "swift"]
+        );
     }
 }

@@ -1532,8 +1532,10 @@ dependencies = [
  "veld-codegen",
  "veld-compiler",
  "veld-emit-java",
+ "veld-emit-kotlin",
  "veld-emit-node",
  "veld-emit-rust",
+ "veld-emit-swift",
  "veld-emit-typescript",
  "veld-ir",
  "veld-lsp",
@@ -1601,6 +1603,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "veld-emit-kotlin"
+version = "2.0.0-beta.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "veld-codegen",
+ "veld-emit-conformance",
+ "veld-ir",
+]
+
+[[package]]
 name = "veld-emit-node"
 version = "2.0.0-beta.1"
 dependencies = [
@@ -1636,6 +1649,17 @@ dependencies = [
  "veld-rules",
  "veld-test-support",
  "veld-testing",
+]
+
+[[package]]
+name = "veld-emit-swift"
+version = "2.0.0-beta.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "veld-codegen",
+ "veld-emit-conformance",
+ "veld-ir",
 ]
 
 [[package]]
@@ -1788,8 +1812,10 @@ dependencies = [
  "veld-codegen",
  "veld-compiler",
  "veld-emit-java",
+ "veld-emit-kotlin",
  "veld-emit-node",
  "veld-emit-rust",
+ "veld-emit-swift",
  "veld-emit-typescript",
  "veld-ir",
  "veld-project",

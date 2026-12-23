@@ -614,7 +614,8 @@ fn build_defaults(
 fn default_out(emitter: &str) -> &'static str {
     match emitter {
         "java" => "src/main/java",
-        "rust" => "generated",
+        "rust" | "swift" => "generated",
+        "kotlin" => "src/main/kotlin",
         _ => "src/generated",
     }
 }

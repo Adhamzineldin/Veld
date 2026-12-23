@@ -18,6 +18,8 @@ members = [
   "crates/emitters/node",
   "crates/emitters/java",
   "crates/emitters/rust",
+  "crates/emitters/kotlin",
+  "crates/emitters/swift",
   "crates/veld-wasm",
   "xtask",
   "apps/veld",
@@ -47,6 +49,8 @@ veld-emit-node = { path = "crates/emitters/node" }
 veld-emit-typescript = { path = "crates/emitters/typescript" }
 veld-emit-java = { path = "crates/emitters/java" }
 veld-emit-rust = { path = "crates/emitters/rust" }
+veld-emit-kotlin = { path = "crates/emitters/kotlin" }
+veld-emit-swift = { path = "crates/emitters/swift" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"

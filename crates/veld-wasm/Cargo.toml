@@ -22,6 +22,8 @@ veld-emit-java.workspace = true
 veld-emit-node.workspace = true
 veld-emit-typescript.workspace = true
 veld-emit-rust.workspace = true
+veld-emit-kotlin.workspace = true
+veld-emit-swift.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Pinned exactly: the `wasm-bindgen` CLI that writes the JS bindings must be the same version.
