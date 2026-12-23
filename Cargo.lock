@@ -1606,11 +1606,20 @@ dependencies = [
 name = "veld-emit-kotlin"
 version = "2.0.0-beta.1"
 dependencies = [
+ "insta",
  "serde",
  "serde_json",
+ "tempfile",
  "veld-codegen",
+ "veld-compiler",
  "veld-emit-conformance",
+ "veld-emit-node",
+ "veld-emit-typescript",
  "veld-ir",
+ "veld-project",
+ "veld-rules",
+ "veld-test-support",
+ "veld-testing",
 ]
 
 [[package]]
