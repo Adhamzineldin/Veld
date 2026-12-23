@@ -139,6 +139,7 @@ Linux and Windows, where Foundation's own implementation of `URLSession` is used
 - A WebSocket message above about 16 KB arrives in pieces. The runtime joins them. When the cut falls inside a character that is not ASCII, Foundation ends the process, so keep messages with such text below that size.
 - Foundation does not give out messages that were still unread when the server closed the socket. The runtime reads them from the buffer of the task by reflection, which a later version of Foundation could break; then those messages are lost.
 - On Windows a refused connection is not reported: the call ends with its time limit.
+- On Windows, on a machine under heavy load, Foundation now and then takes a request and never answers it. A call ends with its time limit; a stream has none, so cancel its task. Use the Windows build for development, not for an app you ship.
 
 ## 8. Tests
 
