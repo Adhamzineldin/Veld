@@ -9,6 +9,7 @@ pub mod expr;
 pub mod fileset;
 pub mod gate;
 pub mod generator;
+pub mod handlers;
 pub mod lint;
 pub mod names;
 pub mod naming;

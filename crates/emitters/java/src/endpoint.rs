@@ -108,8 +108,6 @@ pub fn write_facts_record(
 
 /// The loader interface: one method per entry of `Service.facts`.
 pub fn write_loaders(w: &mut CodeWriter, fc: &mut FileCtx<'_, '_>, svc: &Service, class: &str) {
-    let ctx = fc.rt("RequestContext");
-    let optional = fc.name("java.util.Optional");
     doc_comment(
         w,
         Some(&format!(
@@ -121,18 +119,33 @@ pub fn write_loaders(w: &mut CodeWriter, fc: &mut FileCtx<'_, '_>, svc: &Service
     );
     w.line("@SuppressWarnings(\"deprecation\")");
     w.open(format!("public interface {class}"));
-    let names = unique(svc.facts.iter().map(|f| member_ident(&f.name)).collect());
-    for (fact, name) in svc.facts.iter().zip(&names) {
+    for line in loader_signatures(fc, svc) {
+        w.line(line);
+    }
+    w.close();
+}
+
+/// The Java method name of the loader of every fact of a service, in order, unique.
+pub(crate) fn loader_names(svc: &Service) -> Vec<String> {
+    unique(svc.facts.iter().map(|f| member_ident(&f.name)).collect())
+}
+
+/// The declarations of the methods of the loader interface, in the order of `Service.facts`.
+pub(crate) fn loader_signatures(fc: &mut FileCtx<'_, '_>, svc: &Service) -> Vec<String> {
+    let ctx = fc.rt("RequestContext");
+    let optional = fc.name("java.util.Optional");
+    let mut out = Vec::new();
+    for (fact, name) in svc.facts.iter().zip(loader_names(svc)) {
         let ty = java_type(fc, &fact.ty, true);
         let key = match &fact.key {
             Some(k) => format!("{} key, ", java_type(fc, k, false)),
             None => String::new(),
         };
-        w.line(format!(
+        out.push(format!(
             "{optional}<{ty}> {name}({key}{ctx} ctx) throws Exception;"
         ));
     }
-    w.close();
+    out
 }
 
 /// What the body of one endpoint's call needs.

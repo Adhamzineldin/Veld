@@ -6,6 +6,7 @@ use serde::de::DeserializeOwned;
 use veld_ir::{DeclId, DeclKind, Feature, Ir, Origin, ServiceId};
 
 use crate::FileSet;
+use crate::handlers::Handlers;
 use crate::profile::{FrameworkInfo, LanguageInfo, Offer, Profile, strip_profile_keys};
 
 /// Which side of the wire a generator produces.
@@ -113,6 +114,12 @@ pub trait Generator {
     fn warnings(&self, _req: &GenRequest<'_>, _opts: &Self::Options) -> Vec<GenDiagnostic> {
         Vec::new()
     }
+
+    /// What the application writes against the output of a request that generates successfully.
+    /// `None` for a client, and for a generator that does not describe it.
+    fn handlers(&self, _req: &GenRequest<'_>, _opts: &Self::Options) -> Option<Handlers> {
+        None
+    }
 }
 
 /// Object-safe form of [`Generator`]: options arrive as JSON.
@@ -133,6 +140,11 @@ pub trait DynGenerator {
     /// options that do not parse (`generate_dyn` reports those as `E0802`).
     fn warnings_dyn(&self, _req: &GenRequest<'_>, _opts: &serde_json::Value) -> Vec<GenDiagnostic> {
         Vec::new()
+    }
+    /// [`Generator::handlers`]. `None` for a generator that has none, and for options that do not
+    /// parse.
+    fn handlers_dyn(&self, _req: &GenRequest<'_>, _opts: &serde_json::Value) -> Option<Handlers> {
+        None
     }
     /// Whether `opts` parse as the generator's own options (`E0802` otherwise), without running
     /// it. A generator that cannot tell (a plugin) accepts everything here.
@@ -233,6 +245,9 @@ impl<T: Generator> DynGenerator for T {
             Ok(parsed) => Generator::warnings(self, req, &parsed),
             Err(_) => Vec::new(),
         }
+    }
+    fn handlers_dyn(&self, req: &GenRequest<'_>, opts: &serde_json::Value) -> Option<Handlers> {
+        Generator::handlers(self, req, &parse_options(self, opts).ok()?)
     }
     fn check_options(&self, opts: &serde_json::Value) -> Result<(), Vec<GenDiagnostic>> {
         parse_options(self, opts).map(|_| ())

@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use veld_codegen::{CodeWriter, FileSet, GenDiagnostic, naming};
 use veld_ir::{Channel, ChannelId, DeclId, DeclKind, Service};
 
+use crate::handlers::Method;
 use crate::models::with_imports;
 use crate::tree::Tree;
 use crate::types::Ctx;
@@ -506,11 +507,17 @@ fn write_handlers_trait(w: &mut CodeWriter, ctx: &Ctx<'_, '_>, svc: &Service) {
             w.blank();
         }
         doc(w, h.docs.as_deref());
-        w.line(format!(
-            "fn {}(&self, event: {}, meta: veld::events::EventMeta) -> impl std::future::Future<Output = Result<(), veld::Error>> + Send;",
-            snake(&h.name),
-            ctx.tree.type_path(h.event, ctx.here)
-        ));
+        w.line(handler_method(ctx, h).declaration());
     }
     w.close().blank();
+}
+
+/// The method of an `on` line in the handler trait.
+pub(crate) fn handler_method(ctx: &Ctx<'_, '_>, h: &veld_ir::Handler) -> Method {
+    let event = ctx.tree.type_path(h.event, ctx.here);
+    Method {
+        name: snake(&h.name),
+        params: format!(", event: {event}, meta: veld::events::EventMeta"),
+        output: "Result<(), veld::Error>".to_string(),
+    }
 }

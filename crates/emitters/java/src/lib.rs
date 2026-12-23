@@ -15,6 +15,7 @@ pub mod endpoint;
 pub mod events;
 pub mod flags;
 pub mod frameworks;
+mod handlers;
 pub mod machine;
 pub mod messages;
 pub mod models;
@@ -38,6 +39,7 @@ pub mod types;
 pub mod util;
 
 use serde::Deserialize;
+use veld_codegen::handlers::Handlers;
 use veld_codegen::naming;
 use veld_codegen::{
     Capabilities, FileSet, FrameworkInfo, GenDiagnostic, GenRequest, Generator, LanguageInfo,
@@ -208,6 +210,20 @@ impl Generator for Java {
 
     fn warnings(&self, req: &GenRequest<'_>, opts: &Options) -> Vec<GenDiagnostic> {
         validation_off_warnings(req, opts)
+    }
+
+    fn handlers(&self, req: &GenRequest<'_>, opts: &Options) -> Option<Handlers> {
+        if req.role != Role::Server {
+            return None;
+        }
+        let base = base_package(req, opts).ok()?;
+        let tree = Tree::new(
+            req.ir,
+            &base,
+            &runtime::package(&base),
+            req.services.clone(),
+        );
+        Some(handlers::of(&tree))
     }
 
     fn generate(

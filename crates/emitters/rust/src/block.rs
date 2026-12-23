@@ -13,6 +13,7 @@ use veld_ir::{
 
 use crate::endpoints::{self, Kind};
 use crate::guards;
+use crate::handlers::Method;
 use crate::policies::Plan;
 use crate::rules::{RustPrinter, Scope, fact_ident, mark_old};
 use crate::types::{Ctx, rust_type, schema_ref};
@@ -386,22 +387,26 @@ pub fn loader_trait(w: &mut CodeWriter, ctx: &Ctx<'_, '_>, svc: &Service) {
     w.line("/// optional one is absent. An `Err` is answered like an error of the handler.");
     w.open(format!("pub trait {name}: Send + Sync + 'static"));
     for f in &svc.facts {
-        loader_method(w, ctx, f);
+        w.line(format!("/// Loads the fact `{}`.", f.name));
+        w.line(loader_method(ctx, f).declaration());
+        w.blank();
     }
     w.close().blank();
 }
 
-fn loader_method(w: &mut CodeWriter, ctx: &Ctx<'_, '_>, f: &ServiceFact) {
-    w.line(format!("/// Loads the fact `{}`.", f.name));
+/// The method of a fact in the loader trait.
+pub(crate) fn loader_method(ctx: &Ctx<'_, '_>, f: &ServiceFact) -> Method {
     let key = f.key.as_ref().map_or(String::new(), |k| {
-        format!("key: {}, ", rust_type(ctx, k, false))
+        format!(", key: {}", rust_type(ctx, k, false))
     });
-    w.line(format!(
-        "fn {}(&self, {key}ctx: &veld::server::RequestContext) -> impl std::future::Future<Output = Result<Option<{}>, veld::Error>> + Send;",
-        method(&f.name),
-        rust_type(ctx, &f.ty, false)
-    ));
-    w.blank();
+    Method {
+        name: method(&f.name),
+        params: format!("{key}, ctx: &veld::server::RequestContext"),
+        output: format!(
+            "Result<Option<{}>, veld::Error>",
+            rust_type(ctx, &f.ty, false)
+        ),
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -14,6 +14,7 @@ pub mod endpoints;
 pub mod events;
 pub mod flags;
 pub mod guards;
+mod handlers;
 pub mod messages;
 pub mod models;
 pub mod outbox;
@@ -35,6 +36,7 @@ pub mod warn;
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+use veld_codegen::handlers::Handlers;
 use veld_codegen::{
     Capabilities, FileSet, FrameworkInfo, GenDiagnostic, GenRequest, Generator, LanguageInfo,
     Profile, Role, check_capabilities, naming, runtime_config::RuntimeModel,
@@ -253,6 +255,13 @@ impl Generator for Rust {
 
     fn warnings(&self, req: &GenRequest<'_>, opts: &Options) -> Vec<GenDiagnostic> {
         warn::validation_off(req, opts.validate)
+    }
+
+    fn handlers(&self, req: &GenRequest<'_>, opts: &Options) -> Option<Handlers> {
+        if req.role != Role::Server {
+            return None;
+        }
+        Some(handlers::of(&main_tree(req), &crate_name(req, opts).ok()?))
     }
 
     fn generate(

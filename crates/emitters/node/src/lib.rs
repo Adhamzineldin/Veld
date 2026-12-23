@@ -11,6 +11,7 @@ mod brokers;
 mod events;
 mod frameworks;
 mod guards;
+mod handlers;
 mod outbox;
 mod retention;
 mod rules;
@@ -23,6 +24,7 @@ pub use frameworks::{ADAPTERS, EndpointModel, RuntimeRef, ServerModel, ServiceMo
 pub use sagas::SagasMode;
 
 use serde::Deserialize;
+use veld_codegen::handlers::Handlers;
 use veld_codegen::naming::{self, Lang};
 use veld_codegen::runtime_config::{RULES_OUTPUT, RuntimeModel};
 use veld_codegen::{
@@ -105,6 +107,17 @@ impl Generator for Node {
 
     fn warnings(&self, req: &GenRequest<'_>, opts: &Options) -> Vec<GenDiagnostic> {
         veld_emit_typescript::validation_off_warnings(req, opts.validate)
+    }
+
+    fn handlers(&self, req: &GenRequest<'_>, opts: &Options) -> Option<Handlers> {
+        let home = req.ir.service(*req.services.first()?).package;
+        let services = req.services.clone();
+        let tree = Tree::new(req.ir, "", Some(home), runtime::MODULE, services);
+        let package = opts.package_name.as_deref();
+        Some(handlers::of(
+            &tree,
+            package.unwrap_or(package::DEFAULT_NAME),
+        ))
     }
 
     fn generate(

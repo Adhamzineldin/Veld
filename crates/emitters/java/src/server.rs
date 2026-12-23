@@ -136,12 +136,7 @@ fn write_interface(
     w.line("@SuppressWarnings(\"deprecation\")");
     w.open(format!("public interface {class}"));
     // A saga endpoint has no method: the orchestrator answers it (`spec/targets/java.md` section 19).
-    for (i, ep) in svc
-        .endpoints
-        .iter()
-        .filter(|e| !crate::sagas::is_saga(e))
-        .enumerate()
-    {
+    for (i, ep) in svc.endpoints.iter().filter(|e| is_operation(e)).enumerate() {
         if i > 0 {
             w.blank();
         }
@@ -169,6 +164,11 @@ fn write_interface(
         w.line(signature(fc, ep, &request, &ctx));
     }
     w.close();
+}
+
+/// Whether the application writes the endpoint: a saga is answered by the orchestrator.
+pub(crate) fn is_operation(ep: &Endpoint) -> bool {
+    !crate::sagas::is_saga(ep)
 }
 
 /// The request parameter list of a handler method: the request record, then the facts record

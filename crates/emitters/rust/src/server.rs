@@ -5,6 +5,7 @@ use veld_ir::{AuthKind, Binding, Endpoint, Service, ServiceId};
 
 use crate::block;
 use crate::endpoints::{self, Kind, endpoint_statics, request_name, request_struct, std_sigs};
+use crate::handlers::Method;
 use crate::models::with_imports;
 use crate::tree::Tree;
 use crate::types::{Ctx, rust_type};
@@ -219,15 +220,35 @@ fn service_trait(w: &mut CodeWriter, ctx: &Ctx<'_, '_>, svc: &Service) {
         block::transition_docs(w, ep);
         crate::conditional::version_docs(w, ep);
         crate::outbox::emit_docs(w, ep);
-        if endpoints::kind(ep) == Kind::Ws {
-            let (incoming, outgoing) = endpoints::ws_types(ctx, ep);
-            w.line(format!("fn {}(&self, request: {}, ctx: {}, ws: veld::server::WsSession<{incoming}, {outgoing}>) -> impl std::future::Future<Output = Result<(), veld::Error>> + Send;", method(&ep.name), request_name(ep), context_type()));
-        } else {
-            w.line(format!("fn {}(&self, request: {}{}{}{}, ctx: {}) -> impl std::future::Future<Output = Result<{}, veld::Error>> + Send;", method(&ep.name), request_name(ep), block::facts_param(ep), crate::conditional::version_param(ctx, ep), block::transition_param(ctx, ep) + &crate::outbox::emit_param(ctx.tree, svc, ep), context_type(), success_type(ctx, ep)));
-        }
+        w.line(service_method(ctx, svc, ep).declaration());
         w.blank();
     }
     w.close().blank();
+}
+
+/// The method of an endpoint in the service trait.
+pub(crate) fn service_method(ctx: &Ctx<'_, '_>, svc: &Service, ep: &Endpoint) -> Method {
+    let (request, context) = (request_name(ep), context_type());
+    let (params, ok) = if endpoints::kind(ep) == Kind::Ws {
+        let (incoming, outgoing) = endpoints::ws_types(ctx, ep);
+        let session = format!("veld::server::WsSession<{incoming}, {outgoing}>");
+        let params = format!(", request: {request}, ctx: {context}, ws: {session}");
+        (params, "()".to_string())
+    } else {
+        let given = [
+            block::facts_param(ep),
+            crate::conditional::version_param(ctx, ep),
+            block::transition_param(ctx, ep),
+            crate::outbox::emit_param(ctx.tree, svc, ep),
+        ];
+        let params = format!(", request: {request}{}, ctx: {context}", given.concat());
+        (params, success_type(ctx, ep))
+    };
+    Method {
+        name: method(&ep.name),
+        params,
+        output: format!("Result<{ok}, veld::Error>"),
+    }
 }
 
 fn hooks_trait(

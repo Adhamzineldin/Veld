@@ -428,7 +428,6 @@ fn write_channel_class(
 }
 
 fn write_handlers(w: &mut CodeWriter, fc: &mut FileCtx<'_, '_>, svc: &Service, class: &str) {
-    let events = fc.rt("Events");
     doc_comment(
         w,
         Some(&format!(
@@ -442,23 +441,28 @@ fn write_handlers(w: &mut CodeWriter, fc: &mut FileCtx<'_, '_>, svc: &Service, c
     );
     w.line("@SuppressWarnings(\"deprecation\")");
     w.open(format!("public interface {class}"));
-    let names = handler_names(svc);
-    let mut i = 0;
-    for sub in &svc.subscriptions {
-        for h in &sub.handlers {
-            if i > 0 {
-                w.blank();
-            }
-            doc_comment(w, h.docs.as_deref(), &[], None);
-            let ty = fc.decl(h.event);
-            w.line(format!(
-                "void {}({ty} event, {events}.EventMeta meta) throws Exception;",
-                names[i]
-            ));
-            i += 1;
+    let handlers = svc.subscriptions.iter().flat_map(|s| &s.handlers);
+    for (i, (h, line)) in handlers.zip(handler_signatures(fc, svc)).enumerate() {
+        if i > 0 {
+            w.blank();
         }
+        doc_comment(w, h.docs.as_deref(), &[], None);
+        w.line(line);
     }
     w.close();
+}
+
+/// The declarations of the methods of `<Service>EventHandlers`, one per `on` line.
+pub(crate) fn handler_signatures(fc: &mut FileCtx<'_, '_>, svc: &Service) -> Vec<String> {
+    let events = fc.rt("Events");
+    let handlers = svc.subscriptions.iter().flat_map(|s| &s.handlers);
+    handlers
+        .zip(handler_names(svc))
+        .map(|(h, name)| {
+            let ty = fc.decl(h.event);
+            format!("void {name}({ty} event, {events}.EventMeta meta) throws Exception;")
+        })
+        .collect()
 }
 
 /// The Java method name of every `on` line of a service, in order, unique.
