@@ -14,11 +14,40 @@ Status: normative for the built-in Swift generator. Read `mobile.md` first: it h
 | Option | Default | Meaning |
 |---|---|---|
 | `module` | `VeldGenerated` | the name of the Swift module and package |
-| `validate` | `true` | check requests before sending |
+| `validate` | `true` | check requests before sending; `false` with rules in the contract is warning `W0904` |
 
-The output is a Swift package: `Package.swift`, `Sources/<module>/Runtime/` and one folder per Veld package. Add it to Xcode as a local package.
+An unknown option, or a `module` that cannot be a module name (`my-api`, `String`), is `E0802`. The generator has no frameworks and only the role `client`; anything else is `E0803`.
 
-A Swift module is one namespace, so the declarations of a Veld package live in a caseless enum named after it (`OrdersAPI.Order`), and a name that only one package declares also gets a top-level `typealias`.
+The output is a Swift package. Add it to Xcode as a local package.
+
+```
+Package.swift
+README.md
+Sources/<module>/
+  Aliases.swift                    short names
+  Runtime/                         the same files in every package
+  <Package>/<Package>API.swift     the namespace, its constants, policies and message catalogs
+  <Package>/<Package>API+<Name>.swift   one file per declaration
+  <Package>/<Service>Client.swift  one file per service
+```
+
+A Swift module is one namespace, so the declarations of a Veld package live in a caseless enum named after it (`OrdersAPI.Order`), and those of the prelude in `VeldAPI`. A name that only one package declares also gets a top-level `typealias` in `Aliases.swift`, except when it is a type of the standard library, Foundation, SwiftUI or the runtime (`Task`, `Result`, `Text`), or the name of a client.
+
+Services of the same name in two packages get the package in front: `AppDeskClient`.
+
+### Names that clash
+
+| Contract | Swift |
+|---|---|
+| a reserved word as a field, parameter or endpoint (`class`, `default`) | the same name in backticks |
+| a member that means something else after a dot (`self`, `init`, `Type`), or that `Hashable` gives (`hashValue`) | `self_`, `init_`, `Type_`, `hashValue_` |
+| a type that the generated code names itself (`String`, `Data`, `Json`, `Draft`) | `String_`, `Data_`, `Json_`, `Draft_` |
+| two members that become one name | the later one gets a `_` |
+| two declarations of a package that become one name (`order` and `Order`), two packages that become one namespace | `E0801` that names both |
+| a parameter called `ifMatch` or `idempotencyKey` next to `@version` or `@idempotent` | `E0801` |
+| a constant called `messages` or `messageKeys` in a package with catalogs | `E0801` |
+
+The wire name never changes.
 
 ## 2. Type mapping
 
@@ -37,7 +66,19 @@ A Swift module is one namespace, so the declarations of a Veld package live in a
 | `union` | `enum` with one associated value per arm |
 | `error` | `struct` that conforms to `VeldError` |
 
-Foundation's `Date` and `Decimal` lose precision or trailing zeros, which would change canonical bytes. That is why the wire types are the generated ones and the Foundation types are one property away. A model that contains itself is boxed.
+Foundation's `Date` and `Decimal` lose precision or trailing zeros, which would change canonical bytes. That is why the wire types are the generated ones and the Foundation types are one property away. A model that contains itself is boxed (`@Boxed`, or an `indirect` enum), which the code that uses it does not see.
+
+Every generated type conforms to `VeldValue` and `Hashable`:
+
+| Member | What it does |
+|---|---|
+| `T.sig`, `T.schema` | the signature and the constraints |
+| `T.decode(json)`, `T.decode(text:)` | reads a value, or throws `VeldTransportError` with the path of the first problem and without its value |
+| `json()`, `canonical()` | the wire form and its RFC 8785 text |
+| `validate()` | the broken constraints, as `[Issue]` |
+| `same(a, b)` | equal signature and canonical text, also between two generated modules |
+
+A type with fields the server sets (`@readonly`, `@tenant`, derived) has a nested `Input` without them. Requests take the `Input`, and `T.Input(value)` makes one from a full value.
 
 ## 3. Client
 
@@ -46,13 +87,55 @@ let orders = OrdersClient(ClientOptions(baseURL: "https://api.example.com", bear
 let order = try await orders.getOrder(.init(id: id))
 ```
 
-`URLSession` with `async`/`await`. Cancelling the task cancels the request.
+- An endpoint is a method. It takes one request value (`OrdersClient.GetOrderRequest`) with every parameter, the body, `ifMatch` for `@version` and `idempotencyKey` for `@idempotent`, and `CallOptions`. An endpoint without parameters takes only the options.
+- `URLSession` with `async`/`await`. Cancelling the task cancels the request, and the call throws `CancellationError`.
+- `ClientOptions`: `baseURL`, the credentials `bearer`, `basic` and `apiKey`, `headers`, `validate`, `rules`, `timeout`, `retryOnLimit`, `onContractMismatch` and `transport`. Credentials and headers are `async` closures that run for every request, and what they throw comes out of the call unchanged.
+- The time limit is, in this order: `CallOptions.timeout`, `ClientOptions.timeout`, the `@timeout` of the endpoint, 60 seconds.
+- A `429` with a numeric `retryAfter` is waited for and sent again once, for a `get` or an `@idempotent` endpoint with `@limit`, when the wait fits in the time limit (`spec/platform.md` section 5). `retryOnLimit: false` turns that off; then, and for every other call, `VeldAPI.TooManyRequests` comes at once.
+- `CallOptions.onResponse` receives the status and the headers, with `etag`.
+- `VeldTransport` is a protocol with `send` and `connect`. An app or a test can bring its own.
+
+### Errors
+
+A contract error is a `struct` with `data` (its fields) and `context` (`status`, `op`, `violations`, `isLocal`). `status`, `op`, `violations` and `isLocal` can also be read from the error itself. `X.matches(error)` compares signatures, so it also recognises the error of another generated module.
 
 ## 4. Streaming
 
-- SSE: `ticks(request)` returns a `VeldStream<T>`, an `AsyncSequence`. It reads through a `URLSessionDataDelegate`, because `URLSession.bytes` does not exist outside Apple platforms.
-- WebSocket: `URLSessionWebSocketTask`, as a `WsChannel<In, Out>` with `send`, `messages` and `close`.
+- SSE: `ticks(request)` returns a `VeldStream<T>`, an `AsyncSequence`. It connects when the loop starts, and leaving the loop closes it. It reads through a `URLSessionDataDelegate`, because `URLSession.bytes` does not exist outside Apple platforms. `StreamOptions` has `lastEventId`, `onEventId` and `reconnect`.
+- WebSocket: `URLSessionWebSocketTask`, as a `WsChannel<In, Out>` with `send`, `messages` and `close`. The side that has no messages is `Never`. The channel closes when neither it nor its `messages` are held any more.
+- Both connect again only with a `Reconnect` in their options (first wait 1 s, longest 30 s, 10 tries in a row). An answer of the server, such as a typed error, is never tried again.
 
 ## 5. Rules
 
-`value.check()` returns the violations; `nextStates` and `can<Operation>` follow `typescript.md` sections 5d and 5e.
+- `value.check()` returns the violations with the message of the server, `messageKey`, path and fields. `check(flags:)` also runs the rules behind the flags that are on.
+- `T.Draft` has every field optional, for a form that is being filled in. `draft.check()` looks at the rules whose fields are there, and `draft.derive()` computes the derived fields.
+- An enum with transitions has `nextStates`, `isFinal`, `canTransition(to:)` and `timedMoves`.
+- A policy is a function of its namespace that returns a `PolicyVerdict` (`permitted`, `message`, `messageKey`). `<Service>Client.can<Operation>` tells whether the policies and the transitions of an endpoint would let a call pass. `now` and `flags` are arguments with a default; without `flags` a flagged `permit` or move does not count and a flagged `forbid` does.
+- `<Package>API.messages` holds the catalogs. `Catalogs.language(for:in:)` picks a language from an `Accept-Language` header and `Catalogs.text(of:in:language:)` gives the text of a violation.
+
+## 6. Choices where the spec was silent
+
+- **Local rule checks and the digest.** The client runs the rules of a request only while the last `Veld-Rules` header of the server equals its own digest, as the TypeScript client does. The first request of a client goes out with constraints checked only. `onContractMismatch` is called once per digest it has not seen.
+- **`decimal` equality.** `==` compares the number, so `1.50 == 1.5`; `same` and `canonical()` compare the text.
+- **Close codes.** 1000 and 1005 end `messages` normally. Any other code, or a lost connection, is a `VeldTransportError` when no typed error came before.
+- **Messages before the socket is open** wait in a queue. With `reconnect` a message that could not be sent stays for the next connection.
+- **The token of a WebSocket** goes into the query as `access_token`, as in the other targets.
+- **A derived field in a `Draft`** is ignored when it is missing or malformed, and computed again.
+- **Header values with a line break** are a `VeldTransportError` that does not repeat the value.
+
+## 7. Limits
+
+All platforms:
+
+- A lone surrogate escape in JSON (`"\ud800"`) becomes U+FFFD, because a Swift `String` cannot hold it.
+- Uploads and answers are held in memory; only SSE and WebSocket are streamed.
+
+Linux and Windows, where Foundation's own implementation of `URLSession` is used:
+
+- A WebSocket message above about 16 KB arrives in pieces. The runtime joins them. When the cut falls inside a character that is not ASCII, Foundation ends the process, so keep messages with such text below that size.
+- Foundation does not give out messages that were still unread when the server closed the socket. The runtime reads them from the buffer of the task by reflection, which a later version of Foundation could break; then those messages are lost.
+- On Windows a refused connection is not reported: the call ends with its time limit.
+
+## 8. Tests
+
+`cargo test -p veld-emit-swift`. The compiler is `VELD_SWIFT`, or `swift` on `PATH`; the round trips also need Node and `npm ci` in `tests/toolchain/ts`. The program that runs the checks is `tests/toolchain/swift/Checks`, and all generated packages are built once per test process, warnings as errors, in the Swift 6 language mode.
