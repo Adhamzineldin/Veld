@@ -14,14 +14,29 @@ final class Tally: @unchecked Sendable {
     static let shared = Tally()
     private let lock = NSLock()
     private var checks = 0
+    private var last = "none"
 
     var count: Int { lock.withLock { checks } }
 
-    func add() { lock.withLock { checks += 1 } }
+    func add(_ place: String) {
+        lock.withLock {
+            checks += 1
+            last = place
+        }
+    }
+
+    /// Ends the program with the place of the last check when it takes longer than `limit` seconds.
+    func watch(_ limit: UInt64) {
+        Task.detached {
+            try? await Task.sleep(nanoseconds: limit * 1_000_000_000)
+            print("stuck after \(self.count) checks, the last one at \(self.lock.withLock { self.last })")
+            exit(1)
+        }
+    }
 }
 
 func expect(_ condition: Bool, _ what: String, line: Int = #line, file: String = #fileID) throws {
-    Tally.shared.add()
+    Tally.shared.add("\(file):\(line)")
     if !condition { throw Failure("\(file):\(line): \(what)") }
 }
 
@@ -40,7 +55,7 @@ func expectError<E: Error, T>(
     do {
         _ = try await body()
     } catch let error as E {
-        Tally.shared.add()
+        Tally.shared.add("\(file):\(line)")
         return error
     } catch {
         throw Failure("\(file):\(line): \(what): got \(error), expected \(type)")

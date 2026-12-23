@@ -1,7 +1,8 @@
 // A hand-written FLAKY server for the reconnect tests: it drops connections on purpose, per scenario.
 // SSE: `/live/rooms/<scenario>-<id>/events`; WebSocket: `/live/chat/<scenario>-<id>`. The scenarios are
 // `resume` (the first connection breaks after some items), `always` (every connection breaks),
-// `queue` (WebSocket: the first connection breaks at once, then it echoes), `missing` and `nosuch` (a
+// `queue` (WebSocket: the first connection breaks at once, then it echoes), `late` (the same, but the
+// first connection breaks before the handshake: nothing can be sent into it and be lost), `missing` and `nosuch` (a
 // declared error) and `ok`. `reset` and `alwaysreset` (SSE) are `resume` and `always` with a connection
 // reset: Apple's URLSession takes an orderly close in the middle of an answer for its end. `GET /__seen?key=<key>` lists the connections of a scenario.
 import http from 'node:http';
@@ -78,7 +79,7 @@ function ws(room: string, socket: ServerSocket): void {
     socket.send(heard(1, 'b'));
     socket.send(heard(2, 'c'));
     setTimeout(() => socket.close(1000), 20);
-  } else if (kind === 'queue') {
+  } else if (kind === 'queue' || kind === 'late') {
     socket.on('message', (data) => {
       const text = (JSON.parse(data.toString()) as { text: string }).text;
       socket.send(heard(0, text));
@@ -99,10 +100,19 @@ export function serve(port = 0): Promise<{ server: http.Server; base: string }> 
       res.end(JSON.stringify(seen(key)));
     } else res.writeHead(404).end();
   });
-  const sockets = new WebSocketServer({ server });
+  const room = (req: http.IncomingMessage): string | undefined => /^\/live\/chat\/([^/?]+)/.exec(req.url ?? '')?.[1];
+  const sockets = new WebSocketServer({
+    server,
+    verifyClient: ({ req }, accept) => {
+      const key = `ws:${room(req) ?? ''}`;
+      if (!key.startsWith('ws:late-') || seen(key).length > 0) return accept(true);
+      conn(key, undefined);
+      req.socket.destroy();
+    },
+  });
   sockets.on('connection', (socket, req) => {
-    const m = /^\/live\/chat\/([^/?]+)/.exec(req.url ?? '');
-    if (m?.[1]) ws(m[1], socket);
+    const name = room(req);
+    if (name) ws(name, socket);
   });
   return new Promise((resolve) => {
     server.listen(port, '127.0.0.1', () => {

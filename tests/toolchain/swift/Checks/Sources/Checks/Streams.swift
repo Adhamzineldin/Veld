@@ -184,10 +184,10 @@ private func checkSocketReconnect(_ client: StreamingLiveClient, _ base: String,
     }
     try expectEqual(texts, ["a", "b", "c"])
     // What is sent while there is no connection waits for the next one.
-    let queue = try client.chat(.init(room: "queue-1"), options: .init(reconnect: again))
+    let queue = try client.chat(.init(room: "late-1"), options: .init(reconnect: again))
     try await queue.send(.init(text: "kept"))
     for try await message in queue.messages { try expectEqual(message.text, "kept") }
-    try expectEqual(try await connections(base, "ws:queue-1").count, 2)
+    try expectEqual(try await connections(base, "ws:late-1").count, 2)
 
     let lost = try await expectError(VeldTransportError.self, "a lost connection") {
         for try await _ in try client.chat(.init(room: "always-1")).messages {}

@@ -12,6 +12,8 @@ if group == "vectors" {
     exit(0)
 }
 
+// The tests give a group two minutes.
+Tally.shared.watch(100)
 do {
     switch group {
     case "wire": try checkWire(arguments[1])
