@@ -1664,11 +1664,16 @@ dependencies = [
 name = "veld-emit-swift"
 version = "2.0.0-beta.1"
 dependencies = [
+ "insta",
  "serde",
  "serde_json",
  "veld-codegen",
+ "veld-compiler",
  "veld-emit-conformance",
+ "veld-emit-node",
  "veld-ir",
+ "veld-rules",
+ "veld-test-support",
 ]
 
 [[package]]
