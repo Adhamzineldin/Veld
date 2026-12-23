@@ -1,11 +1,17 @@
-# cargo-nextest runs every test in its own process. The Java and Rust toolchain tests share one
-# compiled fixture per process (javac output, a built generated crate), so under nextest they
-# would each rebuild it at the same time and collide. They run with `cargo test` instead:
+# cargo-nextest runs every test in its own process. The toolchain tests of Java, Rust, Kotlin and
+# Swift share one compiled fixture per process (javac output, a built generated crate or package),
+# so under nextest they would each rebuild it at the same time and collide. They run with
+# `cargo test` instead:
 #
 #   cargo nextest run --workspace
 #   cargo test -p veld-emit-java --test toolchain
 #   cargo test -p veld-emit-rust --test toolchain
+#   cargo test -p veld-emit-kotlin --test toolchain
+#   cargo test -p veld-emit-swift --test toolchain
 #
 # Together these are the same tests as `cargo test --workspace`.
 [profile.default]
-default-filter = 'not (binary(toolchain) and (package(veld-emit-java) or package(veld-emit-rust)))'
+default-filter = '''
+not (binary(toolchain) and (package(veld-emit-java) or package(veld-emit-rust)
+  or package(veld-emit-kotlin) or package(veld-emit-swift)))
+'''
