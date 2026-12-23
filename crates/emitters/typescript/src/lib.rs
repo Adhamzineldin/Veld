@@ -14,6 +14,7 @@ pub mod derived;
 pub mod expr;
 pub mod frameworks;
 pub mod machine;
+pub mod mcp;
 pub mod messages;
 pub mod models;
 pub mod names;
@@ -70,6 +71,9 @@ pub struct Options {
     /// `true` also generates `<package>/queries.ts`: query keys, query options and mutation options as
     /// plain objects (no imports; usable with TanStack Query, SWR or your own hooks). Default: `false`.
     pub query_options: Option<bool>,
+    /// `true` also generates `mcp.ts`: the endpoints as tools of a Model Context Protocol server
+    /// that calls them through the generated clients (`spec/mcp.md` section 5). Default: `false`.
+    pub mcp: Option<bool>,
 }
 
 /// The TypeScript client generator.
@@ -248,6 +252,11 @@ impl Generator for TypeScript {
         }
         if opts.query_options == Some(true) {
             modules.extend(query::emit(&mut files, &tree)?);
+        }
+        if opts.mcp == Some(true) {
+            let name = opts.package_name.as_deref();
+            let name = name.unwrap_or(package::DEFAULT_NAME);
+            modules.push(mcp::emit(&mut files, &tree, name)?);
         }
         modules.sort();
         let model = frameworks::model(&tree);

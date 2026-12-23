@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "tsx test/client.ts"
+    "mcp": "tsx src/mcp.ts",
+    "test": "tsx test/client.ts && tsx test/agent.ts"
   },
   "dependencies": {
     "@veld/web": "file:src/generated",

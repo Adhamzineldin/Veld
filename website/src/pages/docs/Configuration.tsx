@@ -138,6 +138,7 @@ framework = "react"
           [c('validate'), 'node, typescript, java, rust, kotlin, swift', <><code>true</code>, <code>false</code> (skip run-time request validation, keep the types)</>, <code>true</code>],
           [c('testing'), 'node, java, rust (servers)', <><code>true</code> also writes a test handler for each service with endpoint rules, for <code>veld test --live</code>. It must never be mounted in production (see <a href="#rules-testing">Examples and veld test</a>)</>, <code>false</code>],
           [c('query-options'), 'typescript', <><code>true</code> writes <code>queries.ts</code>: query keys and query options as plain objects, no dependency</>, <code>false</code>],
+          [c('mcp'), 'typescript', <><code>true</code> writes <code>mcp.ts</code>: the endpoints as tools for an AI agent, and a server that calls them through the generated clients</>, <code>false</code>],
         ]}
       />
       <List>

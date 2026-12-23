@@ -459,17 +459,23 @@ fn bookings_server_enforces_the_contract_rules() {
     assert_eq!(created.1["guestId"], "00000000-0000-4000-8000-0000000000aa");
     bookings_over_http(&base, &created.1);
 
-    // The same through the generated client, including the local check.
-    let out = limited(
-        node_ts(&web, "test/client.ts").env("VELD_BOOKINGS_URL", &base),
-        RUN_LIMIT,
-    );
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success() && text.contains("client ok"),
-        "{text}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    // The same through the generated client, including the local check, and through the generated
+    // MCP server: an agent books a room and meets the same refusals as the web app.
+    for (script, done) in [
+        ("test/client.ts", "client ok"),
+        ("test/agent.ts", "agent ok"),
+    ] {
+        let out = limited(
+            node_ts(&web, script).env("VELD_BOOKINGS_URL", &base),
+            RUN_LIMIT,
+        );
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && text.contains(done),
+            "{script}: {text}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 
     // The examples of the contract, run against the test server.
     let live = url(test_port);

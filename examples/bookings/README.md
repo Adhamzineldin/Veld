@@ -17,7 +17,9 @@ web/                        Vite + React 18 app, hand-written
   src/App.tsx               sign in as a demo account
   src/BookingForm.tsx       the form: live rule messages and typed errors
   src/BookingList.tsx       the bookings, with only the moves the server would accept
+  src/mcp.ts                the same API as tools for an AI agent, with the token of one user
   test/client.ts            calls the running server through the generated client
+  test/agent.ts             an agent that books through the tools and is stopped by the same rules
   src/generated/            generated, committed  ->  package @veld/web
 ```
 
@@ -122,7 +124,25 @@ server's own message. Open two tabs as Ann. Cancel a booking in one tab, then pr
 list in the other: the page shows `A booking cannot go from cancelled to paid.`
 
 `cd web && VELD_BOOKINGS_URL=http://127.0.0.1:3000 npm test` runs a script that calls the running
-server through the generated client (every rule above, the `can...` helpers and the local check).
+server through the generated client (every rule above, the `can...` helpers and the local check), and
+then an agent that knows only the tools of `src/mcp.ts`.
+
+**Let an AI agent book.** `src/mcp.ts` offers the API as MCP tools. Give your agent host the command, the
+address of the server and the token of the user it works for:
+
+```json
+{
+  "mcpServers": {
+    "bookings": {
+      "command": "npm",
+      "args": ["--silent", "--prefix", "/path/to/examples/bookings/web", "run", "mcp"],
+      "env": { "VELD_BOOKINGS_URL": "http://127.0.0.1:3000", "VELD_BOOKINGS_TOKEN": "token-ann" }
+    }
+  }
+}
+```
+
+Ask it for the double room for three people: it reads `RoomFull` with the capacity and has to think again.
 
 ## 4. Run the examples against a server
 

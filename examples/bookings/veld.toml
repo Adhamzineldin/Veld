@@ -12,9 +12,13 @@ out = "server/src/generated"
 [server.options]
 testing = true
 
-# The client with React hooks and the form helper `useFormRules`.
+# The client with React hooks and the form helper `useFormRules`. `mcp = true` also writes the
+# endpoints as tools for an AI agent (see web/src/mcp.ts).
 [client]
 name = "web"
 emitter = "typescript"
 framework = "react"
 out = "web/src/generated"
+
+[client.options]
+mcp = true

@@ -261,6 +261,18 @@ const create = useMutation({
 
 Keys are built from the canonical bytes of the request, so equal requests share a key. Pass a client as the last argument (`ordersQueries.getOrder(req, client)`) or build a set with your own default: `createOrdersQueries(() => myClient)`. Errors keep their generated classes (`NotFound.matches(e)`); `OrdersGetOrderError` is the union a call can fail with. See [`spec/targets/typescript.md`](spec/targets/typescript.md) section 4a.1.
 
+### Tools for an AI agent
+
+`veld export mcp` writes your endpoints as tools of the Model Context Protocol: names, arguments, and the rules and errors in words. With `mcp = true` in `[client.options]` of a `typescript` target, Veld also writes a server for them:
+
+```ts
+import { BookingsClient, serveMcp } from '@veld/web';
+
+serveMcp({ bookings: new BookingsClient({ baseUrl, auth: { bearer: () => token } }) });
+```
+
+The agent acts as the user whose token it holds and is stopped by the same rules as your app. `@agent(hidden)` keeps an endpoint out of the list. See [`docs/guides/agents.md`](docs/guides/agents.md) and [`spec/mcp.md`](spec/mcp.md).
+
 ### Skipping run-time request validation
 
 `validate = false` in `[server.options]` or `[client.options]` of a `node`, `typescript`, `java`, `rust`, `kotlin` or `swift` target skips run-time request validation by default and keeps the types. The client option `validate: true` (TypeScript) or `ClientOptions.validate(true)` (Java) switches it back on.

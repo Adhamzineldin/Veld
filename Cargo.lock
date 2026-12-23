@@ -1683,6 +1683,7 @@ version = "2.0.0-beta.1"
 dependencies = [
  "insta",
  "serde",
+ "serde_json",
  "veld-codegen",
  "veld-ir",
 ]
