@@ -357,6 +357,14 @@ impl Projects {
         let mut outside = Workspace::new(None);
         let mut any_outside = false;
         for d in self.documents.values() {
+            // Which project a `veld.toml` belongs to depends on the ones around it, so each
+            // project has to see the same texts as the search for the projects did.
+            if is_config(&d.path) {
+                for p in &mut self.projects {
+                    p.ws.open(&d.path, d.text.clone());
+                }
+                continue;
+            }
             let readers = self.readers(&d.path);
             if readers.is_empty() {
                 any_outside = true;

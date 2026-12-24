@@ -821,3 +821,73 @@ fn a_new_config_makes_a_project_of_loose_files() {
     assert!(p.locate(&file).unwrap().0.config_path.is_some());
     assert!(!p.refresh(), "nothing changed since");
 }
+
+/// The files that a rename to `Cash` changes, with the number of edits in each.
+fn cash(p: &Projects, file: &Path, at: Position) -> Result<Vec<String>, RenameError> {
+    let (a, id) = p.locate(file).unwrap();
+    let offset = a.lines(id).unwrap().offset(at);
+    let edit = nav::rename(a, id, u32::try_from(offset).unwrap(), "Cash")?;
+    let changes = edit.changes.unwrap().into_iter();
+    let name = |uri: &Uri| {
+        let path = path_key(&uri_to_path(uri).unwrap());
+        path.rsplit('/').next().unwrap().to_owned()
+    };
+    let mut out: Vec<String> = changes
+        .map(|(uri, edits)| format!("{}: {}", name(&uri), edits.len()))
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
+const TOOLS_ROOT: &str = "[workspace]\nname = \"w\"\nmembers = [\"app\"]\nexclude = [\"tools\"]\n";
+
+/// `x` has the library `shared/common`. The project `w/tools` reads all of `shared` and uses the
+/// library under another path. It is excluded from the workspace `w` around it, which has the
+/// config `root`. Returns a file of `x` that uses `Money` at [`USE`].
+fn with_a_wider_reader(dir: &Path, root: &str) -> PathBuf {
+    with_shared_library(dir, "x");
+    fs::remove_file(dir.join("shared/money.veld")).unwrap();
+    let library = "[library]\nname = \"common\"\ncontracts = \"../../shared/common\"\n";
+    let tools = "[service]\nname = \"t\"\ncontracts = \"../../shared\"\n";
+    let order = "use common.money.{Money}\nmodel O {\n  m: Money\n}\n";
+    write(
+        dir,
+        &[
+            ("x/lib/veld.toml", library),
+            ("shared/common/money.veld", MONEY),
+            ("shared/orders/o.veld", order),
+            ("w/veld.toml", root),
+            ("w/app/veld.toml", LIBRARY),
+            ("w/tools/veld.toml", tools),
+        ],
+    );
+    dir.join("x/app/a.veld")
+}
+
+const USE: Position = Position {
+    line: 2,
+    character: 6,
+};
+
+#[test]
+fn an_unsaved_workspace_counts_for_the_projects_inside_it() {
+    let unlisted = TOOLS_ROOT.replace("exclude = [\"tools\"]\n", "");
+    let mistake = TOOLS_ROOT.replace("name", "nam");
+    // `tools` becomes a project of its own when this is typed, before it is saved.
+    for saved in [unlisted, mistake] {
+        let tmp = tempfile::tempdir().unwrap();
+        let user = with_a_wider_reader(tmp.path(), &saved);
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        p.refresh();
+        assert!(cash(&p, &user, USE).is_err());
+        p.open(&tmp.path().join("w/veld.toml"), 1, TOOLS_ROOT.to_owned());
+        p.refresh();
+        let refused = RenameError::Shared {
+            name: "Money".into(),
+            file: "money.veld".into(),
+        };
+        assert_eq!(cash(&p, &user, USE), Err(refused));
+        let config = |p: &String| p.contains("veld.toml");
+        assert!(!problems(&p).iter().any(config), "{:?}", problems(&p));
+    }
+}
