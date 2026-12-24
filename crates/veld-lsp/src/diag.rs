@@ -8,6 +8,7 @@ use lsp_types::{
 };
 use veld_compiler::{FileId, Severity};
 
+use crate::lints;
 use crate::uri::path_to_uri;
 use crate::workspace::Analysis;
 
@@ -29,6 +30,11 @@ pub fn all(a: &Analysis) -> BTreeMap<Uri, Vec<Diagnostic>> {
         if let Some(msg) = &a.config_error {
             list.push(plain(msg, DiagnosticSeverity::ERROR, Some("E0700")));
         }
+        // `[lint]` names a rule that does not exist. `veld check` stops at it without a code.
+        if let Some(Err(unknown)) = &a.lint {
+            let msg = unknown.to_string();
+            list.push(plain(&msg, DiagnosticSeverity::ERROR, None));
+        }
     }
     for d in &a.index.diagnostics {
         let converted = convert(a, d);
@@ -41,10 +47,16 @@ pub fn all(a: &Analysis) -> BTreeMap<Uri, Vec<Diagnostic>> {
             out.entry(uri).or_default().push(diag);
         }
     }
+    for (file, diag) in lints::findings(a) {
+        if let Some(uri) = a.uri(file) {
+            out.entry(uri.clone()).or_default().push(diag);
+        }
+    }
     out
 }
 
-fn plain(msg: &str, severity: DiagnosticSeverity, code: Option<&str>) -> Diagnostic {
+/// A diagnostic without a place. The caller sets the range, or leaves it at the start.
+pub(crate) fn plain(msg: &str, severity: DiagnosticSeverity, code: Option<&str>) -> Diagnostic {
     Diagnostic {
         range: Range::new(Position::new(0, 0), Position::new(0, 0)),
         severity: Some(severity),
@@ -109,7 +121,8 @@ mod tests {
     fn groups_by_file_with_codes_labels_and_clears() {
         let tmp = tempfile::tempdir().unwrap();
         let d = tmp.path();
-        fs::write(d.join("veld.toml"), "[service]\nname = \"p\"\n").unwrap();
+        let toml = "[service]\nname = \"p\"\n[lint]\nunused-model = \"off\"\n";
+        fs::write(d.join("veld.toml"), toml).unwrap();
         fs::create_dir_all(d.join("contracts")).unwrap();
         fs::write(
             d.join("contracts/a.veld"),

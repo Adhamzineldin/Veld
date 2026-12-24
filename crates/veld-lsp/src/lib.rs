@@ -20,6 +20,7 @@ pub mod hover;
 mod hover_events;
 mod hover_platform;
 mod hover_rules;
+pub mod lints;
 pub mod nav;
 pub mod outline;
 #[cfg(test)]

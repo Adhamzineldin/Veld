@@ -10,6 +10,7 @@ use veld_compiler::index::{self, Index};
 use veld_compiler::{CompileInput, FileId, PackageInput, SourceFile};
 use veld_ir::PackageKind;
 use veld_project::config::{self, Project};
+use veld_tools::lint::{LintConfig, UnknownRule};
 
 use crate::text::LineIndex;
 use crate::uri::{path_key, path_to_uri};
@@ -148,6 +149,9 @@ pub struct Analysis {
     /// The directory of message catalogs of each service package. Their keys spell the names of
     /// declarations, services, endpoints and policies (`spec/platform.md` section 22).
     pub catalogs: BTreeMap<String, PathBuf>,
+    /// The `[lint]` levels, or the rule in them that does not exist. `None` without a project:
+    /// loose files are not linted, as `veld check` needs a `veld.toml`.
+    pub lint: Option<Result<LintConfig, UnknownRule>>,
     /// What was compiled, kept so that a rename can be tried before it is offered.
     input: CompileInput,
     prefixes: BTreeMap<String, String>,
@@ -170,6 +174,13 @@ impl Analysis {
             }
         }
         index::index_prefixed(&input, &self.prefixes)
+    }
+
+    /// True when `veld check` would stop with an error of the compiler.
+    #[must_use]
+    pub fn has_errors(&self) -> bool {
+        let mut found = self.index.diagnostics.iter();
+        found.any(veld_compiler::Diagnostic::is_error)
     }
 
     #[must_use]
@@ -276,6 +287,7 @@ impl Workspace {
             config_error,
             consumes,
             catalogs,
+            lint: project.as_ref().map(|p| LintConfig::from_levels(&p.lint)),
             input,
             prefixes,
         }

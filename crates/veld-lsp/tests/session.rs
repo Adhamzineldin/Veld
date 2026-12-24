@@ -9,7 +9,8 @@ use std::time::Duration;
 use lsp_server::{Connection, Message, Notification, Request, RequestId};
 use serde_json::{Value, json};
 
-const TOML: &str = "[workspace]\nname = \"shop\"\nmembers = [\"iam\", \"app\"]\n";
+// The contracts are small on purpose, so the lint rules about completeness are off.
+const TOML: &str = "[workspace]\nname = \"shop\"\nmembers = [\"iam\", \"app\"]\n[lint]\nunused-model = \"off\"\nmissing-description = \"off\"\nauth-required = \"off\"\n";
 const IAM_TOML: &str = "[service]\ncontracts = \".\"\n";
 const APP_TOML: &str = "[service]\ncontracts = \".\"\nconsumes = [\"iam\"]\n";
 const USERS: &str = "/// A registered user.\nmodel User {\n  id: uuid\n  name: string\n}\n\nenum Role { admin, guest }\n";

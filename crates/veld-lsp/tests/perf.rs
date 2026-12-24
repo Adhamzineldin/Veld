@@ -6,8 +6,8 @@ use std::fmt::Write as _;
 use std::fs;
 use std::time::Instant;
 
-use veld_lsp::nav;
 use veld_lsp::workspace::Workspace;
+use veld_lsp::{diag, nav};
 
 fn module(i: usize) -> String {
     let mut s = String::new();
@@ -58,6 +58,9 @@ fn a_two_thousand_line_workspace_analyses_within_budget() {
         elapsed.as_millis() < 200,
         "analysis took {elapsed:?} for {lines} lines"
     );
+    let start = Instant::now();
+    let _ = diag::all(&a);
+    let reported = start.elapsed();
     // A rename compiles the project once more; the user waits for it after typing the name.
     let path = tmp.path().join("contracts/m4.veld");
     let file = a.file_for(&path).unwrap();
@@ -69,8 +72,11 @@ fn a_two_thousand_line_workspace_analyses_within_budget() {
     let start = Instant::now();
     nav::rename(&a, file, at, "Renamed").unwrap();
     let renamed = start.elapsed();
-    println!("analysis {elapsed:?}, references {referenced:?}, rename {renamed:?}");
+    println!(
+        "analysis {elapsed:?}, diagnostics {reported:?}, references {referenced:?}, rename {renamed:?}"
+    );
     assert_eq!(references, 4, "declaration, endpoint, import and use");
+    assert!(reported.as_millis() < 200, "diagnostics took {reported:?}");
     assert!(
         renamed.as_millis() < 1000,
         "rename took {renamed:?} for {lines} lines"
