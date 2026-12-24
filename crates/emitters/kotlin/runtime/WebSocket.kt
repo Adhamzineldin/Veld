@@ -58,11 +58,13 @@ public class VeldChannel<I : Any, O : Any> internal constructor(
 ) : Closeable, Iterator<O> {
     private val arrived = LinkedBlockingQueue<Arrival<O>>()
     private val outbox = ArrayDeque<String>()
-    private val unlink = channel.cancel?.onCancel(::close)
     private var next: Arrival<O>? = null
     private var socket: Socket? = null
     private var failures = 0
     private var closed = false
+
+    /** After everything that [close] uses: the caller may cancel on another thread while this is made. */
+    private val unlink = channel.cancel?.onCancel(::close)
 
     private sealed class Arrival<out T> {
         class Item<T>(val value: T) : Arrival<T>()
@@ -73,6 +75,7 @@ public class VeldChannel<I : Any, O : Any> internal constructor(
     }
 
     internal fun open(): VeldChannel<I, O> {
+        if (channel.cancel?.isCancelled == true) return apply { close() }
         try {
             options.executor.execute(::connect)
         } catch (e: RejectedExecutionException) {

@@ -38,7 +38,6 @@ public class VeldStream<T : Any> internal constructor(
     private val stream: StreamOptions,
 ) : Closeable, Iterator<T> {
     private val cancel = Cancel()
-    private val unlink = stream.cancel?.onCancel(::close)
     private val ready = ArrayDeque<SseMessage>()
     private val buffer = CharArray(8192)
 
@@ -60,6 +59,13 @@ public class VeldStream<T : Any> internal constructor(
     @Volatile
     public var lastEventId: String? = stream.lastEventId
         private set
+
+    /** After everything that [close] uses: the caller may cancel on another thread while this is made. */
+    private val unlink = stream.cancel?.onCancel(::close)
+
+    init {
+        if (stream.cancel?.isCancelled == true) cancel.cancel()
+    }
 
     /** Waits for the next item; `false` when the server ended the stream or it was closed. */
     override fun hasNext(): Boolean = reading {

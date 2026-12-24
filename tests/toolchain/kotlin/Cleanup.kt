@@ -161,6 +161,7 @@ object Cleanup {
             "a server that takes a socket and says nothing" to ::silentSocket,
             "a server that takes a stream and says nothing" to ::silentStream,
             "a stream closed while it is collected" to ::closedWhileCollected,
+            "a stream and a channel cancelled before they begin" to ::cancelledBefore,
             "answers after a close are dropped" to {
                 val fake = Sockets()
                 val chat = fake.client().chat(ChatRequest("a"))
@@ -194,6 +195,28 @@ object Cleanup {
         check(outcome.firstOrNull() is VeldTransportError, "the error: ${outcome.firstOrNull()}")
         equal<Any?>(true, outcome.last(), "the thread stays interrupted")
         check(!stream.hasNext(), "it has ended")
+    }
+
+    /** They end without a connection, and nothing fails on another thread: that ends an Android app. */
+    private fun cancelledBefore() {
+        val uncaught = CopyOnWriteArrayList<Throwable>()
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> uncaught.add(e) }
+        try {
+            val cancel = Cancel().apply { cancel() }
+            val streaming = Streaming(TICK)
+            val sockets = Sockets()
+            repeat(500) {
+                check(!streaming.client().forever(StreamOptions(cancel = cancel)).hasNext(), "the stream has ended")
+                check(!sockets.client().chat(ChatRequest("a"), ChannelOptions(cancel = cancel)).hasNext(), "the channel has ended")
+            }
+            Thread.sleep(100)
+            equal(0, streaming.opened.get(), "connections of streams")
+            check(sockets.listener == null, "no socket was opened")
+            check(uncaught.isEmpty(), "on another thread: ${uncaught.size} times ${uncaught.firstOrNull()}")
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
     }
 
     /** Counts the connections that are open at a server that reads and never answers. */
