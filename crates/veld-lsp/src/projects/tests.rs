@@ -1064,3 +1064,35 @@ fn a_member_that_is_not_listed_stops_only_the_renames_in_what_it_reads() {
         assert_eq!(rename_money(&p, &tmp.path().join(free)), Ok(1), "{free}");
     }
 }
+
+#[test]
+fn a_contract_that_cannot_be_read_does_not_hide_that_the_others_are_shared() {
+    let tmp = tempfile::tempdir().unwrap();
+    let user = with_a_wider_reader(tmp.path(), TOOLS_ROOT);
+    // Not UTF-8. `veld check` stops at it.
+    let latin = tmp.path().join("shared/orders/latin.veld");
+    fs::write(&latin, b"// caf\xe9\n").unwrap();
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    let shown = p.diagnostics().into_values().flatten();
+    let shown: Vec<String> = shown.map(|d| d.message).collect();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown.concat().contains("latin.veld"), "{shown:?}");
+    let refused = RenameError::Unchecked("the mistake shown in `tools/veld.toml`".into());
+    assert_eq!(cash(&p, &user, USE), Err(refused));
+    // In the project itself only the open files are known.
+    let order = tmp.path().join("shared/orders/o.veld");
+    p.open(&order, 1, fs::read_to_string(&order).unwrap());
+    p.refresh();
+    let refused = RenameError::Unchecked("the mistake in `veld.toml`".into());
+    assert_eq!(cash(&p, &order, Position::new(1, 6)), Err(refused));
+    fs::remove_file(&latin).unwrap();
+    p.disk_changed(&[latin]);
+    p.refresh();
+    let shown = problems(&p);
+    assert!(!shown.concat().contains("veld.toml"), "{shown:?}");
+    assert!(matches!(
+        cash(&p, &user, USE),
+        Err(RenameError::Shared { .. })
+    ));
+}

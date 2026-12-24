@@ -189,7 +189,8 @@ impl Analysis {
         index::index_prefixed(&input, &self.prefixes)
     }
 
-    /// True when there is a `veld.toml` that could not be loaded.
+    /// True when there is a `veld.toml` that could not be loaded, or whose contracts could not all
+    /// be read: files of the project are missing here.
     #[must_use]
     pub fn has_broken_config(&self) -> bool {
         self.config_path.is_some() && self.lint.is_none()
@@ -342,12 +343,16 @@ impl Workspace {
     #[must_use]
     pub fn analyze(&self, prev: Option<&Analysis>) -> Analysis {
         let (loaded, config_path, mut config_error) = self.load_project();
-        let is_loaded = loaded.is_some();
+        let mut is_loaded = loaded.is_some();
         let before = prev.filter(|_| config_path.is_some());
         let project = loaded.or_else(|| before?.project.clone());
         let mut builder = InputBuilder::default();
         match &project {
-            Some(p) => self.add_project_files(p, &mut builder),
+            Some(p) => {
+                let unread = self.add_project_files(p, &mut builder);
+                is_loaded &= unread.is_none();
+                config_error = config_error.or(unread);
+            }
             None => self.add_loose_files(&mut builder),
         }
         let used: BTreeSet<String> = builder.keys();
@@ -418,11 +423,22 @@ impl Workspace {
         }
     }
 
-    fn add_project_files(&self, project: &Project, b: &mut InputBuilder) {
+    /// Adds the contracts of every package. Returns why they are not all there: one that cannot
+    /// be read stops `veld check` as well. A directory that is not made yet has none.
+    fn add_project_files(&self, project: &Project, b: &mut InputBuilder) -> Option<String> {
+        let mut unread = None;
         for pkg in &project.packages {
             let mut files: BTreeMap<String, (PathBuf, String)> = BTreeMap::new();
-            for (rel, text) in config::collect_sources(pkg).unwrap_or_default() {
-                files.insert(rel.clone(), (pkg.root.join(&rel), text));
+            match config::collect_sources(pkg) {
+                Ok(found) => {
+                    let found = found.into_iter();
+                    files
+                        .extend(found.map(|(rel, text)| (rel.clone(), (pkg.root.join(rel), text))));
+                }
+                Err(e) if pkg.root.is_dir() => {
+                    unread.get_or_insert(e.to_string());
+                }
+                Err(_) => {}
             }
             for buf in self.buffers.values() {
                 if let Some(rel) = relative_to(&pkg.root, &buf.path)
@@ -435,6 +451,7 @@ impl Workspace {
                 b.add(&pkg.name, rel, path, text);
             }
         }
+        unread
     }
 
     /// No usable `veld.toml`: every `.veld` file under the root is one ad-hoc package.

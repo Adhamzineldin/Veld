@@ -176,6 +176,16 @@ mod tests {
     }
 
     #[test]
+    fn a_project_without_a_contract_yet_has_no_problem() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("veld.toml");
+        fs::write(config, "[service]\nname = \"a\"\n").unwrap();
+        let a = Workspace::new(Some(tmp.path().to_path_buf())).analyze(None);
+        assert!(!a.has_broken_config());
+        assert!(all(&a).into_values().flatten().next().is_none());
+    }
+
+    #[test]
     fn a_broken_config_hides_what_follows_from_it() {
         let tmp = tempfile::tempdir().unwrap();
         let write = |file: &str, text: &str| fs::write(tmp.path().join(file), text).unwrap();

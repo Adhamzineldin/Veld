@@ -173,8 +173,13 @@ impl Projects {
                 }
             }
         }
-        let places = self.projects.iter().filter_map(|p| p.place.as_ref());
-        let mut broken: Vec<Place> = places.filter(|p| p.is_broken()).cloned().collect();
+        // One that cannot read all of its contracts does not have the files that it shares.
+        let unsure = |p: &&Project| {
+            let a = p.analysis.as_ref();
+            p.is_broken() || a.is_some_and(Analysis::has_broken_config)
+        };
+        let unsure = self.projects.iter().filter(unsure);
+        let mut broken: Vec<Place> = unsure.filter_map(|p| p.place.clone()).collect();
         for place in &mut broken {
             if place.certainty == Certainty::Guessed {
                 place.add(&self.traced(place));
