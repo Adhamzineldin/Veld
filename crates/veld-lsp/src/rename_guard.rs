@@ -17,7 +17,7 @@ use std::fs;
 use veld_compiler::index::{Index, IndexedFile, RefTarget};
 use veld_compiler::syntax::ast::{self, DeclKind};
 use veld_compiler::syntax::lexer::{Tok, Token, lex};
-use veld_compiler::{Diagnostic, FileId, Severity, Span};
+use veld_compiler::{Diagnostic, FileId, Span};
 
 use crate::query::{self, Symbol};
 use crate::rfind::{self, Found};
@@ -193,7 +193,7 @@ pub(crate) enum Damage {
 }
 
 /// Compiles the project with `edited` spans replaced by `new` and compares it with the present
-/// one: the same errors, and every name stands for the same thing.
+/// one: no new error, and every name stands for the same thing.
 pub(crate) fn check_result(a: &Analysis, edited: &[Span], new: &str) -> Result<(), Damage> {
     let mut texts: BTreeMap<FileId, String> = BTreeMap::new();
     // From the end, so that an edit does not move the ones still to come.
@@ -204,12 +204,8 @@ pub(crate) fn check_result(a: &Analysis, edited: &[Span], new: &str) -> Result<(
         text.replace_range(s.start as usize..s.end as usize, new);
     }
     let after = a.index_with(&texts);
-    let (old_errors, new_errors) = (errors(&a.index), errors(&after));
-    if old_errors != new_errors {
-        let fresh = after.diagnostics.iter().filter(|d| d.is_error());
-        let known: BTreeSet<_> = a.index.diagnostics.iter().map(|d| &d.message).collect();
-        let first = fresh.map(|d| &d.message).find(|m| !known.contains(m));
-        return Err(Damage::Error(first.cloned().unwrap_or_default()));
+    if let Some(message) = new_error(&a.index.diagnostics, &after.diagnostics) {
+        return Err(Damage::Error(message));
     }
     for f in &after.files {
         let (was, is) = (meanings(&a.index, f.id), meanings(&after, f.id));
@@ -225,16 +221,27 @@ pub(crate) fn check_result(a: &Analysis, edited: &[Span], new: &str) -> Result<(
     Ok(())
 }
 
-/// The errors of a project by file and code. Messages quote names, which a rename changes.
-fn errors(ix: &Index) -> Vec<(FileId, &str)> {
-    let mut out: Vec<_> = ix
-        .diagnostics
-        .iter()
-        .filter(|d| d.severity == Severity::Error)
-        .map(|d| (d.primary.file, d.code))
-        .collect();
-    out.sort_unstable();
-    out
+/// The message of the first error of `new` that `old` does not have. Errors are counted by file
+/// and code, because messages quote names, which a rename changes. `old` may have more: the
+/// catalogs and the packages of a project are checked, but not compiled again for a rename.
+fn new_error(old: &[Diagnostic], new: &[Diagnostic]) -> Option<String> {
+    let kind = |d: &Diagnostic| (d.primary.file, d.code);
+    let errors = |all| -> Vec<&Diagnostic> {
+        let all: &[Diagnostic] = all;
+        all.iter().filter(|d| d.is_error()).collect()
+    };
+    let (old, new) = (errors(old), errors(new));
+    let mut known: Vec<_> = old.iter().map(|d| kind(d)).collect();
+    let extra = new.iter().find(|d| {
+        let at = known.iter().position(|k| *k == kind(d));
+        at.map(|i| known.swap_remove(i)).is_none()
+    })?;
+    // Of several errors of one kind, the one that was not there says what is wrong.
+    let fresh = |d: &&&Diagnostic| {
+        kind(d) == kind(extra) && old.iter().all(|known| known.message != d.message)
+    };
+    let shown = new.iter().find(fresh).unwrap_or(extra);
+    Some(shown.message.clone())
 }
 
 /// One resolved name. Offsets move when a name changes length, so a place is counted in tokens;
@@ -525,6 +532,38 @@ mod tests {
         assert_eq!(attempt(text, "state: State", "phase"), Ok(4));
         // The fact, the transition, two `given` lines and `resource`.
         assert_eq!(attempt(text, "stay: Stay", "visit"), Ok(5));
+    }
+
+    #[test]
+    fn problems_that_a_rename_does_not_touch_do_not_block_it() {
+        let text = "model Item {\n  n: int\n  rule some: n > 0 message \"none\"\n}\nmodel Plain {\n  n: int\n}\n";
+        let config = ("veld.toml", "[service]\nname = \"p\"\n");
+        // `E1301`: a text of a catalog must be a string.
+        let catalog = ("messages/ar.toml", "\"p/Item.some\" = 5\n");
+        let files = [("contracts/a.veld", text), config, catalog];
+        assert_eq!(attempt_in(&files, "Plain", "Sale"), Ok(1));
+        let translated = RenameError::Translated {
+            name: "Item".into(),
+            at: "ar.toml:1".into(),
+        };
+        assert_eq!(attempt_in(&files, "Item", "Sale"), Err(translated));
+        // An unknown name stays unknown, unless it is the new one.
+        let text = "model Order {\n  n: int\n}\nmodel Bag {\n  a: Ordr\n}\n";
+        assert_eq!(attempt(text, "Bag", "Box"), Ok(1));
+        let rebound = RenameError::WouldRebind {
+            new: "Ordr".into(),
+            at: "a.veld:5".into(),
+        };
+        assert_eq!(attempt(text, "Order", "Ordr"), Err(rebound));
+    }
+
+    #[test]
+    fn a_new_error_is_named_also_beside_an_old_one_of_its_kind() {
+        let text = "model A {\n  x: Nope\n  y: int\n  z: int\n}\n";
+        let Err(RenameError::WouldBreak { why, .. }) = attempt(text, "y: int", "z") else {
+            panic!("a second field `z` is an error");
+        };
+        assert!(why.contains('z'), "{why}");
     }
 
     #[test]
