@@ -175,7 +175,26 @@ fn field_origin(what: &What) -> Option<(usize, usize)> {
             ..
         })
         | What::Member { owner, index } => Some((*owner, *index)),
-        _ => None,
+        What::Local(_)
+        | What::Rule { .. }
+        | What::Require { .. }
+        | What::Ensure { .. }
+        | What::PageMember(_)
+        | What::Variant { .. }
+        | What::Const(_)
+        | What::Builtin(_)
+        | What::Keyword(_)
+        | What::Policy { .. }
+        | What::Principal { .. }
+        | What::State { .. }
+        | What::Example { .. }
+        | What::Endpoint { .. }
+        | What::Param { .. }
+        | What::Decl(_)
+        | What::Lambda(_)
+        | What::Flow { .. }
+        | What::Flag(_)
+        | What::Service(_) => None,
     }
 }
 
