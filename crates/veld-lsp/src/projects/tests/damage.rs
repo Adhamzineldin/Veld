@@ -158,3 +158,39 @@ fn a_broken_project_that_reads_a_wider_directory_is_seen_by_its_loose_contracts(
     let mended = "[service]\nname = \"t\"\ncontracts = \"../shared\"\n";
     assert_refused(&p, tmp.path(), &money, &[("tools/veld.toml", mended)]);
 }
+
+#[test]
+fn a_project_with_more_contracts_than_are_read_may_need_any_other() {
+    let many = |i: usize| format!("app/f/f{i}.veld");
+    let few = (0..3).map(many).collect::<Vec<_>>();
+    for (user, others, is_offered) in [
+        ("app/z/b.veld", (0..500).map(many).collect(), false),
+        ("app/1/2/3/4/5/6/b.veld", few.clone(), false),
+        // These are read, and need nothing of the other project.
+        ("app/1/b.veld", few, true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        with_library_inside_another(tmp.path());
+        let two = tmp.path().join("two");
+        fs::remove_file(two.join("app/b.veld")).unwrap();
+        let text = if is_offered {
+            "model B {\n  n: int\n}\n"
+        } else {
+            "use lib:money.{Money}\nmodel B {\n  m: Money\n}\n"
+        };
+        write(&two, &[(user, text)]);
+        for (i, file) in others.iter().enumerate() {
+            write(&two, &[(file, &format!("model F{i} {{\n  n: int\n}}\n"))]);
+        }
+        let good = fs::read_to_string(two.join("lib/veld.toml")).unwrap();
+        write(&two, &[("lib/veld.toml", "[library]\nname =\n")]);
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        p.refresh();
+        let money = tmp.path().join("one/money.veld");
+        if is_offered {
+            assert_eq!(rename_money(&p, &money), Ok(1), "{user}");
+        } else {
+            assert_refused(&p, tmp.path(), &money, &[("two/lib/veld.toml", &good)]);
+        }
+    }
+}

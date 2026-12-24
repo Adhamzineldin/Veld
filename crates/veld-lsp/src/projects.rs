@@ -206,12 +206,18 @@ impl Projects {
     }
 
     /// Where other projects have the contracts that a project needs and does not have, by keys.
+    /// Everywhere, when some of its contracts were not read: what they need is not known.
     fn traced(&self, place: &Place) -> Vec<String> {
         let (mut own, mut others) = (Contracts::new(), Contracts::new());
         let mut loose = Contracts::new();
+        let is_guess = place.certainty == Certainty::Guessed;
+        let mut has_all = true;
         for p in &self.projects {
             let is_it = p.place.as_ref().is_some_and(|p| p.key == place.key);
             let is_loose = p.place.as_ref().is_none_or(|p| p.reads.is_empty());
+            if is_it || (is_loose && is_guess) {
+                has_all &= p.analysis.as_ref().is_some_and(|a| a.has_all);
+            }
             for (key, file) in p.analysis.iter().flat_map(Analysis::contracts) {
                 if is_it || place.reads.iter().any(|dir| is_within(key, dir)) {
                     own.insert(key, file);
@@ -223,10 +229,13 @@ impl Projects {
                 }
             }
         }
+        if !has_all {
+            return others.into_keys().map(str::to_owned).collect();
+        }
         let mut found = traces::lost(&place.snapshot, &own, &others);
         // Contracts that no other project has may be its own, and tell the same. What they have
         // is no proof that nothing is lost, so this is asked apart.
-        if place.certainty == Certainty::Guessed {
+        if is_guess {
             loose.extend(own);
             found.extend(traces::lost(&[], &loose, &others));
         }

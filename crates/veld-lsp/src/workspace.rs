@@ -23,6 +23,7 @@ use crate::uri::{dir_key, path_key, path_to_uri};
 pub const AD_HOC_PACKAGE: &str = "_adhoc";
 
 const MAX_AD_HOC_FILES: usize = 500;
+const MAX_AD_HOC_DEPTH: usize = 6;
 const SKIP_DIRS: [&str; 5] = ["node_modules", "target", ".git", "dist", "build"];
 
 /// An open editor buffer.
@@ -152,6 +153,8 @@ pub struct Analysis {
     pub sigs: Sigs,
     /// True when `sigs` come from an earlier, successful compilation.
     pub sigs_stale: bool,
+    /// False when there are more loose files than are read.
+    pub has_all: bool,
     /// The `veld.toml` that was used, if any, and why it could not be loaded.
     pub config_path: Option<PathBuf>,
     pub config_error: Option<String>,
@@ -348,13 +351,14 @@ impl Workspace {
         let before = prev.filter(|_| config_path.is_some());
         let project = loaded.or_else(|| before?.project.clone());
         let mut builder = InputBuilder::default();
+        let mut has_all = true;
         match &project {
             Some(p) => {
                 let unread = self.add_project_files(p, &mut builder);
                 is_loaded &= unread.is_none();
                 config_error = config_error.or(unread);
             }
-            None => self.add_loose_files(&mut builder),
+            None => has_all = self.add_loose_files(&mut builder),
         }
         let used: BTreeSet<String> = builder.keys();
         for b in self.buffers.values() {
@@ -391,6 +395,7 @@ impl Workspace {
             unsure: BTreeMap::new(),
             sigs,
             sigs_stale: stale,
+            has_all,
             config_path,
             config_error,
             consumes,
@@ -481,11 +486,12 @@ impl Workspace {
         unread
     }
 
-    /// No usable `veld.toml`: every `.veld` file under the root is one ad-hoc package.
-    fn add_loose_files(&self, b: &mut InputBuilder) {
-        let Some(root) = &self.root else { return };
+    /// No usable `veld.toml`: every `.veld` file under the root is one ad-hoc package. Says
+    /// whether these are all.
+    fn add_loose_files(&self, b: &mut InputBuilder) -> bool {
+        let Some(root) = &self.root else { return true };
         let mut found = Vec::new();
-        self.walk(root, 0, &mut found);
+        let has_all = self.walk(root, 0, &mut found);
         for path in found {
             let text = match self.buffer_text(&path) {
                 Some(t) => t.to_string(),
@@ -493,26 +499,38 @@ impl Workspace {
             };
             b.add_ad_hoc(&path, Some(root), text);
         }
+        has_all
     }
 
-    fn walk(&self, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-        if self.taken.contains(&dir_key(dir)) || depth > 6 || out.len() >= MAX_AD_HOC_FILES {
-            return;
+    /// Finds the loose files, and says whether there are no more than these. A directory below
+    /// the deepest one is still looked into, to know that.
+    fn walk(&self, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> bool {
+        if self.taken.contains(&dir_key(dir)) {
+            return true;
+        }
+        if out.len() >= MAX_AD_HOC_FILES {
+            return false;
         }
         let Ok(entries) = fs::read_dir(dir) else {
-            return;
+            return true;
         };
+        let is_too_deep = depth > MAX_AD_HOC_DEPTH;
+        let mut has_all = true;
         let mut entries: Vec<_> = entries.flatten().collect();
         entries.sort_by_key(fs::DirEntry::file_name);
         for e in entries {
             let path = e.path();
             let Ok(ft) = e.file_type() else { continue };
             if ft.is_dir() && is_searched(&e.file_name()) {
-                self.walk(&path, depth + 1, out);
+                has_all &= is_too_deep || self.walk(&path, depth + 1, out);
             } else if ft.is_file() && path.extension().is_some_and(|x| x == "veld") {
+                if is_too_deep {
+                    return false;
+                }
                 out.push(path);
             }
         }
+        has_all
     }
 }
 
