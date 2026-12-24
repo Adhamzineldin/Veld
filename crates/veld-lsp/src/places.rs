@@ -229,7 +229,13 @@ pub(crate) fn taken(place: &Place, others: &[&Place]) -> Vec<String> {
         return vec![place.key.clone()];
     }
     let roots = others.iter().map(|p| &p.key);
-    roots.chain(reads()).cloned().collect()
+    // It is a project of its own, and like any other it reads what it shares.
+    let is_own = |dir: &&String| place.certainty == Certainty::Unlisted && place.may_read(dir);
+    roots
+        .chain(reads())
+        .filter(|dir| !is_own(dir))
+        .cloned()
+        .collect()
 }
 
 /// The directories that are taken for the packages of a project with a mistake, the innermost

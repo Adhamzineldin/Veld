@@ -16,6 +16,7 @@ use veld_project::packages::PackagesError;
 use veld_tools::lint::{LintConfig, UnknownRule};
 
 use crate::mentions::Mentions;
+use crate::places::is_missing;
 use crate::project_checks;
 use crate::text::LineIndex;
 use crate::uri::{dir_key, path_key, path_to_uri};
@@ -373,16 +374,20 @@ impl Workspace {
     pub fn analyze(&self, prev: Option<&Analysis>) -> Analysis {
         let (loaded, config_path, mut config_error) = self.load_project();
         let mut is_loaded = loaded.is_some();
+        let has_mistake = !is_loaded;
         let before = prev.filter(|_| config_path.is_some());
         let project = loaded.or_else(|| before?.project.clone());
         let mut builder = InputBuilder::default();
-        match &project {
-            Some(p) => {
-                let unread = self.add_project_files(p, &mut builder);
-                is_loaded &= unread.is_none();
-                config_error = config_error.or(unread);
-            }
-            None => self.add_loose_files(&mut builder),
+        if let Some(p) = &project {
+            let unread = self.add_project_files(p, &mut builder);
+            is_loaded &= unread.is_none();
+            config_error = config_error.or(unread);
+        }
+        if has_mistake {
+            // The packages from before the mistake are not all: a member that is new, or one that
+            // the workspace excludes, is in none of them.
+            let root = self.root.iter().filter(|_| project.is_none());
+            self.add_loose_files(self.likely.iter().chain(root), &mut builder);
         }
         self.add_open_files(&mut builder);
         let (mut input, paths) = builder.finish(project.as_ref());
@@ -444,7 +449,14 @@ impl Workspace {
             self.buffer_text(p).map(str::to_string)
         });
         match result {
-            Ok(p) => (Some(p), Some(path), None),
+            // A directory that is not there says as little about the packages as a mistake does.
+            Ok(p) => match p.packages.iter().find(|pkg| is_missing(&pkg.root)) {
+                Some(pkg) => {
+                    let error = config::collect_sources(pkg).err().map(|e| e.to_string());
+                    (None, Some(path), error)
+                }
+                None => (Some(p), Some(path), None),
+            },
             Err(e) => {
                 let error = self.with_member(e.to_string(), &path, &members.into_inner());
                 (None, Some(path), Some(error))
@@ -502,14 +514,14 @@ impl Workspace {
         unread
     }
 
-    /// No usable `veld.toml`: every `.veld` file under the root is loose, and those in the
-    /// directories that it may name.
-    fn add_loose_files(&self, b: &mut InputBuilder) {
+    /// No usable `veld.toml`: every `.veld` file in these directories is loose, unless a package
+    /// has it already.
+    fn add_loose_files<'a>(&self, dirs: impl Iterator<Item = &'a PathBuf>, b: &mut InputBuilder) {
         let mut found = Vec::new();
-        for dir in self.likely.iter().chain(&self.root) {
+        for dir in dirs {
             self.walk(dir, 0, &mut found);
         }
-        let mut seen = BTreeSet::new();
+        let mut seen = b.keys();
         found.retain(|path| seen.insert(path_key(path)));
         for path in found {
             let text = match self.buffer_text(&path) {

@@ -116,6 +116,33 @@ fn a_mistake_takes_no_use_of_a_shared_name_away() {
 }
 
 #[test]
+fn a_mistake_in_a_workspace_takes_no_name_from_a_project_that_it_excludes() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(
+        tmp.path(),
+        &[
+            ("w/veld.toml", TOOLS_ROOT),
+            ("w/app/veld.toml", LIBRARY),
+            ("w/tools/veld.toml", LIBRARY),
+            ("w/tools/money.veld", MONEY),
+            ("w/tools/u.veld", USER),
+        ],
+    );
+    let user = tmp.path().join("w/tools/u.veld");
+    let config = tmp.path().join("w/veld.toml");
+    let mistake = TOOLS_ROOT.replace("name", "nam");
+    let all = ["tools/money.veld:1", "tools/u.veld:1", "tools/u.veld:3"];
+    let mut healthy = Projects::new(vec![tmp.path().to_path_buf()]);
+    healthy.refresh();
+    let unread = Projects::new(vec![tmp.path().to_path_buf()]);
+    for (about, mut p) in [("healthy before", healthy), ("never healthy", unread)] {
+        p.open(&config, 1, mistake.clone());
+        p.refresh();
+        assert_eq!(uses_from(&p, &user), all, "{about}");
+    }
+}
+
+#[test]
 fn the_packages_of_a_member_without_a_mistake_are_the_ones_that_it_states() {
     let tmp = tempfile::tempdir().unwrap();
     // The name of the service that it calls is no directory, although there is one.
@@ -137,4 +164,72 @@ fn the_packages_of_a_member_without_a_mistake_are_the_ones_that_it_states() {
     p.refresh();
     let all = ["app/u.veld:1", "app/u.veld:3", "iam/money.veld:1"];
     assert_eq!(uses_from(&p, &tmp.path().join("w/app/u.veld")), all);
+}
+
+#[test]
+fn a_directory_that_is_not_there_takes_no_name_away() {
+    let good = "[service]\nname = \"two\"\ncontracts = \"../notes\"\n";
+    let tmp = tempfile::tempdir().unwrap();
+    write(
+        tmp.path(),
+        &[
+            ("two/veld.toml", good),
+            ("notes/money.veld", MONEY),
+            ("notes/u.veld", USER),
+        ],
+    );
+    let user = tmp.path().join("notes/u.veld");
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    let all = uses_from(&p, &user);
+    assert_eq!(all.len(), 3);
+    for (version, dir) in (1..).zip(["../note\"", "../note", "../notes"]) {
+        let text = good.replace("../notes\"", dir);
+        p.open(&tmp.path().join("two/veld.toml"), version, text);
+        p.refresh();
+        assert_eq!(uses_from(&p, &user), all, "{dir}");
+        assert_eq!(problems(&p).len(), 1, "{dir}: {:?}", problems(&p));
+    }
+}
+
+#[test]
+fn a_member_that_is_not_listed_reads_what_it_shares() {
+    let tmp = tempfile::tempdir().unwrap();
+    with_a_wider_reader(
+        tmp.path(),
+        &TOOLS_ROOT.replace("exclude = [\"tools\"]\n", ""),
+    );
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    assert!(problems(&p).contains(&"tools/veld.toml: E0710".into()));
+    let order = tmp.path().join("shared/orders/o.veld");
+    let found = uses_from(&p, &order);
+    for place in ["common/money.veld:1", "orders/o.veld:1", "orders/o.veld:3"] {
+        assert!(found.contains(&place.to_owned()), "{place} in {found:?}");
+    }
+}
+
+#[test]
+fn a_mistake_does_not_bring_contracts_that_the_project_never_read() {
+    let good = "[service]\nname = \"two\"\ncontracts = \"api\"\n";
+    let tmp = tempfile::tempdir().unwrap();
+    write(
+        tmp.path(),
+        &[
+            ("two/veld.toml", good),
+            ("two/api/money.veld", MONEY),
+            ("two/old/money.veld", MONEY),
+        ],
+    );
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    let known = |p: &Projects| crate::symbols::find(p, "").len();
+    assert_eq!(known(&p), 1);
+    p.open(
+        &tmp.path().join("two/veld.toml"),
+        1,
+        good.replace("name", "nam"),
+    );
+    p.refresh();
+    assert_eq!(known(&p), 1);
 }
