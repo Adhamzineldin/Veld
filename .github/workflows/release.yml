@@ -100,6 +100,31 @@ jobs:
           name: veld-registry-linux-${{ matrix.goarch }}
           path: dist/*.tar.gz
 
+  # Build only: the marketplaces are not touched by this workflow (editors/*/PUBLISHING.md).
+  editors:
+    name: editor plugins (VSIX and JetBrains ZIP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Package
+        run: |
+          version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          bash distribution/package.sh editors "$version" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: editor-plugins
+          path: |
+            dist/*.vsix
+            dist/*.zip
+
   docker:
     name: registry docker image
     runs-on: ubuntu-latest
@@ -140,7 +165,7 @@ jobs:
 
   checksums:
     name: SHA256SUMS
-    needs: [veld, registry]
+    needs: [veld, registry, editors]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -164,6 +189,7 @@ jobs:
           path: |
             artifacts/*.tar.gz
             artifacts/*.zip
+            artifacts/*.vsix
             artifacts/SHA256SUMS
 
   packages:
@@ -245,6 +271,7 @@ jobs:
           files: |
             artifacts/*.tar.gz
             artifacts/*.zip
+            artifacts/*.vsix
             artifacts/*.deb
             artifacts/*.rpm
             artifacts/*.nupkg
@@ -277,3 +304,5 @@ jobs:
         run: bash distribution/tests/homebrew-formula.test.sh artifacts/SHA256SUMS
       - name: scoop manifest
         run: bash distribution/tests/packages.test.sh artifacts/SHA256SUMS
+      - name: editor plugins
+        run: bash distribution/tests/editor-plugins.test.sh artifacts
