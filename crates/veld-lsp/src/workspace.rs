@@ -34,6 +34,8 @@ struct Buffer {
 #[derive(Debug, Default)]
 pub struct Workspace {
     pub root: Option<PathBuf>,
+    /// Directories below the root that are projects of their own.
+    nested: Vec<PathBuf>,
     buffers: BTreeMap<String, Buffer>,
 }
 
@@ -243,8 +245,15 @@ impl Workspace {
     pub fn new(root: Option<PathBuf>) -> Self {
         Self {
             root,
+            nested: Vec::new(),
             buffers: BTreeMap::new(),
         }
+    }
+
+    /// Leaves the contracts of `nested` to their own projects when it looks for loose files.
+    #[must_use]
+    pub fn without(self, nested: Vec<PathBuf>) -> Self {
+        Self { nested, ..self }
     }
 
     pub fn open(&mut self, path: &Path, text: String) {
@@ -374,13 +383,34 @@ impl Workspace {
     fn add_loose_files(&self, b: &mut InputBuilder) {
         let Some(root) = &self.root else { return };
         let mut found = Vec::new();
-        walk(root, 0, &mut found);
+        self.walk(root, 0, &mut found);
         for path in found {
             let text = match self.buffer_text(&path) {
                 Some(t) => t.to_string(),
                 None => fs::read_to_string(&path).unwrap_or_default(),
             };
             b.add_ad_hoc(&path, Some(root), text);
+        }
+    }
+
+    fn walk(&self, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        let own = self.nested.iter().any(|n| path_key(n) == path_key(dir));
+        if own || depth > 6 || out.len() >= MAX_AD_HOC_FILES {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(fs::DirEntry::file_name);
+        for e in entries {
+            let path = e.path();
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() && is_searched(&e.file_name()) {
+                self.walk(&path, depth + 1, out);
+            } else if ft.is_file() && path.extension().is_some_and(|x| x == "veld") {
+                out.push(path);
+            }
         }
     }
 }
@@ -405,25 +435,10 @@ fn installed_packages(project: &Project) -> Result<Vec<PackageInput>, PackagesEr
     Ok(input.collect())
 }
 
-fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    if depth > 6 || out.len() >= MAX_AD_HOC_FILES {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<_> = entries.flatten().collect();
-    entries.sort_by_key(fs::DirEntry::file_name);
-    for e in entries {
-        let path = e.path();
-        let name = e.file_name().to_string_lossy().into_owned();
-        let Ok(ft) = e.file_type() else { continue };
-        if ft.is_dir() && !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
-            walk(&path, depth + 1, out);
-        } else if ft.is_file() && path.extension().is_some_and(|x| x == "veld") {
-            out.push(path);
-        }
-    }
+/// Whether contracts are looked for in a directory with this name.
+pub(crate) fn is_searched(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    !SKIP_DIRS.contains(&name.as_ref()) && !name.starts_with('.')
 }
 
 /// `p` relative to `root` with `/` separators, when `p` is inside `root`.

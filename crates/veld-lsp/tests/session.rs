@@ -25,6 +25,10 @@ struct Client {
 
 impl Client {
     fn start(root: &Path) -> Client {
+        Client::start_with(&[root], json!({}))
+    }
+
+    fn start_with(folders: &[&Path], capabilities: Value) -> Client {
         let (server_conn, conn) = Connection::memory();
         let server = std::thread::spawn(move || {
             let _ = veld_lsp::serve(&server_conn);
@@ -37,8 +41,9 @@ impl Client {
         };
         let init = c.request(
             "initialize",
-            json!({"processId": null, "capabilities": {}, "rootUri": uri(root),
-                   "workspaceFolders": [{"uri": uri(root), "name": "w"}]}),
+            json!({"processId": null, "capabilities": capabilities,
+                   "rootUri": folders.first().map(|f| uri(f)),
+                   "workspaceFolders": folders.iter().map(|f| folder(f)).collect::<Vec<_>>()}),
         );
         assert!(
             init["capabilities"]["renameProvider"]["prepareProvider"]
@@ -154,6 +159,10 @@ impl Client {
         self.notify("exit", Value::Null);
         self.server.take().unwrap().join().unwrap();
     }
+}
+
+fn folder(p: &Path) -> Value {
+    json!({"uri": uri(p), "name": "w"})
 }
 
 fn uri(p: &Path) -> String {
@@ -601,6 +610,8 @@ fn quick_fixes_are_the_compilers_fix_its() {
     assert_eq!(first["title"], "replace `Usr` with `User`");
     assert_eq!(first["kind"], "quickfix");
     assert_eq!(first["diagnostics"][0]["code"], "E0205");
+    // The only fix, and still a guess: an editor must not apply it without being asked.
+    assert_eq!(first["isPreferred"], false);
     let edit = &first["edit"]["changes"][&uri][0];
     assert_eq!(edit["newText"], "User");
     assert_eq!(edit["range"]["start"], json!({"line": 3, "character": 7}));

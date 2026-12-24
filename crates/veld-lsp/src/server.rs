@@ -1,30 +1,32 @@
 //! The server loop: initialize, document sync, requests and diagnostics publishing.
 
 use std::collections::BTreeSet;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
 use lsp_server::{Connection, Message, Notification, Request, Response};
 use lsp_types::notification::{
-    DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
-    DidSaveTextDocument, Exit, Notification as _, PublishDiagnostics,
+    DidChangeTextDocument, DidChangeWatchedFiles, DidChangeWorkspaceFolders, DidCloseTextDocument,
+    DidOpenTextDocument, DidSaveTextDocument, Exit, Notification as _, PublishDiagnostics,
 };
 use lsp_types::{
     CodeActionKind, CodeActionOptions, CodeActionProviderCapability, CompletionOptions,
-    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    DidChangeTextDocumentParams, DidChangeWatchedFilesParams, DidChangeWorkspaceFoldersParams,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
     DocumentSymbolResponse, GotoDefinitionResponse, Hover, HoverContents, HoverProviderCapability,
     InitializeParams, MarkupContent, MarkupKind, OneOf, PrepareRenameResponse,
     PublishDiagnosticsParams, RenameOptions, SemanticTokens, SemanticTokensFullOptions,
     SemanticTokensOptions, SemanticTokensResult, SemanticTokensServerCapabilities,
     ServerCapabilities, TextDocumentPositionParams, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextDocumentSyncOptions, Uri,
+    TextDocumentSyncKind, TextDocumentSyncOptions, Uri, WorkspaceFolder,
+    WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities,
 };
 use serde::de::DeserializeOwned;
 use veld_compiler::FileId;
 
+use crate::projects::Projects;
 use crate::uri::uri_to_path;
-use crate::workspace::{Analysis, Workspace};
-use crate::{actions, complete, diag, hover, nav, outline};
+use crate::workspace::Analysis;
+use crate::{actions, complete, hover, nav, outline};
 
 /// Errors that end the server.
 #[derive(Debug, thiserror::Error)]
@@ -77,6 +79,13 @@ pub fn capabilities() -> ServerCapabilities {
                 work_done_progress_options: lsp_types::WorkDoneProgressOptions::default(),
             },
         )),
+        workspace: Some(WorkspaceServerCapabilities {
+            workspace_folders: Some(WorkspaceFoldersServerCapabilities {
+                supported: Some(true),
+                change_notifications: Some(OneOf::Left(true)),
+            }),
+            file_operations: None,
+        }),
         ..ServerCapabilities::default()
     }
 }
@@ -105,36 +114,34 @@ pub fn serve(connection: &Connection) -> Result<(), ServerError> {
         "serverInfo": {"name": "veld", "version": env!("CARGO_PKG_VERSION")},
     });
     connection.initialize_finish(id, result)?;
-    let mut server = Server::new(connection, workspace_root(&init));
+    let mut server = Server::new(connection, &init);
     server.run()
 }
 
 #[allow(deprecated)]
-fn workspace_root(init: &InitializeParams) -> Option<PathBuf> {
-    let folder = init
-        .workspace_folders
-        .as_ref()
-        .and_then(|f| f.first())
-        .and_then(|f| uri_to_path(&f.uri));
-    folder.or_else(|| init.root_uri.as_ref().and_then(uri_to_path))
+fn folders(init: &InitializeParams) -> Vec<PathBuf> {
+    match init.workspace_folders.as_deref() {
+        Some(folders) if !folders.is_empty() => paths(folders),
+        _ => init.root_uri.iter().filter_map(uri_to_path).collect(),
+    }
+}
+
+fn paths(folders: &[WorkspaceFolder]) -> Vec<PathBuf> {
+    folders.iter().filter_map(|f| uri_to_path(&f.uri)).collect()
 }
 
 struct Server<'c> {
     conn: &'c Connection,
-    ws: Workspace,
-    analysis: Option<Analysis>,
-    dirty: bool,
+    projects: Projects,
     pending_publish: bool,
     published: BTreeSet<Uri>,
 }
 
 impl<'c> Server<'c> {
-    fn new(conn: &'c Connection, root: Option<PathBuf>) -> Self {
+    fn new(conn: &'c Connection, init: &InitializeParams) -> Self {
         Self {
             conn,
-            ws: Workspace::new(root),
-            analysis: None,
-            dirty: true,
+            projects: Projects::new(folders(init)),
             pending_publish: false,
             published: BTreeSet::new(),
         }
@@ -142,6 +149,12 @@ impl<'c> Server<'c> {
 
     fn run(&mut self) -> Result<(), ServerError> {
         loop {
+            // First without waiting: the problems of a project show before a file is opened.
+            self.refresh();
+            if self.pending_publish {
+                self.pending_publish = false;
+                self.publish();
+            }
             let Ok(first) = self.conn.receiver.recv() else {
                 return Err(ServerError::Disconnected);
             };
@@ -151,11 +164,6 @@ impl<'c> Server<'c> {
                     return Ok(());
                 }
                 next = self.conn.receiver.try_recv().ok();
-            }
-            self.refresh();
-            if self.pending_publish {
-                self.pending_publish = false;
-                self.publish();
             }
         }
     }
@@ -182,24 +190,12 @@ impl<'c> Server<'c> {
 
     // ---- analysis -------------------------------------------------------------------
 
-    /// Re-analyses the workspace when something changed. A panic inside the compiler must not
-    /// take the editor session down: the previous analysis stays in place.
     fn refresh(&mut self) {
-        if !self.dirty && self.analysis.is_some() {
-            return;
-        }
-        self.dirty = false;
-        let prev = self.analysis.as_ref().map(|a| a.sigs.clone());
-        let ws = &self.ws;
-        if let Ok(a) = catch_unwind(AssertUnwindSafe(|| ws.analyze(prev.as_ref()))) {
-            self.analysis = Some(a);
-            self.pending_publish = true;
-        }
+        self.pending_publish |= self.projects.refresh();
     }
 
     fn publish(&mut self) {
-        let Some(a) = &self.analysis else { return };
-        let mut all = diag::all(a);
+        let mut all = self.projects.diagnostics();
         let stale: Vec<Uri> = self
             .published
             .iter()
@@ -229,7 +225,7 @@ impl<'c> Server<'c> {
     }
 
     fn ws_has_open(&self, uri: &Uri) -> bool {
-        uri_to_path(uri).is_some_and(|p| self.ws.buffer_text(&p).is_some())
+        uri_to_path(uri).is_some_and(|p| self.projects.version(&p).is_some())
     }
 
     fn notify(&self, method: &str, params: impl serde::Serialize) {
@@ -250,8 +246,8 @@ impl<'c> Server<'c> {
                 if let Some(p) = parse::<DidOpenTextDocumentParams>(n.params)
                     && let Some(path) = uri_to_path(&p.text_document.uri)
                 {
-                    self.ws.open(&path, p.text_document.text);
-                    self.dirty = true;
+                    let doc = p.text_document;
+                    self.projects.open(&path, doc.version, doc.text);
                 }
             }
             DidChangeTextDocument::METHOD => {
@@ -259,21 +255,41 @@ impl<'c> Server<'c> {
                     && let Some(path) = uri_to_path(&p.text_document.uri)
                     && let Some(change) = p.content_changes.into_iter().last()
                 {
-                    self.ws.open(&path, change.text);
-                    self.dirty = true;
+                    let version = p.text_document.version;
+                    self.projects.open(&path, version, change.text);
                 }
             }
             DidCloseTextDocument::METHOD => {
                 if let Some(p) = parse::<DidCloseTextDocumentParams>(n.params)
                     && let Some(path) = uri_to_path(&p.text_document.uri)
                 {
-                    self.ws.close(&path);
-                    self.dirty = true;
+                    self.projects.close(&path);
                 }
             }
-            DidSaveTextDocument::METHOD | DidChangeWatchedFiles::METHOD => self.dirty = true,
+            DidSaveTextDocument::METHOD => {
+                if let Some(p) = parse::<DidSaveTextDocumentParams>(n.params) {
+                    self.disk_changed(&[p.text_document.uri]);
+                }
+            }
+            DidChangeWatchedFiles::METHOD => {
+                if let Some(p) = parse::<DidChangeWatchedFilesParams>(n.params) {
+                    let uris: Vec<Uri> = p.changes.into_iter().map(|c| c.uri).collect();
+                    self.disk_changed(&uris);
+                }
+            }
+            DidChangeWorkspaceFolders::METHOD => {
+                if let Some(p) = parse::<DidChangeWorkspaceFoldersParams>(n.params) {
+                    let (added, removed) = (paths(&p.event.added), paths(&p.event.removed));
+                    self.projects.change_folders(added, &removed);
+                }
+            }
             _ => {}
         }
+    }
+
+    fn disk_changed(&mut self, uris: &[Uri]) {
+        let paths: Vec<PathBuf> = uris.iter().filter_map(uri_to_path).collect();
+        self.projects.disk_changed(&paths);
     }
 
     // ---- requests -----------------------------------------------------------------------
@@ -303,9 +319,7 @@ impl<'c> Server<'c> {
 
     /// The analysis and the file a URI names.
     fn locate(&self, uri: &Uri) -> Option<(&Analysis, FileId)> {
-        let a = self.analysis.as_ref()?;
-        let file = a.file_for(&uri_to_path(uri)?)?;
-        Some((a, file))
+        self.projects.locate(&uri_to_path(uri)?)
     }
 
     fn with_position(
