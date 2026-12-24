@@ -92,6 +92,8 @@ pub enum RenameError {
     WouldBreak { new: String, why: String },
     #[error("renaming to `{new}` would change what another name means at {at}")]
     WouldRebind { new: String, at: String },
+    #[error("renaming to `{new}` would change the result of the example at {at}")]
+    WouldChangeExample { new: String, at: String },
     #[error(
         "the name `{0}` decides where a parameter is read from the request, so this rename would change the endpoint"
     )]
@@ -219,6 +221,7 @@ fn refusal(new: &str, damage: Damage) -> RenameError {
     match damage {
         Damage::Error(why) => RenameError::WouldBreak { new, why },
         Damage::Rebound(at) => RenameError::WouldRebind { new, at },
+        Damage::Example(at) => RenameError::WouldChangeExample { new, at },
     }
 }
 

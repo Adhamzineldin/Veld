@@ -9,7 +9,7 @@ use veld_compiler::index::{Index, IndexedFile};
 use veld_compiler::syntax::ast::{self, DeclKind, ValueKind};
 use veld_compiler::{FileId, Span};
 
-use crate::query::service_ast;
+use crate::query::{decl_fields, service_ast};
 use crate::rfind::{Collector, What};
 use crate::scope::{
     self, LocalKind, Phase, Scope, Ty, call_target, endpoint_scope, principal_of, resolve_type,
@@ -268,13 +268,12 @@ impl Collector<'_> {
             return;
         };
         for f in fields {
-            let ValueKind::Str(text) = &f.value.kind else {
+            if f.name.name == "issues" {
+                self.issue_paths(at, &f.value);
+            }
+            let Some((text, span)) = self.plain_string(&f.value) else {
                 continue;
             };
-            let span = self.unquoted(f.value.span);
-            if self.text().get(span.start as usize..span.end as usize) != Some(text) {
-                continue; // It has escapes, so it is no name.
-            }
             match f.name.name.as_str() {
                 "resource" => self.quoted_local(at, text, span),
                 "step" => self.quoted_step(at, text, span),
@@ -283,6 +282,81 @@ impl Collector<'_> {
                 _ => {}
             }
         }
+    }
+
+    /// A string and the span between its quotes. One with escapes is no name.
+    fn plain_string<'v>(&self, v: &'v ast::Value) -> Option<(&'v str, Span)> {
+        let ValueKind::Str(text) = &v.kind else {
+            return None;
+        };
+        let span = self.unquoted(v.span);
+        let written = self.text().get(span.start as usize..span.end as usize);
+        (written == Some(text)).then_some((text, span))
+    }
+
+    /// `ValidationError { issues: [{ path: "body.rows[0]" }] }`: a parameter and the fields that
+    /// lead from it to the wrong value.
+    fn issue_paths(&mut self, at: (usize, usize), issues: &ast::Value) {
+        let ValueKind::List(issues) = &issues.kind else {
+            return;
+        };
+        for issue in issues {
+            let ValueKind::Object(fields) = &issue.kind else {
+                continue;
+            };
+            for f in fields.iter().filter(|f| f.name.name == "path") {
+                if let Some((text, span)) = self.plain_string(&f.value) {
+                    self.issue_path(at, text, span);
+                }
+            }
+        }
+    }
+
+    /// The names of a path as far as they are known. A path has wire names, so a field that has
+    /// another one there ends the search, and `rename_guard` runs the example to see whether what
+    /// is left out matters.
+    fn issue_path(&mut self, at: (usize, usize), text: &str, span: Span) {
+        let scope = endpoint_scope(self.ix, at.0, at.1, Phase::Require);
+        let mut start = span.start as usize;
+        let mut ty: Option<Ty> = None;
+        for part in text.split('.') {
+            let name = part.split('[').next().unwrap_or_default();
+            let place = Span::new(self.file, start, start + name.len());
+            let found = match &ty {
+                None => scope
+                    .get(name)
+                    .filter(|l| matches!(l.kind, LocalKind::Param { .. }))
+                    .map(|l| (What::Local(l.clone()), l.def, l.val.ty.clone())),
+                Some(ty) => self.wire_member(ty, name),
+            };
+            let Some((what, def, next)) = found else {
+                return;
+            };
+            self.push(what, place, def);
+            // Every `[..]` goes one list deeper.
+            let Some(next) = (0..part.matches('[').count()).try_fold(next, |ty, _| match ty {
+                Ty::List(item) => Some(*item),
+                Ty::Scalar(_)
+                | Ty::Decl(_)
+                | Ty::Page(_)
+                | Ty::Map(_)
+                | Ty::Duration
+                | Ty::Unknown => None,
+            }) else {
+                return;
+            };
+            ty = Some(next);
+            start += part.len() + 1;
+        }
+    }
+
+    /// The field that has the name `name` in the contract and on the wire.
+    fn wire_member(&self, ty: &Ty, name: &str) -> Option<(What, Option<Span>, Ty)> {
+        let m = scope::member(self.ix, ty, name)?;
+        let (owner, index) = m.origin?;
+        let field = decl_fields(self.ix, self.ix.decls.get(owner)?).get(index)?;
+        let renamed = field.annotations.iter().any(|a| a.name.name == "wire");
+        (!renamed).then_some((What::Member { owner, index }, m.span, m.val.ty))
     }
 
     /// `NotFound { resource: "room" }`: the name of a fact.

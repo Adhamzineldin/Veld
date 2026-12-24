@@ -5,19 +5,23 @@
 //! - [`uncovered_use`] looks at the text. Every place that spells the name must be edited or be
 //!   known to mean something else. It catches a use that no table lists, also in a file that does
 //!   not compile. Spelling is used only to refuse; what gets edited is decided by resolution.
-//! - [`check_result`] compiles the project with the edits applied, in memory. It catches a new
-//!   name that collides with, hides or captures another one.
+//! - [`check_result`] compiles the project with the edits applied, in memory, and runs its
+//!   examples. It catches a new name that collides with, hides or captures another one, and a
+//!   string that quotes the old one.
 //!
 //! When in doubt both refuse: refusing a safe rename costs a retype, accepting an unsafe one
 //! costs a contract.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::mem::discriminant;
 
 use veld_compiler::index::{Index, IndexedFile, RefTarget};
 use veld_compiler::syntax::ast::{self, DeclKind};
 use veld_compiler::syntax::lexer::{Tok, Token, lex};
 use veld_compiler::{Diagnostic, FileId, Span};
+use veld_ir::{Example, Ir};
+use veld_rules::run_example;
 
 use crate::query::{self, Symbol};
 use crate::rfind::{self, Found};
@@ -190,10 +194,12 @@ pub(crate) enum Damage {
     Error(String),
     /// A name that now stands for something else, as `file.veld:12`.
     Rebound(String),
+    /// An example that now has another result, as `file.veld:12`.
+    Example(String),
 }
 
 /// Compiles the project with `edited` spans replaced by `new` and compares it with the present
-/// one: no new error, and every name stands for the same thing.
+/// one: no new error, every name stands for the same thing, and every example has the same result.
 pub(crate) fn check_result(a: &Analysis, edited: &[Span], new: &str) -> Result<(), Damage> {
     let mut texts: BTreeMap<FileId, String> = BTreeMap::new();
     // From the end, so that an edit does not move the ones still to come.
@@ -218,7 +224,10 @@ pub(crate) fn check_result(a: &Analysis, edited: &[Span], new: &str) -> Result<(
             return Err(Damage::Rebound(format!("{}:{line}", f.rel_path)));
         }
     }
-    Ok(())
+    match changed_example(&a.index, &after) {
+        Some(at) => Err(Damage::Example(at)),
+        None => Ok(()),
+    }
 }
 
 /// The message of the first error of `new` that `old` does not have. Errors are counted by file
@@ -242,6 +251,20 @@ fn new_error(old: &[Diagnostic], new: &[Diagnostic]) -> Option<String> {
     };
     let shown = new.iter().find(fresh).unwrap_or(extra);
     Some(shown.message.clone())
+}
+
+/// The first example with another result than before. An example compares strings that quote
+/// names, and nothing else than running it tells which of them matter.
+fn changed_example(before: &Index, after: &Index) -> Option<String> {
+    let (before, after) = (before.ir.as_ref()?, after.ir.as_ref()?);
+    let result = |ir: &Ir, example: &Example| match run_example(ir, example) {
+        Ok(report) => Ok(discriminant(&report.verdict)),
+        Err(e) => Err(e.code()),
+    };
+    // A rename adds no example and moves none to another line, so both lists are in one order.
+    let mut pairs = before.examples.iter().zip(&after.examples);
+    let (example, _) = pairs.find(|(x, y)| result(before, x) != result(after, y))?;
+    Some(format!("{}:{}", example.origin.file, example.origin.line))
 }
 
 /// One resolved name. Offsets move when a name changes length, so a place is counted in tokens;
@@ -532,6 +555,32 @@ mod tests {
         assert_eq!(attempt(text, "state: State", "phase"), Ok(4));
         // The fact, the transition, two `given` lines and `resource`.
         assert_eq!(attempt(text, "stay: Stay", "visit"), Ok(5));
+    }
+
+    const SHEET: &str = "model Row {\n  start: int\n  end: int\n  rule ordered: start < end\n}\nmodel Part {\n  rows: Row[]\n}\nmodel Sheet {\n  part: Part\n}\n@auth(none)\nservice Sheets at \"/s\" {\n  post \"/pay\" pay(body: Sheet) -> 200 Sheet\n}\nexample \"short\" {\n  pay(body: { part: { rows: [{ start: 3, end: 2 }] } }) -> ValidationError { issues: [{ path: \"body.part.rows[0]\", code: \"rule\" }] }\n}\n";
+
+    #[test]
+    fn the_path_of_an_issue_is_renamed_along() {
+        // The declaration, the value of the example and the path.
+        assert_eq!(attempt(SHEET, "part: Part", "piece"), Ok(3));
+        assert_eq!(attempt(SHEET, "rows: Row", "lines"), Ok(3));
+    }
+
+    #[test]
+    fn a_rename_that_changes_the_result_of_an_example_is_refused() {
+        let changed = |line: u32| {
+            Err(RenameError::WouldChangeExample {
+                new: "lines".into(),
+                at: format!("a.veld:{line}"),
+            })
+        };
+        // The path has the name that `part` has on the wire, so nothing says what follows it.
+        let wired = SHEET.replace("  part: Part", "  part: Part @wire(\"p\")");
+        let wired = wired.replace("body.part.rows", "body.p.rows");
+        assert_eq!(attempt(&wired, "rows: Row", "lines"), changed(16));
+        // The statement quotes the name as well, in a text of its author.
+        let text = "model Stay {\n  id: uuid\n  open: bool\n}\n@auth(none)\nservice Stays at \"/stays\" {\n  get \"/{id}\" one(id: uuid) -> Stay | NotFound {\n    fact stay: Stay = id\n    require stay.open else NotFound { resource: \"stay\" }\n  }\n}\nexample \"closed\" {\n  given stay = { open: false }\n  one(id: \"5d2b3a0e-1c11-4a52-8d0f-0a4f1b7c9e21\") -> NotFound { resource: \"stay\" }\n}\n";
+        assert_eq!(attempt(text, "stay: Stay", "lines"), changed(12));
     }
 
     #[test]
