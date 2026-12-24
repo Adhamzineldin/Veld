@@ -7,6 +7,7 @@
 //! order: what it read before the mistake, in this window or by the file on the disk, what its
 //! strings name, what it left behind elsewhere (`traces`), and else that it is not known.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::iter;
 use std::path::{Path, PathBuf};
@@ -35,6 +36,38 @@ pub(crate) enum Certainty {
     Guessed,
 }
 
+/// The projects of many `veld.toml` files. Each one is loaded once: all members of a workspace lead
+/// to the same project, and loading it reads the files of all of them.
+pub(crate) struct Configs<'a> {
+    read: Read<'a>,
+    /// The keys of the directories that a project reads, by its root file. `None` for one with a
+    /// mistake.
+    loaded: BTreeMap<PathBuf, Option<Vec<String>>>,
+}
+
+impl<'a> Configs<'a> {
+    pub fn new(read: Read<'a>) -> Self {
+        Self {
+            read,
+            loaded: BTreeMap::new(),
+        }
+    }
+
+    /// The directory of the project of the `veld.toml` at `path` and the keys of the ones it
+    /// reads. `None` when there is a mistake in it.
+    pub fn project_of(&mut self, path: &Path) -> Option<(PathBuf, Vec<String>)> {
+        let file = config::root_config(path, self.read).ok()?;
+        let root = file.parent()?.to_path_buf();
+        let read = self.read;
+        let reads = self.loaded.entry(file).or_insert_with_key(|file| {
+            let project = config::load_with(file, read).ok()?;
+            let reads = directories_read(&project);
+            Some(reads.iter().map(|dir| dir_key(dir)).collect())
+        });
+        Some((root, reads.clone()?))
+    }
+}
+
 /// The directory of a project or of loose files.
 #[derive(Debug, Clone)]
 pub(crate) struct Place {
@@ -60,20 +93,22 @@ impl Place {
     }
 
     /// The project a `veld.toml` belongs to.
-    pub fn of_config(path: &Path, read: Read<'_>) -> Self {
-        if let Ok(project) = config::load_with(path, read) {
-            let reads = directories_read(&project);
-            return Self::new(project.root, reads);
+    pub fn of_config(path: &Path, configs: &mut Configs<'_>) -> Self {
+        if let Some((root, reads)) = configs.project_of(path) {
+            return Self {
+                reads,
+                ..Self::new(root, [])
+            };
         }
         let dir = path.parent().unwrap_or(path);
-        let around = workspace_around(dir, read);
+        let around = workspace_around(dir, configs.read);
         // A mistake in a member is shown in its workspace, which it breaks as well. A workspace
         // that is fine does not know the member, and the error is about the file itself.
-        let unlisted = config::load_with(&around.join(CONFIG_FILE), read).is_ok();
+        let unlisted = configs.project_of(&around.join(CONFIG_FILE)).is_some();
         let root = if unlisted { dir.to_path_buf() } else { around };
         Self {
             certainty: Certainty::Guessed,
-            ..Self::new(root, directories_named(path, read))
+            ..Self::new(root, directories_named(path, configs.read))
         }
     }
 
@@ -82,6 +117,12 @@ impl Place {
     pub fn join(&mut self, other: Self) {
         self.certainty = self.certainty.max(other.certainty);
         self.add(&other.reads);
+    }
+
+    /// Adds what its config said before the mistake.
+    pub fn remember(&mut self, reads: &[String]) {
+        self.certainty = Certainty::Remembered;
+        self.add(reads);
     }
 
     /// Whether its config has a mistake.
@@ -111,14 +152,6 @@ fn directories_read(project: &Project) -> Vec<PathBuf> {
     let messages = messages.map(|m| m.dir.clone());
     let contracts = project.packages.iter().map(|p| p.root.clone());
     contracts.chain(messages).collect()
-}
-
-/// The keys of the directories that the project in `root` reads by the files on the disk. `None`
-/// when they have a mistake as well.
-pub(crate) fn saved_reads(root: &Path) -> Option<Vec<String>> {
-    let project = config::load(&root.join(CONFIG_FILE)).ok()?;
-    let reads = directories_read(&project);
-    Some(reads.iter().map(|dir| dir_key(dir)).collect())
 }
 
 /// Whether the path with the key `path` is the directory with the key `dir`, or below it.
@@ -160,12 +193,12 @@ fn directories_named(path: &Path, read: Read<'_>) -> Vec<PathBuf> {
 }
 
 /// The workspace a config with a mistake is shown in: the nearest `[workspace]` around it, else
-/// its own directory.
+/// its own directory. The header counts before it is finished, because the mistake may be in it.
 fn workspace_around(dir: &Path, read: Read<'_>) -> PathBuf {
     let is_workspace = |dir: &&Path| {
         let config = dir.join(CONFIG_FILE);
         let text = read(&config).or_else(|| fs::read_to_string(&config).ok());
-        text.is_some_and(|t| t.lines().any(|l| l.trim_start().starts_with("[workspace]")))
+        text.is_some_and(|t| t.lines().any(|l| l.trim_start().starts_with("[workspace")))
     };
     dir.ancestors()
         .find(is_workspace)

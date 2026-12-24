@@ -21,7 +21,7 @@ use lsp_types::{Diagnostic, Location, Position, Uri};
 use veld_compiler::FileId;
 use veld_project::config;
 
-use crate::places::{self, Certainty, Place, is_config, is_within};
+use crate::places::{self, Certainty, Configs, Place, is_config, is_within};
 use crate::traces::{self, Contracts};
 use crate::uri::{path_key, uri_to_path};
 use crate::workspace::{Analysis, Workspace};
@@ -51,8 +51,10 @@ pub struct Projects {
     /// Every `veld.toml` that was found, and those of them found only around an open file.
     configs: BTreeSet<String>,
     visited: BTreeSet<String>,
-    /// The directories each project, by its key, read when its config was last without a mistake:
-    /// in this window, or on the disk when the window was opened with an unsaved one.
+    /// The directories that the project of each `veld.toml`, by its key, read when it was last
+    /// without a mistake: in this window, or on the disk when the window was opened with an
+    /// unsaved one. By the file and not by the project, because a mistake can move a config into
+    /// another project or out of it.
     known_reads: BTreeMap<String, Vec<String>>,
     /// A folder or a `veld.toml` came, went or changed: find the projects again.
     moved: bool,
@@ -414,27 +416,30 @@ impl Projects {
     fn places(&mut self) -> Vec<Place> {
         let configs = self.find_configs();
         let read = |p: &Path| self.documents.get(&path_key(p)).map(|d| d.text.clone());
+        let mut open = Configs::new(&read);
+        let mut saved = Configs::new(&|_| None);
         let mut places: Vec<Place> = Vec::new();
         for path in configs {
-            let place = Place::of_config(&path, &read);
+            let mut place = Place::of_config(&path, &mut open);
+            let key = path_key(&path);
+            if place.is_broken() {
+                let known = self.known_reads.remove(&key);
+                let before = known.or_else(|| Some(saved.project_of(&path)?.1));
+                if let Some(reads) = before {
+                    place.remember(&reads);
+                    // Saving the mistake does not make it unknown again.
+                    self.known_reads.insert(key, reads);
+                }
+            } else {
+                self.known_reads.insert(key, place.reads.clone());
+            }
             match places.iter_mut().find(|p| p.key == place.key) {
                 Some(known) => known.join(place),
                 None => places.push(place),
             }
         }
         for place in &mut places {
-            if place.certainty != Certainty::Guessed {
-                let reads = place.reads.clone();
-                self.known_reads.insert(place.key.clone(), reads);
-                continue;
-            }
-            let known = self.known_reads.get(&place.key).cloned();
-            if let Some(reads) = known.or_else(|| places::saved_reads(&place.root)) {
-                place.add(&reads);
-                place.certainty = Certainty::Remembered;
-                // Saving the mistake does not make it unknown again.
-                self.known_reads.insert(place.key.clone(), reads);
-            } else {
+            if place.certainty == Certainty::Guessed {
                 place.snapshot = traces::snapshot(&place.root);
             }
         }

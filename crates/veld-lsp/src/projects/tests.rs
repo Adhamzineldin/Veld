@@ -932,3 +932,50 @@ fn a_broken_config_does_not_take_a_directory_of_a_healthy_project() {
         assert!(problems(&p).iter().any(config), "{:?}", problems(&p));
     }
 }
+
+#[test]
+fn a_second_mistake_does_not_make_the_first_project_forget() {
+    let tmp = tempfile::tempdir().unwrap();
+    let user = with_a_wider_reader(tmp.path(), TOOLS_ROOT);
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    assert!(cash(&p, &user, USE).is_err(), "two healthy ones read it");
+    let tools = tmp.path().join("w/tools/veld.toml");
+    p.open(&tools, 1, "[service]\nname = \"t\"\ncontracts =\n".into());
+    p.refresh();
+    let refused = |at: &str| {
+        let mistake = format!("the mistake shown in `{at}/veld.toml`");
+        Err(RenameError::Unchecked(mistake))
+    };
+    assert_eq!(cash(&p, &user, USE), refused("tools"));
+    // Now `tools` counts as a part of the workspace, which cannot say that it is excluded.
+    let root = tmp.path().join("w/veld.toml");
+    p.open(&root, 1, TOOLS_ROOT.replace("name", "nam"));
+    p.refresh();
+    assert_eq!(cash(&p, &user, USE), refused("w"));
+}
+
+#[test]
+fn typing_in_a_known_workspace_does_not_stop_the_other_projects() {
+    let tmp = tempfile::tempdir().unwrap();
+    with_shared_library(tmp.path(), "one");
+    let root = "[workspace]\nname = \"w\"\nmembers = [\"app\"]\n";
+    write(
+        tmp.path(),
+        &[("w/veld.toml", root), ("w/app/veld.toml", LIBRARY)],
+    );
+    let shared = tmp.path().join("shared/money.veld");
+    let config = tmp.path().join("w/veld.toml");
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    for typed in ["[workspace]\nnam", "[workspac]\nname", "[workspace\nname"] {
+        let text = root.replace("[workspace]\nname", typed);
+        fs::write(&config, text).unwrap();
+        p.disk_changed(slice::from_ref(&config));
+        p.refresh();
+        assert_eq!(rename_money(&p, &shared), Ok(3), "{typed}");
+    }
+    // The header is not finished, and the mistake is not one of the member.
+    let shown = problems(&p);
+    assert_eq!(shown, ["w/veld.toml: E0700"], "{shown:?}");
+}
