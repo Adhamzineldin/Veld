@@ -9,7 +9,7 @@
 //! A contract belongs to the project that reads its directory, which need not be inside the
 //! project (`spec/workspace.md` section 8), else to the innermost project around it. Several
 //! projects may read one directory. Each is told what changes there and each reports what it
-//! finds.
+//! finds, but such a file is not renamed in, because a rename sees one project.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -158,7 +158,24 @@ impl Projects {
                 changed = true;
             }
         }
+        if changed {
+            self.mark_shared();
+        }
         changed
+    }
+
+    /// Tells each analysis which of its files another project has as well.
+    fn mark_shared(&mut self) {
+        let mut seen = BTreeSet::new();
+        let mut shared = BTreeSet::new();
+        for a in self.projects.iter().filter_map(|p| p.analysis.as_ref()) {
+            for key in a.file_keys().filter(|k| !seen.insert((*k).clone())) {
+                shared.insert(key.clone());
+            }
+        }
+        for a in self.projects.iter_mut().filter_map(|p| p.analysis.as_mut()) {
+            a.mark_shared(&shared);
+        }
     }
 
     /// The analysis of the project a file belongs to, and the file in it.
@@ -619,7 +636,7 @@ mod tests {
     }
 
     #[test]
-    fn a_directory_of_two_projects_is_followed_by_both() {
+    fn a_directory_of_two_projects_is_followed_by_both_and_not_renamed_in() {
         let tmp = tempfile::tempdir().unwrap();
         with_shared_library(tmp.path(), "one");
         with_shared_library(tmp.path(), "two");
@@ -629,6 +646,11 @@ mod tests {
         p.open(&shared, 1, MONEY.to_owned());
         p.refresh();
         assert_eq!(problems(&p), [""; 0]);
+        let refused = RenameError::Shared {
+            name: "Money".into(),
+            file: "money.veld".into(),
+        };
+        assert_eq!(rename_money(&p, &shared), Err(refused));
         // Both see the unsaved text, and an error in it is reported once.
         p.open(&shared, 2, "model Cash {\n  n: Nope\n}\n".into());
         p.refresh();

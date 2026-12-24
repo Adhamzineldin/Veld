@@ -86,6 +86,10 @@ pub enum RenameError {
     UseLeftBehind { name: String, at: String },
     #[error("`{name}` cannot be renamed: the translation at {at} names it, change that key first")]
     Translated { name: String, at: String },
+    #[error(
+        "`{name}` cannot be renamed: it is used in {file}, which another project of this window reads too"
+    )]
+    Shared { name: String, file: String },
     #[error("fix the syntax error at {0} first: until then a rename cannot be checked")]
     Unchecked(String),
     #[error("renaming to `{new}` would break the contract: {why}")]
@@ -160,6 +164,13 @@ fn plan(a: &Analysis, file: FileId, offset: u32) -> Result<Plan<'_>, RenameError
         return Err(RenameError::UseLeftBehind {
             name: name.to_owned(),
             at: place(a, s),
+        });
+    }
+    // This analysis does not see the uses that the other project has.
+    if let Some(s) = edits.iter().find(|s| a.is_shared(s.file)) {
+        return Err(RenameError::Shared {
+            name: name.to_owned(),
+            file: ix.file(s.file).map_or("", |f| &f.rel_path).to_owned(),
         });
     }
     if let Some(at) = rename_guard::translated_at(a, &target, name) {

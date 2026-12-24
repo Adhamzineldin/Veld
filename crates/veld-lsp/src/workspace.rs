@@ -141,6 +141,8 @@ pub struct Analysis {
     /// Indexed by `FileId.0`.
     pub files: Vec<FileMeta>,
     by_key: BTreeMap<String, FileId>,
+    /// The files that another project of the window has as well.
+    shared: BTreeSet<FileId>,
     pub sigs: Sigs,
     /// True when `sigs` come from an earlier, successful compilation.
     pub sigs_stale: bool,
@@ -235,6 +237,23 @@ impl Analysis {
         self.by_key.get(&path_key(path)).copied()
     }
 
+    /// The keys (`path_key`) of the files that have a path.
+    pub fn file_keys(&self) -> impl Iterator<Item = &String> {
+        self.by_key.keys()
+    }
+
+    /// Keeps which of the files, by their keys, are in several projects.
+    pub fn mark_shared(&mut self, keys: &BTreeSet<String>) {
+        let files = self.by_key.iter().filter(|(key, _)| keys.contains(*key));
+        self.shared = files.map(|(_, id)| *id).collect();
+    }
+
+    /// Whether another project of the window has this file as well.
+    #[must_use]
+    pub fn is_shared(&self, id: FileId) -> bool {
+        self.shared.contains(&id)
+    }
+
     #[must_use]
     pub fn lines(&self, id: FileId) -> Option<&LineIndex> {
         self.meta(id).map(|m| &m.lines)
@@ -319,6 +338,7 @@ impl Workspace {
             index,
             files,
             by_key,
+            shared: BTreeSet::new(),
             sigs,
             sigs_stale: stale,
             config_path,
