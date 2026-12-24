@@ -11,6 +11,7 @@ rust-version.workspace = true
 veld-ir.workspace = true
 veld-compiler.workspace = true
 veld-project.workspace = true
+veld-rules.workspace = true
 veld-tools.workspace = true
 serde.workspace = true
 serde_json.workspace = true

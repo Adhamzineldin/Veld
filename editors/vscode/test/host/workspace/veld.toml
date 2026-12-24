@@ -1,0 +1,6 @@
+[service]
+name = "shop"
+
+[client]
+emitter = "typescript"
+out = "generated"

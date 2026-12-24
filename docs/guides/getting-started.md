@@ -221,10 +221,21 @@ reported and the last good output stays in place, so a dev server keeps running.
 
 ## 9. Editors
 
-The VS Code extension and the JetBrains plugin give you diagnostics, hover, go to definition,
-completion, rename and formatting from `veld lsp`, plus commands for check, generate and watch,
-snippets, and completion for `veld.toml`. See [`editors/vscode`](../../editors/vscode) and
-[`editors/jetbrains`](../../editors/jetbrains).
+The VS Code extension and the JetBrains plugin show the problems of `veld check` while you type, with
+quick fixes, hover, go to definition, completion, references, rename and formatting from `veld lsp`.
+They have commands for check, generate and watch, templates for contracts, and completion for
+`veld.toml`.
+
+| Editor | Needs | Install |
+|---|---|---|
+| VS Code | 1.85 or later | `code --install-extension veld-vscode-2.0.0.vsix` |
+| IntelliJ IDEA, WebStorm, RustRover and the others | 2024.3 or later | Settings, Plugins, gear, Install Plugin from Disk, `veld-jetbrains-2.0.0.zip` |
+
+Both files are in the assets of the [release](https://github.com/Adhamzineldin/Veld/releases). Both
+use the `veld` on your `PATH`: restart the editor after installing Veld, or set the path in its
+settings. The READMEs of [`editors/vscode`](../../editors/vscode) and
+[`editors/jetbrains`](../../editors/jetbrains) list the commands and what to do when something does
+not work.
 
 ## Next steps
 

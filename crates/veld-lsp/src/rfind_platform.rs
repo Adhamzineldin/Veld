@@ -30,7 +30,7 @@ fn whole_word(seg: &str, word: &str) -> Option<usize> {
 }
 
 impl Collector<'_> {
-    fn text(&self) -> &str {
+    pub(crate) fn text(&self) -> &str {
         self.ix.sources.text(self.file).unwrap_or("")
     }
 
@@ -56,7 +56,7 @@ impl Collector<'_> {
     }
 
     /// The name inside the quotes of a string whose span is `s`.
-    fn unquoted(&self, s: Span) -> Span {
+    pub(crate) fn unquoted(&self, s: Span) -> Span {
         let inner = self.text().get(s.start as usize..s.end as usize);
         match inner {
             Some(t) if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') => {
@@ -301,20 +301,16 @@ impl Collector<'_> {
             self.kw_between(g.span.start, g.step.span.start, word);
             let step = steps.get(&g.step.name).cloned();
             let ty = step.as_ref().map_or(Ty::Unknown, |l| l.val.ty.clone());
+            let called = step
+                .as_ref()
+                .and_then(|l| self.step_target(&l.kind, g.undo));
             if let Some(l) = step.filter(|l| matches!(l.kind, LocalKind::Step { .. })) {
                 let def = l.def;
                 self.push(What::Local(l), g.step.span, def);
             }
             match &g.answer {
                 ast::SagaAnswerLine::Unavailable(s) => self.kw_at(s.start, "unavailable"),
-                ast::SagaAnswerLine::Outcome(o) => {
-                    if let Some(e) = &o.error {
-                        self.type_expr(e);
-                    }
-                    if let Some(v) = &o.value {
-                        self.value(v, &Ty::Unknown, scope);
-                    }
-                }
+                ast::SagaAnswerLine::Outcome(o) => self.outcome(o, called, scope),
                 ast::SagaAnswerLine::Value(v) => self.value(v, &ty, scope),
             }
         }
@@ -346,6 +342,7 @@ impl Collector<'_> {
             ast::TypeExprKind::List(_) => Ty::Unknown,
         };
         self.value(&ev.value, &ty, &Scope::default());
+        self.event_channel(ev);
         for ex in &ev.expects {
             if self.live(ex.span) {
                 self.expectation(ex);
@@ -371,6 +368,7 @@ impl Collector<'_> {
                     && let Some(sd) = crate::query::service_ast(self.ix, si)
                 {
                     self.push(What::Service(si), service.span, Some(sd.name.span));
+                    self.handler(si, sd, handler);
                 }
                 self.kw_between(handler.span.end, ex.span.end, "called");
             }

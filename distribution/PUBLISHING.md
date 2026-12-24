@@ -28,6 +28,12 @@ cd distribution/homebrew
 # copy Formula/maayn-veld.rb into the homebrew-tap repository and push
 ```
 
+## Editor plugins
+
+The release has `veld-vscode-<version>.vsix` and `veld-jetbrains-<version>.zip`. Putting them on the
+marketplaces is by hand: [VS Code](../editors/vscode/PUBLISHING.md),
+[JetBrains](../editors/jetbrains/PUBLISHING.md).
+
 ## apt and rpm (.deb, .rpm)
 
 Built by the release workflow with [nfpm](https://nfpm.goreleaser.com) (`distribution/apt/nfpm.yaml`)

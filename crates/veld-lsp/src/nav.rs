@@ -7,7 +7,10 @@ use veld_compiler::index::Index;
 use veld_compiler::language;
 use veld_compiler::{FileId, Span};
 
-use crate::query::{self, Hit, Symbol};
+use crate::query::{self, Symbol};
+use crate::rename_guard::{self, Damage};
+use crate::rfind;
+use crate::uses::{self, Named, Target};
 use crate::workspace::Analysis;
 
 /// An LSP location for a span, when its file lives on disk.
@@ -25,8 +28,9 @@ pub fn location(a: &Analysis, span: Span) -> Option<Location> {
 pub fn definition(a: &Analysis, file: FileId, offset: u32) -> Option<Location> {
     let Some(hit) = query::symbol_at(&a.index, file, offset) else {
         // A name of the rules language: a field, a fact, a policy, a state, an error.
-        let found = crate::rfind::find(a, file, offset)?;
-        return location(a, found.def?);
+        let named = uses::at(&a.index, file, offset);
+        let def = named.and_then(|n| uses::definition(&a.index, &n.target));
+        return location(a, def.or_else(|| rfind::find(a, file, offset)?.def)?);
     };
     match &hit.symbol {
         Symbol::Package(name) => {
@@ -48,13 +52,31 @@ pub fn definition(a: &Analysis, file: FileId, offset: u32) -> Option<Location> {
     }
 }
 
+/// Every use of the name under the cursor, and its definition when `with_def` is set.
 #[must_use]
 pub fn references(a: &Analysis, file: FileId, offset: u32, with_def: bool) -> Vec<Location> {
-    let Some(hit) = query::symbol_at(&a.index, file, offset) else {
+    let Some(named) = uses::at(&a.index, file, offset) else {
         return Vec::new();
     };
-    query::occurrences(&a.index, &hit.symbol, with_def)
+    uses_of(a, &named.target, with_def)
+}
+
+/// The imports of a module, which is a file and has no name in it to ask for.
+pub fn references_to_module(a: &Analysis, file: FileId, with_def: bool) -> Vec<Location> {
+    uses_of(a, &Target::Symbol(Symbol::Module(file)), with_def)
+}
+
+/// Whether the name at `offset` is the one of a module.
+pub fn is_module(a: &Analysis, file: FileId, offset: u32) -> bool {
+    let named = uses::at(&a.index, file, offset);
+    named.is_some_and(|n| matches!(n.target, Target::Symbol(Symbol::Module(_))))
+}
+
+fn uses_of(a: &Analysis, target: &Target, with_def: bool) -> Vec<Location> {
+    let def = uses::definition(&a.index, target);
+    uses::of(&a.index, target)
         .into_iter()
+        .filter(|s| with_def || Some(*s) != def)
         .filter_map(|s| location(a, s))
         .collect()
 }
@@ -68,10 +90,34 @@ pub enum RenameError {
     BadName(String),
     #[error("`{0}` is a built-in type name")]
     BuiltIn(String),
-    #[error("`{0}` is declared in the prelude and cannot be renamed")]
+    #[error(
+        "`{0}` is declared outside this project (in the prelude or a dependency) and cannot be renamed"
+    )]
     Prelude(String),
     #[error("`{0}` already exists here")]
     Taken(String),
+    /// `at` is the file and line of the use, so that the user can look at it.
+    #[error("`{name}` cannot be renamed: the use at {at} would be left behind")]
+    UseLeftBehind { name: String, at: String },
+    #[error("`{name}` cannot be renamed: the translation at {at} names it, change that key first")]
+    Translated { name: String, at: String },
+    #[error(
+        "`{name}` cannot be renamed: it is used in {file}, which several projects or packages read"
+    )]
+    Shared { name: String, file: String },
+    /// The mistake and where it is.
+    #[error("fix {0} first: until then a rename cannot be checked")]
+    Unchecked(String),
+    #[error("renaming to `{new}` would break the contract: {why}")]
+    WouldBreak { new: String, why: String },
+    #[error("renaming to `{new}` would change what another name means at {at}")]
+    WouldRebind { new: String, at: String },
+    #[error("renaming to `{new}` would change the result of the example at {at}")]
+    WouldChangeExample { new: String, at: String },
+    #[error(
+        "the name `{0}` decides where a parameter is read from the request, so this rename would change the endpoint"
+    )]
+    BoundParameter(String),
 }
 
 /// The identifier a rename would change, if the cursor is on a renamable symbol.
@@ -80,12 +126,12 @@ pub fn prepare_rename(
     file: FileId,
     offset: u32,
 ) -> Result<(Range, String), RenameError> {
-    let hit = renamable(a, file, offset)?;
-    let current = text_of(&a.index, hit.span).to_string();
-    let lines = a.lines(hit.span.file).ok_or(RenameError::NotRenamable)?;
+    let plan = plan(a, file, offset)?;
+    let lines = a.lines(file).ok_or(RenameError::NotRenamable)?;
+    let at = plan.cursor;
     Ok((
-        lines.range(hit.span.start as usize, hit.span.end as usize),
-        current,
+        lines.range(at.start as usize, at.end as usize),
+        plan.name.to_owned(),
     ))
 }
 
@@ -96,84 +142,141 @@ fn text_of(ix: &Index, span: Span) -> &str {
         .unwrap_or("")
 }
 
-fn renamable(a: &Analysis, file: FileId, offset: u32) -> Result<Hit, RenameError> {
+/// A rename without its new name: what changes and where.
+struct Plan<'a> {
+    target: Target,
+    /// The identifier under the cursor.
+    cursor: Span,
+    name: &'a str,
+    /// Every span to edit, in source order.
+    edits: Vec<Span>,
+}
+
+/// The rename of the name under the cursor, when no use would be left behind. Both requests go
+/// through here: a client may send `rename` without preparing it.
+fn plan(a: &Analysis, file: FileId, offset: u32) -> Result<Plan<'_>, RenameError> {
     let ix = &a.index;
-    let hit = query::symbol_at(ix, file, offset).ok_or(RenameError::NotRenamable)?;
-    match &hit.symbol {
-        Symbol::Decl(d) => {
-            let decl = ix.decls.get(*d).ok_or(RenameError::NotRenamable)?;
-            if decl.is_prelude() {
-                return Err(RenameError::Prelude(decl.name.clone()));
-            }
-        }
-        Symbol::Field { .. }
-        | Symbol::Variant { .. }
-        | Symbol::Arm { .. }
-        | Symbol::Service(_)
-        | Symbol::Endpoint { .. }
-        | Symbol::Param { .. } => {}
-        Symbol::Module(_) | Symbol::Package(_) | Symbol::Annotation(_) => {
-            return Err(RenameError::NotRenamable);
-        }
+    // Without its config a project is a part of itself, and which files are missing is unknown.
+    if a.has_broken_config() {
+        return Err(RenameError::Unchecked("the mistake in `veld.toml`".into()));
     }
-    let name = text_of(ix, hit.span);
-    if matches!(hit.symbol, Symbol::Decl(_)) && name != decl_name(ix, &hit.symbol) {
-        // An alias of an import: renaming it would not rename the declaration.
+    let Named { target, span } = uses::at(ix, file, offset).ok_or(RenameError::NotRenamable)?;
+    if let Target::Symbol(Symbol::Module(_) | Symbol::Package(_) | Symbol::Annotation(_)) = target {
         return Err(RenameError::NotRenamable);
     }
-    Ok(hit)
-}
-
-fn decl_name<'a>(ix: &'a Index, s: &Symbol) -> &'a str {
-    match s {
-        Symbol::Decl(d) => ix.decls.get(*d).map_or("", |d| d.name.as_str()),
-        Symbol::Field { .. }
-        | Symbol::Variant { .. }
-        | Symbol::Arm { .. }
-        | Symbol::Service(_)
-        | Symbol::Endpoint { .. }
-        | Symbol::Param { .. }
-        | Symbol::Module(_)
-        | Symbol::Package(_)
-        | Symbol::Annotation(_) => "",
+    let def = uses::definition(ix, &target).ok_or(RenameError::NotRenamable)?;
+    let name = text_of(ix, def);
+    if a.uri(def.file).is_none() {
+        return Err(RenameError::Prelude(name.to_owned()));
     }
+    if text_of(ix, span) != name {
+        // An import alias, or the caller under its default name `user`: renaming it would not
+        // rename the definition.
+        return Err(RenameError::NotRenamable);
+    }
+    if rename_guard::binds_by_name(&target, name) {
+        return Err(RenameError::BoundParameter(name.to_owned()));
+    }
+    let mut edits = uses::of(ix, &target);
+    // A use under an import alias spells another name and stays as it is.
+    edits.retain(|s| text_of(ix, *s) == name);
+    if let Some(s) = rename_guard::uncovered_use(a, &target, name, &edits) {
+        return Err(RenameError::UseLeftBehind {
+            name: name.to_owned(),
+            at: place(a, s),
+        });
+    }
+    // This analysis does not see the uses that the other project has, and a copy of the file in
+    // another package would keep its old text when the rename is tried.
+    if let Some(s) = edits.iter().find(|s| a.is_shared(s.file)) {
+        return Err(RenameError::Shared {
+            name: name.to_owned(),
+            file: ix.file(s.file).map_or("", |f| &f.rel_path).to_owned(),
+        });
+    }
+    if let Some(config) = edits.iter().find_map(|s| a.unsure(s.file)) {
+        return Err(RenameError::Unchecked(format!(
+            "the mistake shown in `{config}`"
+        )));
+    }
+    if let Some(at) = rename_guard::translated_at(a, &target, name) {
+        return Err(RenameError::Translated {
+            name: name.to_owned(),
+            at,
+        });
+    }
+    if let Some(d) = rename_guard::syntax_error(ix) {
+        let at = place(a, d.primary);
+        return Err(RenameError::Unchecked(format!("the syntax error at {at}")));
+    }
+    if let Some(d) = rename_guard::unrun_example(a, name) {
+        let at = place(a, d.primary);
+        return Err(RenameError::Unchecked(format!("the error at {at}")));
+    }
+    Ok(Plan {
+        target,
+        cursor: span,
+        name,
+        edits,
+    })
 }
 
-/// Renames the symbol under the cursor everywhere in the workspace.
+/// `file.veld:12`, for a message.
+fn place(a: &Analysis, s: Span) -> String {
+    let file = a.index.file(s.file).map_or("", |f| f.rel_path.as_str());
+    let line = a
+        .lines(s.file)
+        .map_or(0, |l| l.range(s.start as usize, s.end as usize).start.line);
+    format!("{file}:{}", line + 1)
+}
+
+/// Renames the name under the cursor everywhere in the workspace. The edit is compiled before it
+/// is returned, so what the editor applies leaves the project as valid as it was.
 pub fn rename(
     a: &Analysis,
     file: FileId,
     offset: u32,
     new: &str,
 ) -> Result<WorkspaceEdit, RenameError> {
-    let hit = renamable(a, file, offset)?;
-    let ix = &a.index;
+    let plan = plan(a, file, offset)?;
     if language::SCALARS.contains(&new) || language::GENERICS.contains(&new) {
         return Err(RenameError::BuiltIn(new.to_string()));
     }
     if !language::is_valid_ident(new) {
         return Err(RenameError::BadName(new.to_string()));
     }
-    check_collision(ix, &hit.symbol, new)?;
-    let old = text_of(ix, hit.span).to_string();
-    let mut spans = query::occurrences(ix, &hit.symbol, true);
-    // Uses under an import alias spell another name; leave them alone.
-    spans.retain(|s| text_of(ix, *s) == old);
-    let mut changes: BTreeMap<Uri, Vec<TextEdit>> = BTreeMap::new();
-    for s in spans {
-        let (Some(meta), Some(uri)) = (a.meta(s.file), a.uri(s.file)) else {
-            continue;
-        };
-        let range = meta.lines.range(s.start as usize, s.end as usize);
-        changes
-            .entry(uri.clone())
-            .or_default()
-            .push(TextEdit::new(range, new.to_string()));
+    if new == plan.name {
+        return Ok(WorkspaceEdit::default());
     }
-    Ok(WorkspaceEdit {
+    if rename_guard::binds_by_name(&plan.target, new) {
+        return Err(RenameError::BoundParameter(new.to_string()));
+    }
+    if let Target::Symbol(symbol) = &plan.target {
+        check_collision(&a.index, symbol, new)?;
+    }
+    rename_guard::check_result(a, &plan.edits, new).map_err(|d| refusal(new, d))?;
+    Ok(workspace_edit(a, &plan.edits, new))
+}
+
+fn refusal(new: &str, damage: Damage) -> RenameError {
+    let new = new.to_owned();
+    match damage {
+        Damage::Error(why) => RenameError::WouldBreak { new, why },
+        Damage::Rebound(at) => RenameError::WouldRebind { new, at },
+        Damage::Example(at) => RenameError::WouldChangeExample { new, at },
+    }
+}
+
+fn workspace_edit(a: &Analysis, edits: &[Span], new: &str) -> WorkspaceEdit {
+    let mut changes: BTreeMap<Uri, Vec<TextEdit>> = BTreeMap::new();
+    for l in edits.iter().filter_map(|s| location(a, *s)) {
+        let edit = TextEdit::new(l.range, new.to_string());
+        changes.entry(l.uri).or_default().push(edit);
+    }
+    WorkspaceEdit {
         changes: Some(changes.into_iter().collect()),
         ..WorkspaceEdit::default()
-    })
+    }
 }
 
 fn check_collision(ix: &Index, sym: &Symbol, new: &str) -> Result<(), RenameError> {
@@ -185,6 +288,7 @@ fn check_collision(ix: &Index, sym: &Symbol, new: &str) -> Result<(), RenameErro
                     .services
                     .iter()
                     .any(|s| s.package == pkg && s.name == new)
+                || rename_guard::taken_where_visible(ix, *d, new)
         }
         Symbol::Service(s) => {
             let pkg = ix
@@ -197,11 +301,11 @@ fn check_collision(ix: &Index, sym: &Symbol, new: &str) -> Result<(), RenameErro
                     .services
                     .iter()
                     .any(|x| x.package == pkg && x.name == new)
+                || ix
+                    .services
+                    .get(*s)
+                    .is_some_and(|s| rename_guard::taken_in(ix, s.file, new))
         }
-        Symbol::Field { decl, .. } => ix
-            .decls
-            .get(*decl)
-            .is_some_and(|d| query::decl_fields(ix, d).iter().any(|f| f.name.name == new)),
         Symbol::Variant { decl, .. } => ix
             .decls
             .get(*decl)
@@ -210,14 +314,22 @@ fn check_collision(ix: &Index, sym: &Symbol, new: &str) -> Result<(), RenameErro
             .decls
             .get(*decl)
             .is_some_and(|d| d.arms.iter().any(|(l, _)| l == new)),
-        Symbol::Endpoint { service, .. } => query::service_ast(ix, *service)
-            .is_some_and(|s| s.endpoints.iter().any(|e| e.name.name == new)),
+        Symbol::Endpoint { service, .. } => {
+            query::service_ast(ix, *service)
+                .is_some_and(|s| s.endpoints.iter().any(|e| e.name.name == new))
+                || ix
+                    .services
+                    .get(*service)
+                    .is_some_and(|s| rename_guard::called_without_service(ix, &s.package, new))
+        }
         Symbol::Param {
             service, endpoint, ..
         } => query::service_ast(ix, *service)
             .and_then(|s| s.endpoints.get(*endpoint))
             .is_some_and(|e| e.params.iter().any(|p| p.name.name == new)),
-        Symbol::Module(_) | Symbol::Package(_) | Symbol::Annotation(_) => false,
+        Symbol::Field { .. } | Symbol::Module(_) | Symbol::Package(_) | Symbol::Annotation(_) => {
+            false
+        }
     };
     if taken {
         Err(RenameError::Taken(new.to_string()))
@@ -340,14 +452,47 @@ mod tests {
     }
 
     #[test]
-    fn fields_and_endpoints_rename_at_their_definition() {
+    fn rename_accepts_endpoints_and_fields() {
         let (tmp, a) = setup();
         let app = a.file_for(&tmp.path().join("app/app.veld")).unwrap();
-        let e = rename(&a, app, off(&a, app, "list", 1), "all").unwrap();
-        assert_eq!(e.changes.unwrap().values().map(Vec::len).sum::<usize>(), 1);
-        let (range, cur) = prepare_rename(&a, app, off(&a, app, "r: Role", 0)).unwrap();
-        assert_eq!(cur, "r");
-        assert_eq!(range.start.line, 3);
-        assert!(rename(&a, app, off(&a, app, "r: Role", 0), "a").is_err());
+        let count = |at, new| {
+            let edit = rename(&a, app, at, new).unwrap();
+            edit.changes.unwrap().values().map(Vec::len).sum::<usize>()
+        };
+        assert_eq!(count(off(&a, app, "list", 1), "all"), 1);
+        assert_eq!(count(off(&a, app, "r: Role", 0), "role"), 1);
+        // The name of the other field of `Order`: the compiler refuses it.
+        let taken = rename(&a, app, off(&a, app, "r: Role", 0), "a").unwrap_err();
+        assert!(matches!(taken, RenameError::WouldBreak { .. }), "{taken:?}");
+    }
+
+    #[test]
+    fn a_translated_name_is_not_renamed_away_from_its_catalog() {
+        let tmp = tempfile::tempdir().unwrap();
+        let toml = "[service]\nname = \"shop\"\n";
+        let contract = "model Order {\n  n: int\n  rule some: n > 0 message \"none\"\n}\nmodel Plain {\n  n: int\n}\n";
+        for (p, t) in [
+            ("veld.toml", toml),
+            ("contracts/a.veld", contract),
+            (
+                "messages/ar.toml",
+                "# Arabic\n\"shop/Order.some\" = \"x\"\n",
+            ),
+        ] {
+            let path = tmp.path().join(p);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, t).unwrap();
+        }
+        let a = Workspace::new(Some(tmp.path().to_path_buf())).analyze(None);
+        assert_eq!(a.config_error, None);
+        let file = a.file_for(&tmp.path().join("contracts/a.veld")).unwrap();
+        let refused = RenameError::Translated {
+            name: "Order".into(),
+            at: "ar.toml:2".into(),
+        };
+        let at = off(&a, file, "Order", 0);
+        assert_eq!(rename(&a, file, at, "Sale").unwrap_err(), refused);
+        assert_eq!(prepare_rename(&a, file, at).unwrap_err(), refused);
+        assert!(rename(&a, file, off(&a, file, "Plain", 0), "Sale").is_ok());
     }
 }

@@ -1,171 +1,47 @@
-# Publishing the Veld VS Code Extension
+# Publishing the VS Code extension
 
-## Prerequisites
+The release workflow (`.github/workflows/release.yml`, job `editors`) builds the package from a tag
+and attaches it to the GitHub release with its line in `SHA256SUMS`. It does not publish it:
+the Marketplace is a separate step, by hand, for the owner of the publisher `adhamzineldin`.
 
-1. **Install vsce** (VS Code Extension Manager):
-   ```bash
-   npm install -g @vscode/vsce
-   ```
+## Before
 
-2. **Create a Personal Access Token**:
-   - Go to https://dev.azure.com
-   - User Settings → Personal Access Tokens → New Token
-   - Name: "VS Code Extension Publishing"
-   - Organization: All accessible organizations
-   - Scopes: **Marketplace (Manage)**
-   - Copy the token (you won't see it again!)
+- CI is green: the `vscode` job installs the package in VS Code 1.85.0 and in the current version,
+  on Linux, macOS and Windows.
+- The release is a final one. The Marketplace takes three numbers and each version once, so
+  `2.0.0-beta.1` would use up `2.0.0`. The package of a beta stays on its GitHub release, and
+  testers install the file (**Extensions: Install from VSIX...**).
+- `version` in `package.json` equals the core version of `Cargo.toml` (`2.0.0` for `2.0.0-beta.1`);
+  `distribution/package.sh` refuses anything else.
 
-3. **Login to vsce**:
-   ```bash
-   vsce login adhamzineldin
-   # Paste your PAT when prompted
-   ```
+## Build and check it by hand
 
-## Build & Package
-
-### 1. Install Dependencies
 ```bash
 cd editors/vscode
-npm install
+npm ci                                     # exactly the versions of package-lock.json
+npm test                                   # compile and unit tests
+npm run package -- --out veld-vscode.vsix
+VELD_VSIX=veld-vscode.vsix npm run test:host   # needs `cargo build -p veld` first
+code --install-extension veld-vscode.vsix  # to try it
 ```
 
-### 2. Compile TypeScript
+`bash distribution/package.sh editors <version> dist` builds this package and the JetBrains one the
+way the release does, and `distribution/tests/editor-plugins.test.sh dist` checks both.
+
+## Publish
+
+Publish the file of the GitHub release, so that what users get is what was tested. Compare it with
+`SHA256SUMS`, then:
+
 ```bash
-npm run compile
-# or watch mode:
-npm run watch
+npx vsce login adhamzineldin               # asks for a token with the scope Marketplace (Manage)
+npx vsce publish --packagePath veld-vscode-2.0.0.vsix
 ```
 
-### 3. Package Extension
-```bash
-npm run package
-# Creates: veld-vscode-0.1.0.vsix
-```
+A token never goes into a file of the repository or on a command line. VS Code forks such as
+VSCodium read [Open VSX](https://open-vsx.org), which has its own account and its own `ovsx publish`.
 
-### 4. Test Locally
-```bash
-code --install-extension veld-vscode-0.1.0.vsix
-# Test in a new VS Code window
-```
+## When something is wrong
 
-## Publish to Marketplace
-
-### Option 1: Publish with vsce
-```bash
-vsce publish
-# Automatically increments version and publishes
-```
-
-### Option 2: Manual Version Control
-```bash
-# Update version in package.json first
-vsce publish 0.1.1
-```
-
-### Option 3: Publish Minor/Major
-```bash
-vsce publish minor  # 0.1.0 → 0.2.0
-vsce publish major  # 0.1.0 → 1.0.0
-vsce publish patch  # 0.1.0 → 0.1.1
-```
-
-## Pre-Publish Checklist
-
-- [ ] All TypeScript compiles without errors
-- [ ] Extension works in local testing
-- [ ] README.md is complete and accurate
-- [ ] package.json has correct version, description, keywords
-- [ ] icon.png added (128x128px, optional but recommended)
-- [ ] LICENSE file included
-- [ ] Repository URL is correct
-- [ ] Screenshots added to README (optional but recommended)
-
-## Post-Publish
-
-1. **Verify on Marketplace**:
-   - Visit: https://marketplace.visualstudio.com/items?itemName=adhamzineldin.veld-vscode
-   - Check that description, screenshots, and install button work
-
-2. **Test Installation**:
-   ```bash
-   code --install-extension adhamzineldin.veld-vscode
-   ```
-
-3. **Announce**:
-   - Update main Veld README with marketplace link
-   - Tweet/blog about the release
-   - Update documentation
-
-## Continuous Publishing (GitHub Actions)
-
-Create `.github/workflows/publish-vscode.yml`:
-
-```yaml
-name: Publish VS Code Extension
-
-on:
-  push:
-    tags:
-      - 'vscode-v*'
-
-jobs:
-  publish:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-node@v3
-        with:
-          node-version: 20
-      
-      - name: Install dependencies
-        run: |
-          cd editors/vscode
-          npm install
-      
-      - name: Compile
-        run: |
-          cd editors/vscode
-          npm run compile
-      
-      - name: Publish
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: |
-          cd editors/vscode
-          npx vsce publish -p $VSCE_PAT
-```
-
-Add secret `VSCE_PAT` to GitHub repository settings.
-
-## Troubleshooting
-
-### Error: "Missing publisher name"
-- Make sure `publisher` is set in `package.json`
-- Create publisher at: https://marketplace.visualstudio.com/manage
-
-### Error: "Extension already exists"
-- Make sure you increment the version number
-- Or use `vsce publish patch/minor/major`
-
-### Error: "Authentication failed"
-- Regenerate your Personal Access Token
-- Make sure it has **Marketplace (Manage)** scope
-- Login again with `vsce login adhamzineldin`
-
-### Extension not activating
-- Check `activationEvents` in package.json
-- Check for TypeScript compilation errors
-- Look at VS Code dev console: Help → Toggle Developer Tools
-
-## Version History
-
-| Version | Date | Changes |
-|---------|------|---------|
-| 0.1.0 | 2026-02-28 | Initial release |
-
-## Resources
-
-- [VS Code Extension API](https://code.visualstudio.com/api)
-- [Publishing Extensions](https://code.visualstudio.com/api/working-with-extensions/publishing-extension)
-- [Extension Marketplace](https://marketplace.visualstudio.com/)
-
+A published version cannot be replaced, only followed by a higher one. `vsce unpublish` removes the
+whole extension for everybody: publish a fix instead.

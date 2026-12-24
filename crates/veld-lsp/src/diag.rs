@@ -8,6 +8,7 @@ use lsp_types::{
 };
 use veld_compiler::{FileId, Severity};
 
+use crate::lints;
 use crate::uri::path_to_uri;
 use crate::workspace::Analysis;
 
@@ -27,10 +28,22 @@ pub fn all(a: &Analysis) -> BTreeMap<Uri, Vec<Diagnostic>> {
     if let Some(uri) = &config_uri {
         let list = out.entry(uri.clone()).or_default();
         if let Some(msg) = &a.config_error {
-            list.push(plain(msg, DiagnosticSeverity::ERROR, Some("E0700")));
+            list.push(plain(
+                msg,
+                DiagnosticSeverity::ERROR,
+                Some(config_code(msg)),
+            ));
+        }
+        // `[lint]` names a rule that does not exist. `veld check` stops at it without a code.
+        if let Some(Err(unknown)) = &a.lint {
+            let msg = unknown.to_string();
+            list.push(plain(&msg, DiagnosticSeverity::ERROR, None));
         }
     }
-    for d in &a.index.diagnostics {
+    // Without its config a project has no packages, so an import that is fine is not found. Like
+    // `veld check`, this reports the config and not what follows from it.
+    let is_known = |code: &str| !a.has_broken_config() || code.starts_with("E00");
+    for d in a.index.diagnostics.iter().filter(|d| is_known(d.code)) {
         let converted = convert(a, d);
         let target = if d.primary.file == FileId::NONE {
             config_uri.clone()
@@ -41,10 +54,25 @@ pub fn all(a: &Analysis) -> BTreeMap<Uri, Vec<Diagnostic>> {
             out.entry(uri).or_default().push(diag);
         }
     }
+    for (file, diag) in lints::findings(a) {
+        if let Some(uri) = a.uri(file) {
+            out.entry(uri.clone()).or_default().push(diag);
+        }
+    }
     out
 }
 
-fn plain(msg: &str, severity: DiagnosticSeverity, code: Option<&str>) -> Diagnostic {
+/// The code of an error of `veld.toml`, which starts its message. One about a file that cannot be
+/// read has none.
+fn config_code(message: &str) -> &str {
+    let code = message.split(':').next().unwrap_or_default();
+    let digits = code.strip_prefix('E').unwrap_or_default();
+    let is_code = digits.len() == 4 && digits.bytes().all(|b| b.is_ascii_digit());
+    if is_code { code } else { "E0700" }
+}
+
+/// A diagnostic without a place. The caller sets the range, or leaves it at the start.
+pub(crate) fn plain(msg: &str, severity: DiagnosticSeverity, code: Option<&str>) -> Diagnostic {
     Diagnostic {
         range: Range::new(Position::new(0, 0), Position::new(0, 0)),
         severity: Some(severity),
@@ -109,7 +137,8 @@ mod tests {
     fn groups_by_file_with_codes_labels_and_clears() {
         let tmp = tempfile::tempdir().unwrap();
         let d = tmp.path();
-        fs::write(d.join("veld.toml"), "[service]\nname = \"p\"\n").unwrap();
+        let toml = "[service]\nname = \"p\"\n[lint]\nunused-model = \"off\"\n";
+        fs::write(d.join("veld.toml"), toml).unwrap();
         fs::create_dir_all(d.join("contracts")).unwrap();
         fs::write(
             d.join("contracts/a.veld"),
@@ -144,5 +173,29 @@ mod tests {
             .find(|(u, _)| u.as_str().ends_with("veld.toml"))
             .unwrap();
         assert_eq!(toml.1.len(), 1);
+    }
+
+    #[test]
+    fn a_broken_config_hides_what_follows_from_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let write = |file: &str, text: &str| fs::write(tmp.path().join(file), text).unwrap();
+        fs::create_dir_all(tmp.path().join("contracts")).unwrap();
+        write("contracts/a.veld", "model A {\n  id: uuid\n}\n");
+        write("contracts/b.veld", "use a.{A}\nmodel B {\n  a: A\n}\n");
+        let codes = || -> Vec<NumberOrString> {
+            let a = Workspace::new(Some(tmp.path().to_path_buf())).analyze(None);
+            all(&a)
+                .into_values()
+                .flatten()
+                .filter_map(|d| d.code)
+                .collect()
+        };
+        let code = |c: &str| NumberOrString::String(c.to_owned());
+        write("veld.toml", "[service]\nnam = \"p\"\n");
+        assert_eq!(codes(), [code("E0701")]);
+        // What is wrong in a contract by itself is still shown.
+        write("contracts/a.veld", "model A {\n  id uuid\n}\n");
+        let found = codes();
+        assert_eq!(found.len(), 2, "{found:?}");
     }
 }

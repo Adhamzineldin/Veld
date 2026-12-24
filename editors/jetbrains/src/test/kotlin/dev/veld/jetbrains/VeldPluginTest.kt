@@ -2,6 +2,7 @@ package dev.veld.jetbrains
 
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.redhat.devtools.lsp4ij.server.CannotStartProcessException
 
 class VeldPluginTest : BasePlatformTestCase() {
     fun testVeldFileTypeIsRegisteredForVeldFiles() {
@@ -10,25 +11,15 @@ class VeldPluginTest : BasePlatformTestCase() {
         assertNotNull(type.icon)
     }
 
-    fun testBlankSettingResolvesToVeldOnPath() {
-        VeldSettings.getInstance().executablePath = ""
-        val provider = VeldLanguageServerFactory().createConnectionProvider(project) as VeldConnectionProvider
-        assertEquals(listOf("veld", "lsp"), provider.commandLine)
+    fun testMissingExecutableStopsTheServerWithTheReason() {
+        val provider = VeldConnectionProvider(project, "/definitely/not/here/veld")
+        val error = runCatching { provider.start() }.exceptionOrNull()
+        assertInstanceOf(error, CannotStartProcessException::class.java)
+        assertTrue(error!!.message, error.message!!.contains("does not exist"))
     }
 
-    fun testConfiguredPathIsTheServerCommand() {
-        val settings = VeldSettings.getInstance()
-        val before = settings.executablePath
-        try {
-            settings.executablePath = "  /opt/veld/bin/veld  "
-            val provider = VeldLanguageServerFactory().createConnectionProvider(project) as VeldConnectionProvider
-            assertEquals(listOf("/opt/veld/bin/veld", "lsp"), provider.commandLine)
-        } finally {
-            settings.executablePath = before
-        }
-    }
-
-    fun testMissingExecutableIsReportedNotFound() {
-        assertNull(VeldExecutable.locate("/definitely/not/here/veld"))
+    fun testTheFactoryIsRegisteredUnderTheIdThatRestartsUse() {
+        val xml = VeldPluginTest::class.java.getResource("/META-INF/plugin.xml")!!.readText()
+        assertTrue(xml.contains("<server id=\"${VeldLanguageServerFactory.SERVER_ID}\""))
     }
 }

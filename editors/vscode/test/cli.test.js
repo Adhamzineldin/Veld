@@ -29,15 +29,35 @@ test("commands run the planned CLI names", () => {
   assert.strictEqual(cli.exportFileName("ir"), "veld-ir.json");
 });
 
-test("the veld.path setting is honoured, blank means PATH", () => {
-  assert.strictEqual(cli.executable(undefined), "veld");
-  assert.strictEqual(cli.executable("  "), "veld");
-  assert.strictEqual(cli.executable("/opt/veld"), "/opt/veld");
+test("validate-on-save can use the first command to run check", () => {
+  const [validate] = cli.RUN_COMMANDS;
+  assert.strictEqual(validate.id, "veld.validate");
+  assert.deepStrictEqual(validate.args, ["check"]);
+});
+
+test("watch and generate modes keep the subcommand and flag as separate arguments", () => {
+  const args = Object.fromEntries(cli.RUN_COMMANDS.map((command) => [command.id, command.args]));
+  assert.deepStrictEqual(cli.WATCH.args, ["generate", "--watch"]);
+  assert.deepStrictEqual(args["veld.generateDryRun"], ["generate", "--dry-run"]);
+  assert.deepStrictEqual(args["veld.generateCheck"], ["generate", "--check"]);
+});
+
+test("export keeps a path with spaces and Unicode in one CLI argument", () => {
+  const file = String.raw`C:\Workspaces\Café Store\API exports\contract.json`;
+  assert.deepStrictEqual(cli.exportArgs("openapi", file), ["export", "openapi", "-o", file, "--force"]);
+  assert.deepStrictEqual(cli.exportArgs("ir", file), ["export", "ir", "-o", file]);
 });
 
 test("the check summary line is parsed", () => {
   assert.deepStrictEqual(cli.parseSummary("✗ 1 error, 2 warnings"), { errors: 1, warnings: 2 });
   assert.strictEqual(cli.parseSummary("nothing"), undefined);
+  assert.strictEqual(cli.failureDetail(1, "✗ 1 error, 2 warnings"), "1 error(s), 2 warning(s)");
+  assert.strictEqual(cli.failureDetail(2, "bad flag"), "exit code 2");
+});
+
+test("the output channel shows a command with its spaced arguments quoted", () => {
+  const exe = String.raw`C:\Program Files\Veld\veld.exe`;
+  assert.strictEqual(cli.displayCommand(exe, ["generate", "--check"]), `$ "${exe}" generate --check`);
 });
 
 test("the problem matcher matches a real diagnostic", () => {
@@ -71,13 +91,38 @@ test("veld.toml snippets cover single service, workspace, targets, plugin and re
   }
 });
 
-test("the veld.toml schema is contributed and exists", () => {
+test("the contributed veld.toml schema rejects the legacy targets key", () => {
   const entry = pkg.contributes.tomlValidation[0];
   assert.strictEqual(entry.fileMatch, "veld.toml");
   const schema = read(entry.url);
   assert.strictEqual(schema.title, "veld.toml");
-  assert.deepStrictEqual(schema.properties.targets.items.properties.role.enum, ["client", "server"]);
+  assert.strictEqual(schema.additionalProperties, false);
+  assert.ok(!Object.hasOwn(schema.properties, "targets"));
 });
+
+for (const [role, emitter, framework] of [
+  ["server", "node", "express"],
+  ["client", "typescript", "react"],
+]) {
+  test(`the veld.toml schema supports [${role}] and [[${role}]]`, () => {
+    const schema = read(pkg.contributes.tomlValidation[0].url);
+    const forms = schema.properties[role]?.oneOf;
+    assert.ok(forms, `missing schema forms for ${role}`);
+    const table = forms.find((form) => form.type === "object");
+    const array = forms.find((form) => form.type === "array");
+    assert.ok(table, `missing [${role}] table form`);
+    assert.ok(array, `missing [[${role}]] array form`);
+    assert.strictEqual(array.minItems, 1);
+    assert.deepStrictEqual(array.items, table);
+    assert.ok(table.required.includes("emitter"));
+    assert.strictEqual(table.additionalProperties, false);
+    assert.ok(!Object.hasOwn(table.properties, "role"));
+
+    const rule = table.allOf.find((rule) => rule.if.properties.emitter.const === emitter);
+    assert.ok(rule?.then.properties.framework.enum?.includes(framework),
+      `[${role}] must offer ${framework} for ${emitter}`);
+  });
+}
 
 test("snippet files are contributed", () => {
   const paths = pkg.contributes.snippets.map((s) => s.path);

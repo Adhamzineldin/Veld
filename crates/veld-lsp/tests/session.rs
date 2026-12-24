@@ -9,7 +9,8 @@ use std::time::Duration;
 use lsp_server::{Connection, Message, Notification, Request, RequestId};
 use serde_json::{Value, json};
 
-const TOML: &str = "[workspace]\nname = \"shop\"\nmembers = [\"iam\", \"app\"]\n";
+// The contracts are small on purpose, so the lint rules about completeness are off.
+const TOML: &str = "[workspace]\nname = \"shop\"\nmembers = [\"iam\", \"app\"]\n[lint]\nunused-model = \"off\"\nmissing-description = \"off\"\nauth-required = \"off\"\n";
 const IAM_TOML: &str = "[service]\ncontracts = \".\"\n";
 const APP_TOML: &str = "[service]\ncontracts = \".\"\nconsumes = [\"iam\"]\n";
 const USERS: &str = "/// A registered user.\nmodel User {\n  id: uuid\n  name: string\n}\n\nenum Role { admin, guest }\n";
@@ -24,6 +25,10 @@ struct Client {
 
 impl Client {
     fn start(root: &Path) -> Client {
+        Client::start_with(&[root], json!({}))
+    }
+
+    fn start_with(folders: &[&Path], capabilities: Value) -> Client {
         let (server_conn, conn) = Connection::memory();
         let server = std::thread::spawn(move || {
             let _ = veld_lsp::serve(&server_conn);
@@ -36,8 +41,9 @@ impl Client {
         };
         let init = c.request(
             "initialize",
-            json!({"processId": null, "capabilities": {}, "rootUri": uri(root),
-                   "workspaceFolders": [{"uri": uri(root), "name": "w"}]}),
+            json!({"processId": null, "capabilities": capabilities,
+                   "rootUri": folders.first().map(|f| uri(f)),
+                   "workspaceFolders": folders.iter().map(|f| folder(f)).collect::<Vec<_>>()}),
         );
         assert!(
             init["capabilities"]["renameProvider"]["prepareProvider"]
@@ -132,6 +138,22 @@ impl Client {
         )
     }
 
+    fn references(&mut self, uri: &str, line: u32, character: u32, with_decl: bool) -> Value {
+        self.request(
+            "textDocument/references",
+            json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character},
+                   "context": {"includeDeclaration": with_decl}}),
+        )
+    }
+
+    fn rename(&mut self, uri: &str, line: u32, character: u32) -> lsp_server::Response {
+        self.request_raw(
+            "textDocument/rename",
+            json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character},
+                   "newName": "quantity"}),
+        )
+    }
+
     fn shutdown(mut self) {
         assert_eq!(self.request("shutdown", Value::Null), Value::Null);
         self.notify("exit", Value::Null);
@@ -139,8 +161,44 @@ impl Client {
     }
 }
 
+fn folder(p: &Path) -> Value {
+    json!({"uri": uri(p), "name": "w"})
+}
+
 fn uri(p: &Path) -> String {
     veld_lsp::uri::path_to_uri(p).unwrap().as_str().to_string()
+}
+
+fn location(uri: &str, line: u32, start: u32, end: u32) -> Value {
+    json!({"uri": uri, "range": {"start": {"line": line, "character": start},
+                                "end": {"line": line, "character": end}}})
+}
+
+fn assert_locations(actual: &Value, expected: &[Value]) {
+    let sort = |mut locations: Vec<Value>| {
+        locations.sort_by_cached_key(|loc| {
+            let start = &loc["range"]["start"];
+            (
+                loc["uri"].as_str().unwrap().to_owned(),
+                start["line"].as_u64().unwrap(),
+                start["character"].as_u64().unwrap(),
+            )
+        });
+        locations
+    };
+    assert_eq!(
+        sort(actual.as_array().unwrap().clone()),
+        sort(expected.to_vec())
+    );
+}
+
+fn assert_rename_refused(response: lsp_server::Response, reason: &str) {
+    assert!(response.result.is_none(), "{response:?}");
+    let error = response
+        .error
+        .expect("rename refusal must be a request error");
+    assert_eq!(error.code, -32803);
+    assert_eq!(error.message, reason);
 }
 
 fn project() -> tempfile::TempDir {
@@ -237,12 +295,14 @@ fn hover_definition_references_and_symbols() {
         1
     );
 
-    let refs = c.request(
-        "textDocument/references",
-        json!({"textDocument": {"uri": orders}, "position": {"line": 3, "character": 10},
-               "context": {"includeDeclaration": true}}),
+    assert_locations(
+        &c.references(&orders, 3, 10, true),
+        &[
+            location(&orders, 0, 15, 19),
+            location(&orders, 3, 9, 13),
+            location(&users, 1, 6, 10),
+        ],
     );
-    assert_eq!(refs.as_array().unwrap().len(), 3);
 
     let syms = c.request(
         "textDocument/documentSymbol",
@@ -260,6 +320,111 @@ fn hover_definition_references_and_symbols() {
         json!({"textDocument": {"uri": orders}}),
     );
     assert!(!toks["data"].as_array().unwrap().is_empty());
+    c.shutdown();
+}
+
+#[test]
+fn rule_field_references_follow_inheritance_and_unsaved_edits() {
+    let tmp = project();
+    let limits = tmp.path().join("iam/limits.veld");
+    let child = tmp.path().join("app/child.veld");
+    let limit_text = "model Limit {\n  amount: int\n  rule positive: amount > 0\n}\n";
+    let child_text = r#"use iam:limits.{Limit}
+
+model Child extends Limit {
+  rule bounded: amount < 100
+}
+
+model Holder {
+  child: Child
+  rule enough: len("😀") == 1 && child.amount > 1 && child.amount < 100
+}
+
+model Other {
+  amount: int
+  rule otherPositive: amount > 0
+}
+"#;
+    fs::write(&limits, limit_text).unwrap();
+    fs::write(&child, child_text).unwrap();
+    let (limits, child) = (uri(&limits), uri(&child));
+    let mut c = Client::start(tmp.path());
+    c.open(&limits, limit_text);
+    c.open(&child, child_text);
+    assert_eq!(c.diagnostics(&limits, |_| true), Vec::<Value>::new());
+    assert_eq!(c.diagnostics(&child, |_| true), Vec::<Value>::new());
+
+    let declaration = location(&limits, 1, 2, 8);
+    let uses = [
+        location(&limits, 2, 17, 23),
+        location(&child, 3, 16, 22),
+        location(&child, 8, 39, 45),
+        location(&child, 8, 59, 65),
+    ];
+    let cursors = [
+        (&limits, 2, 18),
+        (&child, 3, 17),
+        (&child, 8, 40),
+        (&child, 8, 60),
+    ];
+    for (uri, line, col) in cursors {
+        assert_eq!(c.at("textDocument/definition", uri, line, col), declaration);
+    }
+
+    let from_declaration = c.references(&limits, 1, 3, false);
+    assert_locations(&from_declaration, &uses);
+    let with_declaration = c.references(&limits, 1, 3, true);
+    let mut expected = uses.to_vec();
+    expected.push(declaration.clone());
+    assert_locations(&with_declaration, &expected);
+    for (uri, line, col) in cursors {
+        assert_eq!(c.references(uri, line, col, false), from_declaration);
+        assert_eq!(c.references(uri, line, col, true), with_declaration);
+    }
+    assert_locations(
+        &c.references(&child, 12, 3, false),
+        &[location(&child, 13, 22, 28)],
+    );
+
+    // Renaming from the declaration or from any use edits exactly what the references list.
+    let assert_renamed = |c: &mut Client, uri: &str, line: u32, col: u32, expected: &[Value]| {
+        let response = c.rename(uri, line, col);
+        let result = response.result.expect("a field can be renamed");
+        let edited: Vec<Value> = result["changes"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .flat_map(|(uri, edits)| {
+                let edits = edits.as_array().unwrap().iter();
+                edits.map(move |e| json!({"uri": uri, "range": e["range"]}))
+            })
+            .collect();
+        assert_locations(&json!(edited), expected);
+    };
+    assert_renamed(&mut c, &limits, 1, 3, &expected);
+    for (uri, line, col) in cursors {
+        assert_renamed(&mut c, uri, line, col, &expected);
+    }
+
+    let orders = uri(&tmp.path().join("app/orders.veld"));
+    assert_locations(&c.references(&orders, 4, 3, false), &[]);
+
+    let edited = child_text.replace(" && child.amount < 100", "");
+    c.change(&child, 2, &edited);
+    assert_locations(&c.references(&limits, 1, 3, false), &uses[..3]);
+    c.change(&limits, 2, &format!("\n{limit_text}"));
+    assert_eq!(
+        c.at("textDocument/definition", &child, 3, 17),
+        location(&limits, 2, 2, 8)
+    );
+    // The rename follows the unsaved text: everything in `limits` is one line further down.
+    let moved = [
+        location(&limits, 2, 2, 8),
+        location(&limits, 3, 17, 23),
+        uses[1].clone(),
+        uses[2].clone(),
+    ];
+    assert_renamed(&mut c, &limits, 2, 3, &moved);
     c.shutdown();
 }
 
@@ -324,6 +489,38 @@ fn rename_edits_several_files_and_refuses_reserved_words() {
         json!({"textDocument": {"uri": users}, "position": {"line": 1, "character": 8}, "newName": "model"}),
     );
     assert!(bad.error.unwrap().message.contains("reserved"));
+    c.shutdown();
+}
+
+#[test]
+fn a_rename_that_would_miss_a_use_is_refused_over_the_protocol() {
+    let tmp = project();
+    let mut c = Client::start(tmp.path());
+    let users = uri(&tmp.path().join("iam/users.veld"));
+    let orders = uri(&tmp.path().join("app/orders.veld"));
+    let rename = |c: &mut Client, uri: &str, line: u32, col: u32, new: &str| {
+        c.request_raw(
+            "textDocument/rename",
+            json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": col}, "newName": new}),
+        )
+    };
+    // `getOrder` can be renamed until an unsaved line that does not parse names it.
+    assert!(rename(&mut c, &orders, 9, 15, "fetch").error.is_none());
+    let called = format!("{ORDERS}\nexample \"one\" {{\n  getOrder getOrder\n}}\n");
+    c.open(&orders, &called);
+    let reason = "`getOrder` cannot be renamed: the use at orders.veld:14 would be left behind";
+    assert_rename_refused(rename(&mut c, &orders, 9, 15, "fetch"), reason);
+    let prepare = c.request_raw(
+        "textDocument/prepareRename",
+        json!({"textDocument": {"uri": orders}, "position": {"line": 9, "character": 15}}),
+    );
+    assert_rename_refused(prepare, reason);
+    c.change(&orders, 2, ORDERS);
+    // `Order` is free in the file of `User`, but not in the file that imports `User`.
+    assert_rename_refused(
+        rename(&mut c, &users, 1, 8, "Order"),
+        "`Order` already exists here",
+    );
     c.shutdown();
 }
 
@@ -413,11 +610,164 @@ fn quick_fixes_are_the_compilers_fix_its() {
     assert_eq!(first["title"], "replace `Usr` with `User`");
     assert_eq!(first["kind"], "quickfix");
     assert_eq!(first["diagnostics"][0]["code"], "E0205");
+    // The only fix, and still a guess: an editor must not apply it without being asked.
+    assert_eq!(first["isPreferred"], false);
     let edit = &first["edit"]["changes"][&uri][0];
     assert_eq!(edit["newText"], "User");
     assert_eq!(edit["range"]["start"], json!({"line": 3, "character": 7}));
     // Another line, or another kind of action, has none.
     assert_eq!(actions(&mut c, 4, Value::Null), json!([]));
     assert_eq!(actions(&mut c, 3, json!(["refactor"])), json!([]));
+    c.shutdown();
+}
+
+#[test]
+fn every_folder_is_its_own_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let toml = "[service]\nname = \"s\"\n[lint]\nunused-model = \"off\"\n";
+    let strict = "[service]\nname = \"s\"\n";
+    // The same names in both, and a problem in the second that no one has opened.
+    let (one, two) = (tmp.path().join("one"), tmp.path().join("two"));
+    write(&one, &[("veld.toml", toml), ("contracts/a.veld", SAME)]);
+    let broken = SAME.replace("uuid", "uid");
+    write(&two, &[("veld.toml", toml), ("contracts/a.veld", &broken)]);
+    let (a, b) = (
+        uri(&one.join("contracts/a.veld")),
+        uri(&two.join("contracts/a.veld")),
+    );
+    let mut c = Client::start_with(&[&one, &two], json!({}));
+    assert_eq!(code(&c.diagnostics(&b, not_empty)[0]), "E0205");
+
+    // An unsaved change of one project is not seen by the other.
+    c.open(&a, &SAME.replace("Same", "Other"));
+    let names = |c: &mut Client, query: &str| -> Vec<(String, String)> {
+        let found = c.request("workspace/symbol", json!({"query": query}));
+        let text = |v: &Value| v.as_str().unwrap().to_owned();
+        let found = found.as_array().unwrap().iter();
+        found
+            .map(|s| (text(&s["name"]), text(&s["location"]["uri"])))
+            .collect()
+    };
+    assert_eq!(names(&mut c, "same"), [("Same".to_owned(), b.clone())]);
+    assert_eq!(names(&mut c, "OTH"), [("Other".to_owned(), a.clone())]);
+
+    // The config of one has no say in the other.
+    fs::write(two.join("contracts/a.veld"), SAME).unwrap();
+    fs::write(two.join("veld.toml"), strict).unwrap();
+    let changed = json!({"changes": [{"uri": uri(&two.join("veld.toml")), "type": 2}]});
+    c.notify("workspace/didChangeWatchedFiles", changed);
+    assert_eq!(
+        code(&c.diagnostics(&b, |d| d.iter().any(|x| code(x) == "L0001"))[0]),
+        "L0001"
+    );
+
+    // A removed folder takes its problems with it, and brings them back.
+    let change =
+        |added: Value, removed: Value| json!({"event": {"added": added, "removed": removed}});
+    c.notify(
+        "workspace/didChangeWorkspaceFolders",
+        change(json!([]), json!([folder(&two)])),
+    );
+    assert!(c.diagnostics(&b, is_empty).is_empty());
+    assert_eq!(names(&mut c, "same"), []);
+    c.notify(
+        "workspace/didChangeWorkspaceFolders",
+        change(json!([folder(&two)]), json!([])),
+    );
+    c.diagnostics(&b, not_empty);
+    c.shutdown();
+}
+
+const SAME: &str = "/// The same in two projects.\nmodel Same {\n  id: uuid\n}\n";
+
+fn write(root: &Path, files: &[(&str, &str)]) {
+    for (path, text) in files {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+}
+
+#[test]
+fn workspace_symbols_find_members_and_put_the_nearest_first() {
+    let tmp = project();
+    let mut c = Client::start(tmp.path());
+    let users = uri(&tmp.path().join("iam/users.veld"));
+    let found = c.request("workspace/symbol", json!({"query": "user"}));
+    assert_eq!(found[0]["name"], "User");
+    assert_eq!(found[0]["location"]["uri"], users.as_str());
+    let field = c.request("workspace/symbol", json!({"query": "owner"}));
+    assert_eq!(field[0]["containerName"], "Order");
+    // Nothing of the prelude, which has no file.
+    let all = c.request("workspace/symbol", json!({"query": ""}));
+    let all = all.as_array().unwrap();
+    assert!(
+        all.iter()
+            .all(|s| s["location"]["uri"].as_str().unwrap().ends_with(".veld"))
+    );
+    assert!(all.iter().any(|s| s["name"] == "Orders"));
+    assert!(all.iter().all(|s| s["containerName"].is_null()));
+    c.shutdown();
+}
+
+#[test]
+fn unknown_requests_and_bad_parameters_have_their_own_errors() {
+    let tmp = project();
+    let mut c = Client::start(tmp.path());
+    let error = |r: lsp_server::Response| r.error.unwrap().code;
+    let unknown = c.request_raw("textDocument/documentColor", json!({}));
+    assert_eq!(error(unknown), -32601);
+    let bad = c.request_raw("textDocument/hover", json!({"position": 1}));
+    assert_eq!(error(bad), -32602);
+    // The session goes on.
+    let orders = uri(&tmp.path().join("app/orders.veld"));
+    assert!(!c.at("textDocument/hover", &orders, 3, 10).is_null());
+    c.shutdown();
+}
+
+#[test]
+fn edits_name_the_version_they_are_for_when_the_client_takes_it() {
+    let tmp = project();
+    let capabilities = json!({"workspace": {
+        "workspaceEdit": {"documentChanges": true},
+        "didChangeWatchedFiles": {"dynamicRegistration": true},
+    }});
+    let mut c = Client::start_with(&[tmp.path()], capabilities);
+    // The server asks to be told about files that change on the disk.
+    let Message::Request(asked) = c.recv() else {
+        panic!("a registration");
+    };
+    assert_eq!(asked.method, "client/registerCapability");
+    let watched = asked.params["registrations"][0]["registerOptions"].to_string();
+    assert!(watched.contains("**/*.veld"), "{watched}");
+
+    let (users, orders) = (
+        uri(&tmp.path().join("iam/users.veld")),
+        uri(&tmp.path().join("app/orders.veld")),
+    );
+    c.open(&orders, ORDERS);
+    c.change(&orders, 7, ORDERS);
+    let line = USERS
+        .lines()
+        .position(|l| l.contains("model User"))
+        .unwrap();
+    let column = USERS.lines().nth(line).unwrap().find("User").unwrap();
+    let edit = c.request(
+        "textDocument/rename",
+        json!({"textDocument": {"uri": users}, "newName": "Person",
+               "position": {"line": line, "character": column}}),
+    );
+    assert!(edit["changes"].is_null());
+    let files = edit["documentChanges"].as_array().unwrap().iter();
+    let versions: Vec<_> = files
+        .map(|f| {
+            (
+                f["textDocument"]["uri"].clone(),
+                f["textDocument"]["version"].clone(),
+            )
+        })
+        .collect();
+    let expected = [(json!(orders), json!(7)), (json!(users), Value::Null)];
+    assert_eq!(versions, expected);
     c.shutdown();
 }

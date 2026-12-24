@@ -29,10 +29,17 @@
   "activationEvents": [
     "onLanguage:veld",
     "workspaceContains:**/*.veld",
-    "workspaceContains:veld.toml",
+    "workspaceContains:**/veld.toml",
     "onCommand:veld.validate"
   ],
   "main": "./out/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Veld runs the program that `veld.path` names, which a workspace can set."
+    },
+    "virtualWorkspaces": false
+  },
   "contributes": {
     "languages": [
       {
@@ -65,7 +72,7 @@
           "type": "string",
           "default": "veld",
           "scope": "machine-overridable",
-          "description": "Path to the `veld` executable that is started as `veld lsp`. The default finds it on PATH."
+          "description": "The Veld 2 program that the language server, the commands and the tasks run: a name to find on PATH, or a path (absolute, relative to the workspace folder, or starting with `~/`). An npm installation of `@maayn/veld` works too."
         },
         "veld.trace.server": {
           "type": "string",
@@ -156,6 +163,10 @@
           "command": {
             "type": "string",
             "description": "The veld arguments to run, for example \"watch\" or \"generate --dry-run\"."
+          },
+          "cwd": {
+            "type": "string",
+            "description": "The directory to run in, relative to the workspace folder. The default is the folder itself."
           }
         }
       }
@@ -166,8 +177,12 @@
         "owner": "veld",
         "source": "veld",
         "fileLocation": [
-          "relative",
-          "${workspaceFolder}"
+          "search",
+          {
+            "include": [
+              "${workspaceFolder}"
+            ]
+          }
         ],
         "pattern": [
           {
@@ -205,7 +220,8 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "package": "vsce package",
-    "test": "npm run compile && node --test test/cli.test.js",
+    "test": "npm run compile && node --test test/cli.test.js test/launch.test.js test/lifecycle.test.js test/project.test.js test/runner.test.js",
+    "test:host": "npm run compile && node test/host/run.js",
     "lint": "tsc -p ./ --noEmit"
   },
   "dependencies": {
@@ -213,8 +229,9 @@
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
-    "@types/vscode": "^1.85.0",
-    "@vscode/vsce": "^2.24.0",
+    "@types/vscode": "~1.85.0",
+    "@vscode/test-electron": "^2.5.2",
+    "@vscode/vsce": "^4.1.1",
     "typescript": "^5.3.0"
   }
 }

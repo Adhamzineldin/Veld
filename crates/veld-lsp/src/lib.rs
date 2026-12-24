@@ -20,20 +20,28 @@ pub mod hover;
 mod hover_events;
 mod hover_platform;
 mod hover_rules;
+pub mod lints;
 pub mod nav;
 pub mod outline;
+mod places;
 #[cfg(test)]
 mod platform_tests;
+mod project_checks;
+pub mod projects;
 pub mod query;
+mod rename_guard;
 pub mod rfind;
+mod rfind_events;
 mod rfind_platform;
 #[cfg(test)]
 mod rules_tests;
 mod scan;
 mod scope;
 pub mod server;
+pub mod symbols;
 pub mod text;
 pub mod uri;
+mod uses;
 pub mod words;
 pub mod workspace;
 

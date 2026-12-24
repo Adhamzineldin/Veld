@@ -8,7 +8,8 @@ use lsp_types::SymbolKind;
 use crate::workspace::{Analysis, Workspace};
 use crate::{diag, hover, outline};
 
-const TOML: &str = "[service]\nname = \"s\"\ncontracts = \"c\"\n";
+// The contracts are small on purpose, so the lint rules about completeness are off.
+const TOML: &str = "[service]\nname = \"s\"\ncontracts = \"c\"\n[lint]\nunused-model = \"off\"\nmissing-description = \"off\"\nauth-required = \"off\"\n";
 
 const EVENTS: &str = r#"/// Published when a booking is paid.
 event Paid {

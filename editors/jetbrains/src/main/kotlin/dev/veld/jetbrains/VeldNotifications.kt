@@ -9,13 +9,20 @@ import com.intellij.openapi.project.Project
 object VeldNotifications {
     private const val GROUP = "Veld"
 
-    fun executableMissing(project: Project?, configured: String) {
-        val what = if (configured.isBlank()) "`veld` was not found on PATH" else "`$configured` does not exist"
+    fun notTrusted(project: Project) {
+        NotificationGroupManager.getInstance()
+            .getNotificationGroup(GROUP)
+            .createNotification("Veld was not started", VeldTrust.PROBLEM, NotificationType.WARNING)
+            .notify(project)
+    }
+
+    /** Says why `veld` cannot be started. [problem] is a sentence. */
+    fun cannotStart(project: Project?, problem: String) {
         NotificationGroupManager.getInstance()
             .getNotificationGroup(GROUP)
             .createNotification(
-                "Veld language server not started",
-                "$what. Install Veld or set the path to the executable.",
+                "Veld cannot be started",
+                "$problem Install Veld or set the path to the executable.",
                 NotificationType.ERROR,
             )
             .addAction(

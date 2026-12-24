@@ -1,30 +1,36 @@
 //! The server loop: initialize, document sync, requests and diagnostics publishing.
 
 use std::collections::BTreeSet;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
 use lsp_server::{Connection, Message, Notification, Request, Response};
 use lsp_types::notification::{
-    DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
-    DidSaveTextDocument, Exit, Notification as _, PublishDiagnostics,
+    DidChangeTextDocument, DidChangeWatchedFiles, DidChangeWorkspaceFolders, DidCloseTextDocument,
+    DidOpenTextDocument, DidSaveTextDocument, Exit, Notification as _, PublishDiagnostics,
 };
+use lsp_types::request::{RegisterCapability, Request as _};
 use lsp_types::{
-    CodeActionKind, CodeActionOptions, CodeActionProviderCapability, CompletionOptions,
-    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
-    DocumentSymbolResponse, GotoDefinitionResponse, Hover, HoverContents, HoverProviderCapability,
-    InitializeParams, MarkupContent, MarkupKind, OneOf, PrepareRenameResponse,
-    PublishDiagnosticsParams, RenameOptions, SemanticTokens, SemanticTokensFullOptions,
-    SemanticTokensOptions, SemanticTokensResult, SemanticTokensServerCapabilities,
-    ServerCapabilities, TextDocumentPositionParams, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextDocumentSyncOptions, Uri,
+    CodeActionKind, CodeActionOptions, CodeActionOrCommand, CodeActionProviderCapability,
+    CompletionOptions, DidChangeTextDocumentParams, DidChangeWatchedFilesParams,
+    DidChangeWatchedFilesRegistrationOptions, DidChangeWorkspaceFoldersParams,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
+    DocumentChanges, DocumentSymbolResponse, FileSystemWatcher, GlobPattern,
+    GotoDefinitionResponse, Hover, HoverContents, HoverProviderCapability, InitializeParams,
+    MarkupContent, MarkupKind, OneOf, OptionalVersionedTextDocumentIdentifier,
+    PrepareRenameResponse, PublishDiagnosticsParams, Registration, RegistrationParams,
+    RenameOptions, SemanticTokens, SemanticTokensFullOptions, SemanticTokensOptions,
+    SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, TextDocumentEdit,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, Uri, WorkspaceEdit, WorkspaceFolder,
+    WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities, WorkspaceSymbolParams,
 };
 use serde::de::DeserializeOwned;
 use veld_compiler::FileId;
 
+use crate::projects::Projects;
 use crate::uri::uri_to_path;
-use crate::workspace::{Analysis, Workspace};
-use crate::{actions, complete, diag, hover, nav, outline};
+use crate::workspace::Analysis;
+use crate::{actions, complete, hover, nav, outline, symbols};
 
 /// Errors that end the server.
 #[derive(Debug, thiserror::Error)]
@@ -38,6 +44,7 @@ pub enum ServerError {
 }
 
 const INVALID_PARAMS: i32 = -32602;
+const METHOD_NOT_FOUND: i32 = -32601;
 const REQUEST_FAILED: i32 = -32803;
 
 /// What this server offers.
@@ -77,6 +84,14 @@ pub fn capabilities() -> ServerCapabilities {
                 work_done_progress_options: lsp_types::WorkDoneProgressOptions::default(),
             },
         )),
+        workspace_symbol_provider: Some(OneOf::Left(true)),
+        workspace: Some(WorkspaceServerCapabilities {
+            workspace_folders: Some(WorkspaceFoldersServerCapabilities {
+                supported: Some(true),
+                change_notifications: Some(OneOf::Left(true)),
+            }),
+            file_operations: None,
+        }),
         ..ServerCapabilities::default()
     }
 }
@@ -105,43 +120,84 @@ pub fn serve(connection: &Connection) -> Result<(), ServerError> {
         "serverInfo": {"name": "veld", "version": env!("CARGO_PKG_VERSION")},
     });
     connection.initialize_finish(id, result)?;
-    let mut server = Server::new(connection, workspace_root(&init));
+    let mut server = Server::new(connection, &init);
+    server.watch_files(&init);
     server.run()
 }
 
 #[allow(deprecated)]
-fn workspace_root(init: &InitializeParams) -> Option<PathBuf> {
-    let folder = init
-        .workspace_folders
-        .as_ref()
-        .and_then(|f| f.first())
-        .and_then(|f| uri_to_path(&f.uri));
-    folder.or_else(|| init.root_uri.as_ref().and_then(uri_to_path))
+fn folders(init: &InitializeParams) -> Vec<PathBuf> {
+    match init.workspace_folders.as_deref() {
+        Some(folders) if !folders.is_empty() => paths(folders),
+        _ => init.root_uri.iter().filter_map(uri_to_path).collect(),
+    }
+}
+
+fn paths(folders: &[WorkspaceFolder]) -> Vec<PathBuf> {
+    folders.iter().filter_map(|f| uri_to_path(&f.uri)).collect()
 }
 
 struct Server<'c> {
     conn: &'c Connection,
-    ws: Workspace,
-    analysis: Option<Analysis>,
-    dirty: bool,
+    projects: Projects,
     pending_publish: bool,
     published: BTreeSet<Uri>,
+    /// The client takes edits that name the version of the text they are for.
+    versioned_edits: bool,
 }
 
 impl<'c> Server<'c> {
-    fn new(conn: &'c Connection, root: Option<PathBuf>) -> Self {
+    fn new(conn: &'c Connection, init: &InitializeParams) -> Self {
+        let workspace = init.capabilities.workspace.as_ref();
+        let edits = workspace.and_then(|w| w.workspace_edit.as_ref());
         Self {
             conn,
-            ws: Workspace::new(root),
-            analysis: None,
-            dirty: true,
+            projects: Projects::new(folders(init)),
             pending_publish: false,
             published: BTreeSet::new(),
+            versioned_edits: edits.and_then(|e| e.document_changes) == Some(true),
         }
+    }
+
+    /// Asks the client to report changes on the disk of what a project is made of: contracts,
+    /// `veld.toml`, message catalogs and the lock of the installed packages.
+    fn watch_files(&self, init: &InitializeParams) {
+        let workspace = init.capabilities.workspace.as_ref();
+        let watched = workspace.and_then(|w| w.did_change_watched_files.as_ref());
+        if watched.and_then(|w| w.dynamic_registration) != Some(true) {
+            return;
+        }
+        let watcher = |glob: &str| FileSystemWatcher {
+            glob_pattern: GlobPattern::String(glob.to_owned()),
+            kind: None,
+        };
+        let options = DidChangeWatchedFilesRegistrationOptions {
+            watchers: ["**/*.veld", "**/*.toml", "**/veld.lock"]
+                .map(watcher)
+                .into(),
+        };
+        let registration = Registration {
+            id: "veld-files".to_owned(),
+            method: DidChangeWatchedFiles::METHOD.to_owned(),
+            register_options: serde_json::to_value(options).ok(),
+        };
+        let _ = self.conn.sender.send(Message::Request(Request::new(
+            "veld-files".to_owned().into(),
+            RegisterCapability::METHOD.to_owned(),
+            RegistrationParams {
+                registrations: vec![registration],
+            },
+        )));
     }
 
     fn run(&mut self) -> Result<(), ServerError> {
         loop {
+            // First without waiting: the problems of a project show before a file is opened.
+            self.refresh();
+            if self.pending_publish {
+                self.pending_publish = false;
+                self.publish();
+            }
             let Ok(first) = self.conn.receiver.recv() else {
                 return Err(ServerError::Disconnected);
             };
@@ -151,11 +207,6 @@ impl<'c> Server<'c> {
                     return Ok(());
                 }
                 next = self.conn.receiver.try_recv().ok();
-            }
-            self.refresh();
-            if self.pending_publish {
-                self.pending_publish = false;
-                self.publish();
             }
         }
     }
@@ -182,24 +233,12 @@ impl<'c> Server<'c> {
 
     // ---- analysis -------------------------------------------------------------------
 
-    /// Re-analyses the workspace when something changed. A panic inside the compiler must not
-    /// take the editor session down: the previous analysis stays in place.
     fn refresh(&mut self) {
-        if !self.dirty && self.analysis.is_some() {
-            return;
-        }
-        self.dirty = false;
-        let prev = self.analysis.as_ref().map(|a| a.sigs.clone());
-        let ws = &self.ws;
-        if let Ok(a) = catch_unwind(AssertUnwindSafe(|| ws.analyze(prev.as_ref()))) {
-            self.analysis = Some(a);
-            self.pending_publish = true;
-        }
+        self.pending_publish |= self.projects.refresh();
     }
 
     fn publish(&mut self) {
-        let Some(a) = &self.analysis else { return };
-        let mut all = diag::all(a);
+        let mut all = self.projects.diagnostics();
         let stale: Vec<Uri> = self
             .published
             .iter()
@@ -229,7 +268,7 @@ impl<'c> Server<'c> {
     }
 
     fn ws_has_open(&self, uri: &Uri) -> bool {
-        uri_to_path(uri).is_some_and(|p| self.ws.buffer_text(&p).is_some())
+        uri_to_path(uri).is_some_and(|p| self.projects.version(&p).is_some())
     }
 
     fn notify(&self, method: &str, params: impl serde::Serialize) {
@@ -250,8 +289,8 @@ impl<'c> Server<'c> {
                 if let Some(p) = parse::<DidOpenTextDocumentParams>(n.params)
                     && let Some(path) = uri_to_path(&p.text_document.uri)
                 {
-                    self.ws.open(&path, p.text_document.text);
-                    self.dirty = true;
+                    let doc = p.text_document;
+                    self.projects.open(&path, doc.version, doc.text);
                 }
             }
             DidChangeTextDocument::METHOD => {
@@ -259,21 +298,41 @@ impl<'c> Server<'c> {
                     && let Some(path) = uri_to_path(&p.text_document.uri)
                     && let Some(change) = p.content_changes.into_iter().last()
                 {
-                    self.ws.open(&path, change.text);
-                    self.dirty = true;
+                    let version = p.text_document.version;
+                    self.projects.open(&path, version, change.text);
                 }
             }
             DidCloseTextDocument::METHOD => {
                 if let Some(p) = parse::<DidCloseTextDocumentParams>(n.params)
                     && let Some(path) = uri_to_path(&p.text_document.uri)
                 {
-                    self.ws.close(&path);
-                    self.dirty = true;
+                    self.projects.close(&path);
                 }
             }
-            DidSaveTextDocument::METHOD | DidChangeWatchedFiles::METHOD => self.dirty = true,
+            DidSaveTextDocument::METHOD => {
+                if let Some(p) = parse::<DidSaveTextDocumentParams>(n.params) {
+                    self.disk_changed(&[p.text_document.uri]);
+                }
+            }
+            DidChangeWatchedFiles::METHOD => {
+                if let Some(p) = parse::<DidChangeWatchedFilesParams>(n.params) {
+                    let uris: Vec<Uri> = p.changes.into_iter().map(|c| c.uri).collect();
+                    self.disk_changed(&uris);
+                }
+            }
+            DidChangeWorkspaceFolders::METHOD => {
+                if let Some(p) = parse::<DidChangeWorkspaceFoldersParams>(n.params) {
+                    let (added, removed) = (paths(&p.event.added), paths(&p.event.removed));
+                    self.projects.change_folders(added, &removed);
+                }
+            }
             _ => {}
         }
+    }
+
+    fn disk_changed(&mut self, uris: &[Uri]) {
+        let paths: Vec<PathBuf> = uris.iter().filter_map(uri_to_path).collect();
+        self.projects.disk_changed(&paths);
     }
 
     // ---- requests -----------------------------------------------------------------------
@@ -292,7 +351,8 @@ impl<'c> Server<'c> {
             "textDocument/prepareRename" => self.with_position(req, Self::prepare_rename),
             "textDocument/rename" => self.rename(req),
             "textDocument/codeAction" => self.code_actions(req),
-            other => Err((REQUEST_FAILED, format!("unsupported request `{other}`"))),
+            "workspace/symbol" => self.workspace_symbols(req),
+            other => Err((METHOD_NOT_FOUND, format!("unsupported request `{other}`"))),
         };
         let response = match reply {
             Ok(value) => Response::new_ok(id, value),
@@ -303,9 +363,7 @@ impl<'c> Server<'c> {
 
     /// The analysis and the file a URI names.
     fn locate(&self, uri: &Uri) -> Option<(&Analysis, FileId)> {
-        let a = self.analysis.as_ref()?;
-        let file = a.file_for(&uri_to_path(uri)?)?;
-        Some((a, file))
+        self.projects.locate(&uri_to_path(uri)?)
     }
 
     fn with_position(
@@ -360,17 +418,12 @@ impl<'c> Server<'c> {
     fn references(&self, req: Request) -> Reply {
         let p: lsp_types::ReferenceParams = params(req.params)?;
         let uri = &p.text_document_position.text_document.uri;
-        let Some((a, file)) = self.locate(uri) else {
-            return Ok(serde_json::Value::Null);
-        };
-        let pos = p.text_document_position.position;
-        let offset = a.lines(file).map_or(0, |l| l.offset(pos));
-        json(nav::references(
-            a,
-            file,
-            to_u32(offset),
-            p.context.include_declaration,
-        ))
+        let at = p.text_document_position.position;
+        let found = uri_to_path(uri).and_then(|path| {
+            let with_def = p.context.include_declaration;
+            self.projects.references(&path, at, with_def)
+        });
+        json(found)
     }
 
     fn code_actions(&self, req: Request) -> Reply {
@@ -387,7 +440,42 @@ impl<'c> Server<'c> {
         if !wanted {
             return json(Vec::<lsp_types::CodeActionOrCommand>::new());
         }
-        json(actions::quick_fixes(a, file, p.range))
+        let mut actions = actions::quick_fixes(a, file, p.range);
+        for action in &mut actions {
+            if let CodeActionOrCommand::CodeAction(c) = action {
+                c.edit = c.edit.take().map(|e| self.for_client(e));
+            }
+        }
+        json(actions)
+    }
+
+    /// Names the version of each open file in an edit, for a client that takes it: the editor
+    /// then refuses an edit for a text that has changed since.
+    fn for_client(&self, edit: WorkspaceEdit) -> WorkspaceEdit {
+        let changes = match edit.changes {
+            Some(changes) if self.versioned_edits => changes,
+            changes => return WorkspaceEdit { changes, ..edit },
+        };
+        let mut files: Vec<TextDocumentEdit> = changes
+            .into_iter()
+            .map(|(uri, edits)| TextDocumentEdit {
+                text_document: OptionalVersionedTextDocumentIdentifier {
+                    version: uri_to_path(&uri).and_then(|p| self.projects.version(&p)),
+                    uri,
+                },
+                edits: edits.into_iter().map(OneOf::Left).collect(),
+            })
+            .collect();
+        files.sort_by(|a, b| a.text_document.uri.cmp(&b.text_document.uri));
+        WorkspaceEdit {
+            document_changes: Some(DocumentChanges::Edits(files)),
+            ..WorkspaceEdit::default()
+        }
+    }
+
+    fn workspace_symbols(&self, req: Request) -> Reply {
+        let p: WorkspaceSymbolParams = params(req.params)?;
+        json(symbols::find(&self.projects, &p.query))
     }
 
     fn completion(&self, a: &Analysis, file: FileId, offset: usize) -> Reply {
@@ -433,7 +521,7 @@ impl<'c> Server<'c> {
             .lines(file)
             .map_or(0, |l| l.offset(p.text_document_position.position));
         match nav::rename(a, file, to_u32(offset), &p.new_name) {
-            Ok(edit) => json(edit),
+            Ok(edit) => json(self.for_client(edit)),
             Err(e) => Err((REQUEST_FAILED, e.to_string())),
         }
     }

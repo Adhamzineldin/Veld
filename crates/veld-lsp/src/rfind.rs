@@ -9,6 +9,7 @@ use veld_compiler::index::{Index, IndexedFile};
 use veld_compiler::syntax::ast::{self, CallArg, DeclKind, ExprKind, ValueKind};
 use veld_compiler::{FileId, Span};
 
+use crate::rfind_events::policy_named;
 use crate::scope::{
     self, Lambda, Local, LocalKind, Phase, Scope, Ty, Val, endpoint_scope, only_enum_with,
     policy_scope, resolve_type, rule_scope, type_of, visible_in,
@@ -88,8 +89,18 @@ pub enum What {
     },
     /// The name of a flag, inside the quotes of `flag("name")` or `given flag "name"`.
     Flag(String),
-    /// A service named in a step of a saga or an `expect`: a position in `Index::services`.
+    /// A service named in a step of a saga, an `expect` or a call: a position in
+    /// `Index::services`.
     Service(usize),
+    /// A channel: `index` is its position among the declarations of `file`.
+    Channel {
+        file: FileId,
+        index: usize,
+    },
+    /// The handler of an event: `service` is the one that subscribes.
+    Handler {
+        service: usize,
+    },
 }
 
 /// One word, what it denotes and where that is defined.
@@ -98,28 +109,6 @@ pub struct Found {
     pub what: What,
     pub span: Span,
     pub def: Option<Span>,
-}
-
-/// The policy a name stands for: in this file, else in this package, else anywhere.
-#[must_use]
-pub fn policy_named(ix: &Index, file: FileId, name: &str) -> Option<(FileId, usize)> {
-    let find_in = |f: &IndexedFile| {
-        f.ast
-            .policies
-            .iter()
-            .position(|p| p.name.name == name)
-            .map(|i| (f.id, i))
-    };
-    let pkg = ix.file(file).map(|f| f.package.clone())?;
-    ix.file(file)
-        .and_then(find_in)
-        .or_else(|| {
-            ix.files
-                .iter()
-                .filter(|f| f.package == pkg)
-                .find_map(find_in)
-        })
-        .or_else(|| ix.files.iter().find_map(find_in))
 }
 
 /// The endpoint an example calls: `(service, endpoint)`, both positions in the index.
@@ -153,7 +142,11 @@ pub fn find(a: &Analysis, file: FileId, offset: u32) -> Option<Found> {
 /// Every word of a file. With `only`, the items that do not cover that offset are skipped.
 #[must_use]
 pub fn collect(a: &Analysis, file: FileId, only: Option<u32>) -> Vec<Found> {
-    let ix = &a.index;
+    collect_in(&a.index, file, only)
+}
+
+/// [`collect`] on an index alone: a rename checks its result before there is an analysis of it.
+pub(crate) fn collect_in(ix: &Index, file: FileId, only: Option<u32>) -> Vec<Found> {
     let Some(f) = ix.file(file) else {
         return Vec::new();
     };
@@ -185,6 +178,15 @@ impl Collector<'_> {
         self.out.push(Found { what, span, def });
     }
 
+    /// The field `name` of a value of type `ty`, when the source declares it.
+    pub(crate) fn member_use(&mut self, ty: &Ty, name: &ast::Ident) {
+        if let Some(m) = scope::member(self.ix, ty, &name.name)
+            && let Some((owner, index)) = m.origin
+        {
+            self.push(What::Member { owner, index }, name.span, m.span);
+        }
+    }
+
     /// The word that starts at byte `start`, as a keyword.
     pub(crate) fn kw(&mut self, start: u32, word: &str) {
         if let Some(w) = words::word(word) {
@@ -198,6 +200,7 @@ impl Collector<'_> {
     }
 
     fn run(&mut self, f: &IndexedFile) {
+        self.imports(f);
         for (ai, d) in f.ast.decls.iter().enumerate() {
             if !self.live(d.span) {
                 continue;
@@ -217,11 +220,13 @@ impl Collector<'_> {
                     self.fields(e, &m.fields);
                 }
                 (DeclKind::Event(m), Some(e)) => {
+                    self.event_fields(&m.fields);
                     self.rules(e, &m.rules);
                     self.fields(e, &m.fields);
                 }
                 (DeclKind::Enum(en), Some(e)) => self.machine(e, en),
                 (DeclKind::Service(s), _) => self.service(ai, s),
+                (DeclKind::Channel(c), _) => self.channel(ai, c),
                 _ => {}
             }
         }
@@ -312,6 +317,7 @@ impl Collector<'_> {
         else {
             return;
         };
+        self.messaging(si, sd);
         for (ei, ep) in sd.endpoints.iter().enumerate() {
             if let Some(block) = ep.block.as_ref().filter(|b| self.live(b.span)) {
                 self.block(si, ei, block);
@@ -373,10 +379,8 @@ impl Collector<'_> {
         for pf in o.payload.iter().flatten() {
             let m = err.and_then(|d| scope::member(self.ix, &Ty::Decl(d), &pf.name.name));
             let hint = m.as_ref().map(|m| m.val.ty.clone());
-            if let Some(m) = m
-                && let Some((owner, index)) = m.origin
-            {
-                self.push(What::Member { owner, index }, pf.name.span, m.span);
+            if let Some(d) = err {
+                self.member_use(&Ty::Decl(d), &pf.name);
             }
             self.expr(&scope, &pf.value, hint.as_ref());
         }
@@ -457,20 +461,8 @@ impl Collector<'_> {
     fn allow(&mut self, at: (usize, usize, usize), a: &ast::AllowStmt) {
         self.kw(a.span.start, "allow");
         let policy = policy_named(self.ix, self.file, &a.policy.name);
-        if let Some((pf, pi)) = policy {
-            let def = self
-                .ix
-                .file(pf)
-                .and_then(|f| f.ast.policies.get(pi))
-                .map(|p| p.name.span);
-            self.push(
-                What::Policy {
-                    file: pf,
-                    index: pi,
-                },
-                a.policy.span,
-                def,
-            );
+        if let Some(at) = policy {
+            self.policy_use(at, a.policy.span);
         }
         let scope = endpoint_scope(self.ix, at.0, at.1, Phase::Require);
         for (i, arg) in a.args.iter().enumerate() {
@@ -561,6 +553,7 @@ impl Collector<'_> {
         }
         if let Some(p) = &x.principal {
             self.kw(p.span.start, "as");
+            self.example_caller(&p.value, &scope);
         }
         if let Some(at) = &x.at {
             self.kw(at.span.start, "at");
@@ -574,9 +567,11 @@ impl Collector<'_> {
 
     fn call(&mut self, call: &ast::ExampleCall, target: Option<(usize, usize)>, scope: &Scope) {
         if let Some((si, ei)) = target {
-            let def = crate::query::service_ast(self.ix, si)
-                .and_then(|s| s.endpoints.get(ei))
-                .map(|e| e.name.span);
+            let sd = crate::query::service_ast(self.ix, si);
+            if let (Some(name), Some(sd)) = (&call.service, sd) {
+                self.push(What::Service(si), name.span, Some(sd.name.span));
+            }
+            let def = sd.and_then(|s| s.endpoints.get(ei)).map(|e| e.name.span);
             self.push(
                 What::Endpoint {
                     service: si,
@@ -611,8 +606,15 @@ impl Collector<'_> {
             }
             self.value(&arg.value, &ty, scope);
         }
-        if let Some(e) = &call.outcome.error {
-            self.type_expr(e);
+        if let Some(v) = &call.returns {
+            let ty = self.success_of(target);
+            self.value(v, &ty, scope);
+        }
+        self.outcome(&call.outcome, target, scope);
+        if let Some(key) = &call.key
+            && let ast::KeyStoreLine::Stored(o) = &key.store
+        {
+            self.outcome(o, target, scope);
         }
     }
 
@@ -674,7 +676,7 @@ impl Collector<'_> {
         self.walk(scope, &mut Vec::new(), e, hint);
     }
 
-    fn variant(&mut self, decl: usize, id: &ast::Ident) {
+    pub(crate) fn variant(&mut self, decl: usize, id: &ast::Ident) {
         let Some(entry) = self.ix.decls.get(decl) else {
             return;
         };
@@ -704,7 +706,9 @@ impl Collector<'_> {
     fn field(&mut self, ty: &Ty, name: &ast::Ident) {
         if let Some(m) = scope::member(self.ix, ty, &name.name) {
             match m.origin {
-                Some((owner, index)) => self.push(What::Member { owner, index }, name.span, m.span),
+                Some((owner, index)) => {
+                    self.push(What::Member { owner, index }, name.span, m.span);
+                }
                 None => self.push(What::PageMember(name.name.clone()), name.span, None),
             }
         }

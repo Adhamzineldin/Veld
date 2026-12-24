@@ -20,6 +20,118 @@ fn alternation(list: &[String]) -> String {
     format!("\\b({})\\b", list.join("|"))
 }
 
+/// Words that start a statement of rules, events, sagas and examples. They are names everywhere
+/// else (`key: string`, `enum Word { step }`), so each needs an operand after it on its line.
+const STATEMENTS: [&str; 27] = [
+    "fact",
+    "require",
+    "ensure",
+    "transition",
+    "flow",
+    "final",
+    "allow",
+    "permit",
+    "forbid",
+    "policy",
+    "principal",
+    "event",
+    "channel",
+    "example",
+    "given",
+    "expect",
+    "returns",
+    "ifMatch",
+    "carries",
+    "key",
+    "publishes",
+    "subscribes",
+    "on",
+    "saga",
+    "step",
+    "timeout",
+    "message",
+];
+
+/// Words between the parts of a statement.
+const CLAUSES: [&str; 7] = [
+    "when",
+    "else",
+    "emits",
+    "after",
+    "since",
+    "compensate",
+    "message",
+];
+
+/// Words of the outcomes that an `expect` names.
+const OUTCOMES: [&str; 8] = [
+    "not",
+    "emitted",
+    "called",
+    "once",
+    "rejected",
+    "compensated",
+    "stuck",
+    "timeout",
+];
+
+/// Words after `given`, before the `=`.
+const SETUPS: [&str; 5] = ["event", "flag", "step", "undo", "key"];
+
+/// Words that are a whole value: `= absent`, `-> ok`.
+const VALUES: [&str; 3] = ["absent", "unavailable", "ok"];
+
+/// Functions of expressions.
+const FUNCTIONS: [&str; 5] = ["has", "old", "any", "all", "flag"];
+
+/// The patterns of the contextual words. The language server colours the same words by what they
+/// mean; this is what is seen before it has started.
+fn contextual_words() -> Value {
+    let any = |words: &[&str]| words.join("|");
+    let keyword = |pattern: String| {
+        json!({
+            "match": pattern,
+            "captures": {"1": {"name": "keyword.control.rule.veld"}}
+        })
+    };
+    json!([
+        {
+            "match": "^\\s*(rule)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*:)",
+            "captures": {
+                "1": {"name": "keyword.control.rule.veld"},
+                "2": {"name": "entity.name.function.rule.veld"}
+            }
+        },
+        // An outcome is a word on the line of its `expect`.
+        {
+            "begin": "^\\s*(expect)(?=\\s+[A-Za-z_])",
+            "end": "$",
+            "beginCaptures": {"1": {"name": "keyword.control.rule.veld"}},
+            "patterns": [
+                {
+                    "name": "keyword.control.rule.veld",
+                    "match": format!("(?<=\\s)({})(?=\\s|$)", any(&OUTCOMES))
+                },
+                {"include": "$self"}
+            ]
+        },
+        {
+            "match": format!("^\\s*(given)\\s+(?:({})\\b(?=\\s+[A-Za-z_\"]))?", any(&SETUPS)),
+            "captures": {
+                "1": {"name": "keyword.control.rule.veld"},
+                "2": {"name": "keyword.control.rule.veld"}
+            }
+        },
+        keyword(format!("(?:^|(?<=\\{{))\\s*({})(?=\\s+[A-Za-z_\"0-9!\\(])", any(&STATEMENTS))),
+        keyword(format!("(?<=[\\s\\)}}])({})(?=\\s+[A-Za-z_\"0-9!\\(])", any(&CLAUSES))),
+        keyword(format!("(?<=[=>] )({})\\b(?=\\s*(?:$|//|\\}}))", any(&VALUES))),
+        // `given flag "f" off`, `key "k" running`, `key "k" stored NotFound`
+        keyword("(?<=\" )(on|off|running|stored)\\b(?!\\()".to_owned()),
+        {"name": "variable.language.veld", "match": "(?<=[<>=+-] |\\()now\\b(?!\\??\\s*:)"},
+        {"name": "variable.language.veld", "match": "(?<![.\\w])result(?=\\.)"}
+    ])
+}
+
 /// Names of the `error X ...` declarations in the prelude source.
 fn prelude_errors(spec: &Value) -> Vec<String> {
     spec["prelude"]
@@ -72,6 +184,7 @@ pub fn tm_language(language_json: &str) -> Result<String> {
             {"include": "#comments"},
             {"include": "#strings"},
             {"include": "#annotations"},
+            {"include": "#statements"},
             {"include": "#declarations"},
             {"include": "#use"},
             {"include": "#arrow"},
@@ -130,20 +243,10 @@ pub fn tm_language(language_json: &str) -> Result<String> {
                 }
             },
             "arrow": {"name": "keyword.operator.arrow.veld", "match": "->|\\|"},
+            "statements": {"patterns": contextual_words()},
             "rules": {"patterns": [
-                {
-                    "match": "^\\s*(rule)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*:)",
-                    "captures": {
-                        "1": {"name": "keyword.control.rule.veld"},
-                        "2": {"name": "entity.name.function.rule.veld"}
-                    }
-                },
-                {
-                    "match": "^\\s*(message)(?=\\s+\")",
-                    "captures": {"1": {"name": "keyword.control.rule.veld"}}
-                },
                 {"name": "keyword.operator.word.veld", "match": format!("(?<=\\s)({})(?=\\s)", word_operators.join("|"))},
-                {"name": "support.function.builtin.veld", "match": "\\b(has)(?=\\()"},
+                {"name": "support.function.builtin.veld", "match": format!("(?<![.\\w@])({})(?=\\()", FUNCTIONS.join("|"))},
                 {"name": "keyword.operator.logical.veld", "match": "&&|\\|\\||==|!=|<=|>=|=>"}
             ]},
             "methods": {
@@ -210,6 +313,28 @@ mod tests {
             .as_str()
             .unwrap();
         assert!(types.contains("NotFound"), "{types}");
+    }
+
+    /// A word that the language gains must be given a colour here too.
+    #[test]
+    fn every_contextual_word_has_a_pattern() {
+        let g = grammar();
+        let patterns = [
+            &g["repository"]["statements"],
+            &g["repository"]["rules"],
+            &g["repository"]["keywords"],
+            &g["repository"]["methods"],
+        ];
+        let text: String = patterns.iter().map(|p| p.to_string()).collect();
+        let named: Vec<&str> = text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .collect();
+        let spec = serde_json::to_value(veld_compiler::language::spec()).unwrap();
+        for list in ["contextual", "rule_words", "event_words", "saga_words"] {
+            for word in words(&spec, list) {
+                assert!(named.contains(&word.as_str()), "`{word}` of {list}");
+            }
+        }
     }
 
     #[test]

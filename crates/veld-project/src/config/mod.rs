@@ -22,7 +22,7 @@ use veld_ir::PackageKind;
 pub use discover::{load, load_virtual, load_with};
 pub use error::{ConfigError, Warning};
 pub use members::{any_matches, expand, expand_members};
-pub use paths::{CONFIG_FILE, find_config};
+pub use paths::{CONFIG_FILE, find_config, normalize};
 pub use raw::{FileConfig, OneOrMany, Role};
 pub use resolve::resolve;
 pub use select::{Affected, SelectBy, Selection, affected, dependents, select, selection_of};

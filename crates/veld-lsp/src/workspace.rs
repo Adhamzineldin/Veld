@@ -10,9 +10,12 @@ use veld_compiler::index::{self, Index};
 use veld_compiler::{CompileInput, FileId, PackageInput, SourceFile};
 use veld_ir::PackageKind;
 use veld_project::config::{self, Project};
+use veld_project::packages::PackagesError;
+use veld_tools::lint::{LintConfig, UnknownRule};
 
+use crate::project_checks;
 use crate::text::LineIndex;
-use crate::uri::{path_key, path_to_uri};
+use crate::uri::{dir_key, path_key, path_to_uri};
 
 /// Name of the package that holds `.veld` files that belong to no configured package.
 pub const AD_HOC_PACKAGE: &str = "_adhoc";
@@ -31,6 +34,8 @@ struct Buffer {
 #[derive(Debug, Default)]
 pub struct Workspace {
     pub root: Option<PathBuf>,
+    /// Directories whose contracts are part of other projects, by their keys.
+    taken: Vec<String>,
     buffers: BTreeMap<String, Buffer>,
 }
 
@@ -135,7 +140,13 @@ pub struct Analysis {
     pub index: Index,
     /// Indexed by `FileId.0`.
     pub files: Vec<FileMeta>,
-    by_key: BTreeMap<String, FileId>,
+    /// The files by the key of their path. Packages that read one directory have a copy each.
+    by_key: BTreeMap<String, Vec<FileId>>,
+    /// The files that another package, or another project of the window, has as well.
+    shared: BTreeSet<FileId>,
+    /// The files that a project of the window may have as well, whose config has a mistake, and
+    /// that config.
+    unsure: BTreeMap<FileId, String>,
     pub sigs: Sigs,
     /// True when `sigs` come from an earlier, successful compilation.
     pub sigs_stale: bool,
@@ -145,9 +156,81 @@ pub struct Analysis {
     /// The packages each service package consumes (`consumes` of `veld.toml`): the services a
     /// saga may call.
     pub consumes: BTreeMap<String, Vec<String>>,
+    /// The directory of message catalogs of each service package. Their keys spell the names of
+    /// declarations, services, endpoints and policies (`spec/platform.md` section 22).
+    pub catalogs: BTreeMap<String, PathBuf>,
+    /// The `[lint]` levels, or the rule in them that does not exist. `None` without a project:
+    /// loose files are not linted, as `veld check` needs a `veld.toml`.
+    pub lint: Option<Result<LintConfig, UnknownRule>>,
+    /// What was compiled, kept so that a rename can be tried before it is offered.
+    input: CompileInput,
+    prefixes: BTreeMap<String, String>,
 }
 
 impl Analysis {
+    /// The index of this project with some files replaced: `texts` holds the new text by file.
+    /// Nothing is written and nothing else of the analysis changes.
+    #[must_use]
+    pub fn index_with(&self, texts: &BTreeMap<FileId, String>) -> Index {
+        let mut input = self.input.clone();
+        for (id, text) in texts {
+            let Some(f) = self.index.file(*id) else {
+                continue;
+            };
+            let packages = input.packages.iter_mut().filter(|p| p.name == f.package);
+            let mut files = packages.flat_map(|p| &mut p.files);
+            if let Some(source) = files.find(|s| s.path == f.rel_path) {
+                source.text.clone_from(text);
+            }
+        }
+        index::index_prefixed(&input, &self.prefixes)
+    }
+
+    /// True when there is a `veld.toml` that could not be loaded.
+    #[must_use]
+    pub fn has_broken_config(&self) -> bool {
+        self.config_path.is_some() && self.lint.is_none()
+    }
+
+    /// True when `veld check` would stop with an error of the compiler.
+    #[must_use]
+    pub fn has_errors(&self) -> bool {
+        let mut found = self.index.diagnostics.iter();
+        found.any(veld_compiler::Diagnostic::is_error)
+    }
+
+    /// Adds what [`project_checks`] finds. Catalogs become files with a place, so that their
+    /// problems are shown in them, but they are not contracts: no request finds one by its path.
+    fn check_project(&mut self, project: &Project) {
+        let checked = match project_checks::run(project, &self.input, &self.prefixes) {
+            Ok(Some(checked)) => checked,
+            Ok(None) => return,
+            Err(message) => {
+                self.config_error.get_or_insert(message);
+                return;
+            }
+        };
+        let sources = checked.output.sources;
+        let catalogs = (self.files.len()..).map_while(|i| {
+            let id = FileId(u32::try_from(i).ok()?);
+            Some((checked.paths.get(sources.path(id)?)?, sources.text(id)?))
+        });
+        let catalogs: Vec<FileMeta> = catalogs
+            .map(|(path, text)| FileMeta {
+                uri: path_to_uri(path),
+                path: Some(path.clone()),
+                lines: LineIndex::new(text),
+            })
+            .collect();
+        self.files.extend(catalogs);
+        for d in checked.output.diagnostics {
+            if !self.index.diagnostics.contains(&d) {
+                self.index.diagnostics.push(d);
+            }
+        }
+        self.index.sources = sources;
+    }
+
     #[must_use]
     pub fn meta(&self, id: FileId) -> Option<&FileMeta> {
         self.files.get(id.0 as usize)
@@ -155,7 +238,46 @@ impl Analysis {
 
     #[must_use]
     pub fn file_for(&self, path: &Path) -> Option<FileId> {
-        self.by_key.get(&path_key(path)).copied()
+        self.by_key.get(&path_key(path))?.last().copied()
+    }
+
+    /// The keys (`path_key`) of the files that have a path.
+    pub fn file_keys(&self) -> impl Iterator<Item = &String> {
+        self.by_key.keys()
+    }
+
+    /// Keeps which of the files are in several packages, or in several projects: `keys`.
+    pub fn mark_shared(&mut self, keys: &BTreeSet<String>) {
+        let files = self.by_key.iter();
+        let shared = files.filter(|(key, ids)| ids.len() > 1 || keys.contains(*key));
+        self.shared = shared.flat_map(|(_, ids)| ids).copied().collect();
+    }
+
+    /// Keeps for each file, by its key, the config with a mistake whose project may read it.
+    pub fn mark_unsure(&mut self, config_of: impl Fn(&str) -> Option<String>) {
+        let files = self.by_key.iter();
+        let unsure = files.filter_map(|(key, ids)| Some((config_of(key)?, ids)));
+        self.unsure = unsure
+            .flat_map(|(config, ids)| ids.iter().map(move |id| (*id, config.clone())))
+            .collect();
+    }
+
+    /// The config that has to be mended before it is known who reads this file.
+    #[must_use]
+    pub fn unsure(&self, id: FileId) -> Option<&str> {
+        self.unsure.get(&id).map(String::as_str)
+    }
+
+    /// The copies of a file that is in several packages or projects. None of any other file.
+    pub fn shared_copies(&self, path: &Path) -> impl Iterator<Item = FileId> {
+        let copies = self.by_key.get(&path_key(path)).into_iter().flatten();
+        copies.copied().filter(|id| self.is_shared(*id))
+    }
+
+    /// Whether another package, or another project of the window, has this file as well.
+    #[must_use]
+    pub fn is_shared(&self, id: FileId) -> bool {
+        self.shared.contains(&id)
     }
 
     #[must_use]
@@ -174,8 +296,15 @@ impl Workspace {
     pub fn new(root: Option<PathBuf>) -> Self {
         Self {
             root,
+            taken: Vec::new(),
             buffers: BTreeMap::new(),
         }
+    }
+
+    /// Leaves the contracts of `taken` to their own projects when it looks for loose files.
+    #[must_use]
+    pub fn without(self, taken: Vec<String>) -> Self {
+        Self { taken, ..self }
     }
 
     pub fn open(&mut self, path: &Path, text: String) {
@@ -200,7 +329,7 @@ impl Workspace {
     /// Analyses the project. `prev` supplies signatures when this compilation has errors.
     #[must_use]
     pub fn analyze(&self, prev: Option<&Sigs>) -> Analysis {
-        let (project, config_path, config_error) = self.load_project();
+        let (project, config_path, mut config_error) = self.load_project();
         let mut builder = InputBuilder::default();
         match &project {
             Some(p) => self.add_project_files(p, &mut builder),
@@ -213,41 +342,45 @@ impl Workspace {
                 builder.add_ad_hoc(&b.path, self.root.as_deref(), b.text.clone());
             }
         }
-        let (input, paths) = builder.finish(project.as_ref());
+        let (mut input, paths) = builder.finish(project.as_ref());
+        match project.as_ref().map(installed_packages) {
+            Some(Ok(packages)) => input.packages.extend(packages),
+            Some(Err(e)) => config_error = Some(e.to_string()),
+            None => {}
+        }
         let prefixes = project.as_ref().map(Project::prefixes).unwrap_or_default();
         let consumes = input.consumes.clone();
+        let packages = project.iter().flat_map(|p| &p.packages);
+        let catalogs = packages
+            .filter_map(|p| Some((p.name.clone(), p.messages.as_ref()?.dir.clone())))
+            .collect();
         let index = index::index_prefixed(&input, &prefixes);
         let (sigs, stale) = match &index.ir {
             Some(ir) => (Sigs::from_ir(ir), false),
             None => (prev.cloned().unwrap_or_default(), true),
         };
-        let mut by_key = BTreeMap::new();
-        let files = index
-            .files
-            .iter()
-            .map(|f| {
-                let path = paths.get(&(f.package.clone(), f.rel_path.clone())).cloned();
-                if let Some(p) = &path {
-                    by_key.insert(path_key(p), f.id);
-                }
-                let text = index.sources.text(f.id).unwrap_or("");
-                FileMeta {
-                    uri: path.as_deref().and_then(path_to_uri),
-                    path,
-                    lines: LineIndex::new(text),
-                }
-            })
-            .collect();
-        Analysis {
+        let (files, by_key) = file_table(&index, &paths);
+        let mut analysis = Analysis {
             index,
             files,
             by_key,
+            shared: BTreeSet::new(),
+            unsure: BTreeMap::new(),
             sigs,
             sigs_stale: stale,
             config_path,
             config_error,
             consumes,
+            catalogs,
+            lint: project.as_ref().map(|p| LintConfig::from_levels(&p.lint)),
+            input,
+            prefixes,
+        };
+        analysis.mark_shared(&BTreeSet::new());
+        if let Some(p) = &project {
+            analysis.check_project(p);
         }
+        analysis
     }
 
     fn load_project(&self) -> (Option<Project>, Option<PathBuf>, Option<String>) {
@@ -288,7 +421,7 @@ impl Workspace {
     fn add_loose_files(&self, b: &mut InputBuilder) {
         let Some(root) = &self.root else { return };
         let mut found = Vec::new();
-        walk(root, 0, &mut found);
+        self.walk(root, 0, &mut found);
         for path in found {
             let text = match self.buffer_text(&path) {
                 Some(t) => t.to_string(),
@@ -297,27 +430,72 @@ impl Workspace {
             b.add_ad_hoc(&path, Some(root), text);
         }
     }
-}
 
-fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    if depth > 6 || out.len() >= MAX_AD_HOC_FILES {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<_> = entries.flatten().collect();
-    entries.sort_by_key(fs::DirEntry::file_name);
-    for e in entries {
-        let path = e.path();
-        let name = e.file_name().to_string_lossy().into_owned();
-        let Ok(ft) = e.file_type() else { continue };
-        if ft.is_dir() && !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
-            walk(&path, depth + 1, out);
-        } else if ft.is_file() && path.extension().is_some_and(|x| x == "veld") {
-            out.push(path);
+    fn walk(&self, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        if self.taken.contains(&dir_key(dir)) || depth > 6 || out.len() >= MAX_AD_HOC_FILES {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(fs::DirEntry::file_name);
+        for e in entries {
+            let path = e.path();
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() && is_searched(&e.file_name()) {
+                self.walk(&path, depth + 1, out);
+            } else if ft.is_file() && path.extension().is_some_and(|x| x == "veld") {
+                out.push(path);
+            }
         }
     }
+}
+
+/// Where each file of the index lives, by its id, and the ids by path.
+fn file_table(
+    index: &Index,
+    paths: &BTreeMap<(String, String), PathBuf>,
+) -> (Vec<FileMeta>, BTreeMap<String, Vec<FileId>>) {
+    let mut by_key: BTreeMap<String, Vec<FileId>> = BTreeMap::new();
+    let files = index.files.iter().map(|f| {
+        let path = paths.get(&(f.package.clone(), f.rel_path.clone())).cloned();
+        if let Some(p) = &path {
+            by_key.entry(path_key(p)).or_default().push(f.id);
+        }
+        FileMeta {
+            uri: path.as_deref().and_then(path_to_uri),
+            path,
+            lines: LineIndex::new(index.sources.text(f.id).unwrap_or("")),
+        }
+    });
+    (files.collect(), by_key)
+}
+
+/// The registry packages of `[dependencies]` that are installed. They have no path, so the
+/// editor resolves names in them and never offers to change them.
+fn installed_packages(project: &Project) -> Result<Vec<PackageInput>, PackagesError> {
+    if project.dependencies.is_empty() {
+        return Ok(Vec::new());
+    }
+    let installed = project.registry_packages()?.into_iter();
+    let input = installed.map(|p| PackageInput {
+        name: p.name,
+        kind: PackageKind::Registry,
+        files: p
+            .sources
+            .into_iter()
+            .map(|(path, text)| SourceFile { path, text })
+            .collect(),
+        base_url: None,
+    });
+    Ok(input.collect())
+}
+
+/// Whether contracts are looked for in a directory with this name.
+pub(crate) fn is_searched(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    !SKIP_DIRS.contains(&name.as_ref()) && !name.starts_with('.')
 }
 
 /// `p` relative to `root` with `/` separators, when `p` is inside `root`.

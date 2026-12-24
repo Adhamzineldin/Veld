@@ -4,6 +4,7 @@
 #
 #   package.sh veld     <target-triple> <path-to-veld-binary> <out-dir>   veld-<target>.tar.gz|zip
 #   package.sh registry <amd64|arm64>   <path-to-binary>      <out-dir>   veld-registry-linux-<arch>.tar.gz
+#   package.sh editors  <version> <out-dir>                               veld-vscode-<v>.vsix, veld-jetbrains-<v>.zip
 #   package.sh sums     <dir>                                             <dir>/SHA256SUMS
 #   package.sh deb|rpm  <amd64|arm64> <version> <path-to-binary> <out-dir>   veld_<version>_<arch>.deb (needs nfpm)
 #   package.sh choco    <version> <SHA256SUMS> <out-dir>                     veld.<version>.nupkg (needs choco)
@@ -19,7 +20,7 @@ sum_for() { # sum_for <SHA256SUMS> <archive-name>
   printf '%s' "$sha"
 }
 
-usage() { sed -n '2,15p' "$0" >&2; exit 2; }
+usage() { sed -n '2,16p' "$0" >&2; exit 2; }
 
 zip_dir() { # zip_dir <dir-with-files> <archive.zip>
   local dir="$1" out="$2"
@@ -53,14 +54,30 @@ case "$cmd" in
     cp "$bin" "$stage/veld-registry"; chmod 755 "$stage/veld-registry"
     tar -C "$stage" -czf "$out/veld-registry-linux-$arch.tar.gz" veld-registry
     ;;
+  editors)
+    # The plugins have the version of the release without its prerelease part: the marketplaces
+    # take three numbers. Needs Node 22, a JDK 21 and the network; publishes nothing.
+    version="${2:?release version, for example 2.0.0-beta.1}"; out="${3:?out-dir}"
+    mkdir -p "$out"; out="$(cd "$out" && pwd)"
+    root="$(cd "$(dirname "$0")/.." && pwd)"
+    plugin="${version%%-*}"
+    grep -q "^  \"version\": \"$plugin\"," "$root/editors/vscode/package.json" ||
+      { echo "editors/vscode/package.json does not have the version $plugin of the release" >&2; exit 1; }
+    grep -q "^version = \"$plugin\"" "$root/editors/jetbrains/build.gradle.kts" ||
+      { echo "editors/jetbrains/build.gradle.kts does not have the version $plugin of the release" >&2; exit 1; }
+    rm -f "$out/veld-vscode-$plugin.vsix" "$out/veld-jetbrains-$plugin.zip"
+    (cd "$root/editors/vscode" && npm ci --no-fund --no-audit && npx --no-install vsce package --out "$out/veld-vscode-$plugin.vsix")
+    (cd "$root/editors/jetbrains" && ./gradlew clean buildPlugin --console=plain)
+    cp "$root/editors/jetbrains/build/distributions/veld-jetbrains-$plugin.zip" "$out/"
+    ;;
   sums)
     dir="${2:?dir}"
     cd "$dir"
     # One line per archive: "<sha256>  <name>", sorted by name, as `sha256sum` writes them.
     if command -v sha256sum >/dev/null 2>&1; then
-      LC_ALL=C sha256sum --text $(ls *.tar.gz *.zip 2>/dev/null | LC_ALL=C sort) > SHA256SUMS
+      LC_ALL=C sha256sum --text $(ls *.tar.gz *.zip *.vsix 2>/dev/null | LC_ALL=C sort) > SHA256SUMS
     else
-      LC_ALL=C shasum -a 256 $(ls *.tar.gz *.zip 2>/dev/null | LC_ALL=C sort) > SHA256SUMS
+      LC_ALL=C shasum -a 256 $(ls *.tar.gz *.zip *.vsix 2>/dev/null | LC_ALL=C sort) > SHA256SUMS
     fi
     cat SHA256SUMS
     ;;
