@@ -34,8 +34,8 @@ struct Buffer {
 #[derive(Debug, Default)]
 pub struct Workspace {
     pub root: Option<PathBuf>,
-    /// Directories whose contracts are part of other projects.
-    taken: Vec<PathBuf>,
+    /// Directories whose contracts are part of other projects, by their keys.
+    taken: Vec<String>,
     buffers: BTreeMap<String, Buffer>,
 }
 
@@ -277,7 +277,7 @@ impl Workspace {
 
     /// Leaves the contracts of `taken` to their own projects when it looks for loose files.
     #[must_use]
-    pub fn without(self, taken: Vec<PathBuf>) -> Self {
+    pub fn without(self, taken: Vec<String>) -> Self {
         Self { taken, ..self }
     }
 
@@ -404,8 +404,7 @@ impl Workspace {
     }
 
     fn walk(&self, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-        let taken = self.taken.iter().any(|t| path_key(t) == path_key(dir));
-        if taken || depth > 6 || out.len() >= MAX_AD_HOC_FILES {
+        if self.taken.contains(&path_key(dir)) || depth > 6 || out.len() >= MAX_AD_HOC_FILES {
             return;
         }
         let Ok(entries) = fs::read_dir(dir) else {

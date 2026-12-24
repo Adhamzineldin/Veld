@@ -23,6 +23,7 @@ mod hover_rules;
 pub mod lints;
 pub mod nav;
 pub mod outline;
+mod places;
 #[cfg(test)]
 mod platform_tests;
 mod project_checks;

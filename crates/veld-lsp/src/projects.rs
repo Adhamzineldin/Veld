@@ -13,20 +13,18 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::slice;
 
 use lsp_types::{Diagnostic, Uri};
 use veld_compiler::FileId;
-use veld_project::config::{self, CONFIG_FILE};
+use veld_project::config;
 
 use crate::diag;
+use crate::places::{self, Place, is_config, is_within};
 use crate::uri::{path_key, uri_to_path};
-use crate::workspace::{Analysis, Workspace, is_searched};
-
-/// How deep below a folder a `veld.toml` is looked for.
-const MAX_DEPTH: usize = 6;
+use crate::workspace::{Analysis, Workspace};
 
 #[derive(Debug)]
 struct Document {
@@ -38,19 +36,10 @@ struct Document {
 #[derive(Debug)]
 struct Project {
     /// `None` for the open files outside of every folder and project.
-    root: Option<PathBuf>,
-    /// The directories it reads contracts and catalogs from. None for loose files.
-    reads: Vec<PathBuf>,
+    place: Option<Place>,
     ws: Workspace,
     analysis: Option<Analysis>,
     dirty: bool,
-}
-
-/// Where a project was found.
-#[derive(Debug)]
-struct Place {
-    root: PathBuf,
-    reads: Vec<PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -112,7 +101,7 @@ impl Projects {
         self.moved |= visited || is_config(path);
         for i in self.readers(path) {
             if let Some(p) = self.projects.get_mut(i) {
-                self.moved |= p.root.is_none();
+                self.moved |= p.place.is_none();
                 p.ws.close(path);
                 p.dirty = true;
             }
@@ -229,26 +218,27 @@ impl Projects {
     /// The projects a file is part of: every one that reads its directory, the closest first,
     /// else the innermost one around it, else the one that was given the open file.
     fn readers(&self, path: &Path) -> Vec<usize> {
+        let key = path_key(path);
         let mut reading = Vec::new();
         if !is_config(path) {
-            reading = self.around(path, |p| p.reads.iter().collect());
+            reading = self.around(&key, |p| &p.reads);
         }
         if reading.is_empty() {
-            reading = self.around(path, |p| p.root.iter().collect());
+            reading = self.around(&key, |p| slice::from_ref(&p.key));
             reading.truncate(1);
         }
         if reading.is_empty() {
-            let has = |p: &Project| p.root.is_none() && p.ws.buffer_text(path).is_some();
+            let has = |p: &Project| p.place.is_none() && p.ws.buffer_text(path).is_some();
             reading.extend(self.projects.iter().position(has));
         }
         reading
     }
 
-    /// The projects with a directory that holds `path`, the innermost directory first.
-    fn around(&self, path: &Path, dirs: impl Fn(&Project) -> Vec<&PathBuf>) -> Vec<usize> {
+    /// The projects with a directory that holds the file `key`, the innermost directory first.
+    fn around(&self, key: &str, dirs: impl Fn(&Place) -> &[String]) -> Vec<usize> {
         let depth = |p: &Project| {
-            let around = dirs(p).into_iter().filter(|d| is_within(path, d));
-            around.map(|d| path_key(d).len()).max()
+            let around = dirs(p.place.as_ref()?).iter();
+            around.filter(|d| is_within(key, d)).map(String::len).max()
         };
         let projects = self.projects.iter().enumerate();
         let mut found: Vec<_> = projects.filter_map(|(i, p)| Some((depth(p)?, i))).collect();
@@ -259,18 +249,23 @@ impl Projects {
     /// Finds the projects and gives each open file to its own.
     fn find_projects(&mut self) {
         let places = self.places();
+        let taken: Vec<_> = (0..places.len())
+            .map(|i| {
+                let others = places.iter().enumerate().filter(|(j, _)| *j != i);
+                let others: Vec<&Place> = others.map(|(_, p)| p).collect();
+                places
+                    .get(i)
+                    .map_or(Vec::new(), |p| places::taken(p, &others))
+            })
+            .collect();
         let mut before = std::mem::take(&mut self.projects);
-        for (i, place) in places.iter().enumerate() {
-            let root = &place.root;
-            let others = places.iter().enumerate().filter(|(j, _)| *j != i);
-            let others: Vec<&Place> = others.map(|(_, p)| p).collect();
-            let same = |p: &Project| p.root.as_deref().map(path_key) == Some(path_key(root));
+        for (place, taken) in places.into_iter().zip(taken) {
+            let same = |p: &Project| p.place.as_ref().is_some_and(|p| p.key == place.key);
             // Its last analysis supplies signatures while the contract has errors.
             let known = before.iter().position(same).map(|i| before.swap_remove(i));
             self.projects.push(Project {
-                root: Some(root.clone()),
-                reads: place.reads.clone(),
-                ws: Workspace::new(Some(root.clone())).without(taken(root, &others)),
+                ws: Workspace::new(Some(place.root.clone())).without(taken),
+                place: Some(place),
                 analysis: known.and_then(|p| p.analysis),
                 dirty: true,
             });
@@ -291,8 +286,7 @@ impl Projects {
         }
         if any_outside {
             self.projects.push(Project {
-                root: None,
-                reads: Vec::new(),
+                place: None,
                 ws: outside,
                 analysis: None,
                 dirty: true,
@@ -305,7 +299,7 @@ impl Projects {
         let mut found = Vec::new();
         for folder in &self.folders {
             found.extend(config::find_config(folder));
-            configs_below(folder, 0, &mut found);
+            found.extend(places::configs_below(folder));
         }
         self.configs = found.iter().map(|c| path_key(c)).collect();
         self.visited.clear();
@@ -329,102 +323,20 @@ impl Projects {
         let read = |p: &Path| self.documents.get(&path_key(p)).map(|d| d.text.clone());
         let mut places: Vec<Place> = Vec::new();
         for path in configs {
-            let place = place_of(&path, &read);
-            if !places
-                .iter()
-                .any(|p| path_key(&p.root) == path_key(&place.root))
-            {
+            let place = Place::of_config(&path, &read);
+            if !places.iter().any(|p| p.key == place.key) {
                 places.push(place);
             }
         }
         let mut folders = self.folders.clone();
         folders.sort_by_key(|f| f.components().count());
         for folder in folders {
-            if !places.iter().any(|p| is_within(&folder, &p.root)) {
-                places.push(Place {
-                    root: folder,
-                    reads: Vec::new(),
-                });
+            let loose = Place::new(folder, []);
+            if !places.iter().any(|p| is_within(&loose.key, &p.key)) {
+                places.push(loose);
             }
         }
         places
-    }
-}
-
-/// The project a `veld.toml` belongs to.
-fn place_of(path: &Path, read: &impl Fn(&Path) -> Option<String>) -> Place {
-    if let Ok(project) = config::load_with(path, read) {
-        let messages = project.packages.iter().filter_map(|p| p.messages.as_ref());
-        let messages: Vec<PathBuf> = messages.map(|m| m.dir.clone()).collect();
-        let contracts = project.packages.iter().map(|p| p.root.clone());
-        return Place {
-            reads: contracts.chain(messages).collect(),
-            root: project.root,
-        };
-    }
-    let dir = path.parent().unwrap_or(path);
-    let around = workspace_around(dir, read);
-    // A mistake in a member is shown in its workspace, which it breaks as well. A workspace that
-    // is fine does not know the member, and the error is about the file itself.
-    let unlisted = config::load_with(&around.join(CONFIG_FILE), read).is_ok();
-    Place {
-        root: if unlisted { dir.to_path_buf() } else { around },
-        reads: Vec::new(),
-    }
-}
-
-/// The directories that a search for the loose files of `root` leaves to the other projects.
-fn taken(root: &Path, others: &[&Place]) -> Vec<PathBuf> {
-    let reads = || others.iter().flat_map(|p| &p.reads);
-    if reads().any(|dir| is_within(root, dir)) {
-        return vec![root.to_path_buf()];
-    }
-    let roots = others.iter().map(|p| &p.root);
-    roots.chain(reads()).cloned().collect()
-}
-
-/// The workspace a config with a mistake is shown in: the nearest `[workspace]` around it, else
-/// its own directory.
-fn workspace_around(dir: &Path, read: &impl Fn(&Path) -> Option<String>) -> PathBuf {
-    let is_workspace = |dir: &&Path| {
-        let config = dir.join(CONFIG_FILE);
-        let text = read(&config).or_else(|| fs::read_to_string(&config).ok());
-        text.is_some_and(|t| t.lines().any(|l| l.trim_start().starts_with("[workspace]")))
-    };
-    dir.ancestors()
-        .find(is_workspace)
-        .unwrap_or(dir)
-        .to_path_buf()
-}
-
-fn is_config(path: &Path) -> bool {
-    path.file_name().is_some_and(|n| n == CONFIG_FILE)
-}
-
-/// Whether `path` is `dir` or below it.
-fn is_within(path: &Path, dir: &Path) -> bool {
-    let (path, dir) = (path_key(path), path_key(dir));
-    let dir = dir.trim_end_matches('/');
-    path.strip_prefix(dir)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-}
-
-fn configs_below(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    let config = dir.join(CONFIG_FILE);
-    if config.is_file() {
-        out.push(config);
-    }
-    if depth == MAX_DEPTH {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for e in entries.flatten() {
-        // Links are not followed.
-        if e.file_type().is_ok_and(|t| t.is_dir()) && is_searched(&e.file_name()) {
-            configs_below(&e.path(), depth + 1, out);
-        }
     }
 }
 
@@ -432,6 +344,7 @@ fn configs_below(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 mod tests {
     use super::*;
     use crate::nav::{self, RenameError};
+    use std::fs;
 
     const LIBRARY: &str = "[service]\nname = \"s\"\ncontracts = \".\"\n";
 
@@ -449,8 +362,8 @@ mod tests {
         let mut p = Projects::new(folders);
         p.refresh();
         let base = path_key(base);
-        let roots = p.projects.iter().map(|p| match &p.root {
-            Some(r) => path_key(r)[base.len()..].trim_matches('/').to_owned(),
+        let roots = p.projects.iter().map(|p| match &p.place {
+            Some(place) => place.key[base.len()..].trim_matches('/').to_owned(),
             None => "(outside)".to_owned(),
         });
         roots.collect()
