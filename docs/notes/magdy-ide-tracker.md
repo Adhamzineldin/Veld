@@ -29,10 +29,27 @@ committed after every task. Git is the authority on commits; a result here names
 - [x] Run the Java, Rust, CLI and xtask suites again in a path without spaces, with the network on
 - [x] Install the npm package for real, from a local mirror, and start the server through it
 - [x] Test the language features inside IntelliJ, not only in VS Code (`29c259a3`)
-- [ ] Final audit of the whole branch by a second reader, and its fixes
+- [ ] Final audit of the whole branch by a second reader, and its fixes (list below)
 - [ ] Rebuild the candidate at the final commit; install both packages in real editors
 - [ ] Release smoke report and notes for the documentation owner
 - [ ] Pull request summaries and the final engineering report
+
+## Findings of the final audit
+
+| # | Finding | State |
+|---|---|---|
+| 1 | Contracts outside the directory of their `veld.toml` are given to the loose folder: false errors, and a rename that breaks the contract | open |
+| 2 | A rename in a directory that two projects share breaks the second one | open |
+| 3 | One catalog error or `E0206` blocks every rename, with an empty reason | open |
+| 4 | A rename leaves the old name in `issues[].path` of an example | open |
+| 5 | VS Code: cancelling leaves a `post-generate` hook running and blocks the commands | open |
+| 6 | VS Code: one failed start blocks every later restart | open |
+| 7 | Problems of an outside project stay after its last file is closed | open |
+| 8 | An unlisted member, a deep `veld.toml` and one below `build` are ignored without a word | open |
+| 9 | The guides describe a beta upload that the marketplace refuses | open |
+| 10 | The release job of the plugins has a token that can write | open |
+| 11 | JetBrains: a relative path setting starts a program of an untrusted project | open |
+| 12 | The translation check of a rename matches a part of a package name | open |
 
 ## Results
 
