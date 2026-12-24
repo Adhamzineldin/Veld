@@ -1,0 +1,23 @@
+---
+source: crates/emitters/kotlin/tests/snapshots.rs
+expression: "list.join(\"\\n\")"
+---
+README.md
+gen/bookings/Booking.kt
+gen/bookings/BookingStatus.kt
+gen/bookings/BookingsClient.kt
+gen/runtime/Client.kt
+gen/runtime/ClientCore.kt
+gen/runtime/Codecs.kt
+gen/runtime/Errors.kt
+gen/runtime/Json.kt
+gen/runtime/Rules.kt
+gen/runtime/Schema.kt
+gen/runtime/Transport.kt
+gen/runtime/Values.kt
+gen/runtime/Wire.kt
+gen/veld/Internal.kt
+gen/veld/InvalidTransition.kt
+gen/veld/NotFound.kt
+gen/veld/ValidationError.kt
+gen/veld/ValidationIssue.kt

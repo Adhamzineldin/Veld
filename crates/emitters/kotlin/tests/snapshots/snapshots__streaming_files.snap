@@ -1,0 +1,29 @@
+---
+source: crates/emitters/kotlin/tests/snapshots.rs
+expression: "list.join(\"\\n\")"
+---
+README.md
+gen/live/Heard.kt
+gen/live/LiveClient.kt
+gen/live/NoSuchRoom.kt
+gen/live/QuotaExceeded.kt
+gen/live/Say.kt
+gen/live/Tick.kt
+gen/live/VaultClient.kt
+gen/runtime/Client.kt
+gen/runtime/ClientCore.kt
+gen/runtime/Codecs.kt
+gen/runtime/Errors.kt
+gen/runtime/Json.kt
+gen/runtime/OkHttpTransport.kt
+gen/runtime/Reconnect.kt
+gen/runtime/Schema.kt
+gen/runtime/Sse.kt
+gen/runtime/Transport.kt
+gen/runtime/Values.kt
+gen/runtime/WebSocket.kt
+gen/runtime/Wire.kt
+gen/veld/Internal.kt
+gen/veld/Unauthorized.kt
+gen/veld/ValidationError.kt
+gen/veld/ValidationIssue.kt

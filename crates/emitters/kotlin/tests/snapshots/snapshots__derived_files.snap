@@ -1,0 +1,32 @@
+---
+source: crates/emitters/kotlin/tests/snapshots.rs
+expression: "list.join(\"\\n\")"
+---
+README.md
+gen/runtime/Client.kt
+gen/runtime/ClientCore.kt
+gen/runtime/Codecs.kt
+gen/runtime/Errors.kt
+gen/runtime/Json.kt
+gen/runtime/Reconnect.kt
+gen/runtime/Rules.kt
+gen/runtime/Schema.kt
+gen/runtime/Sse.kt
+gen/runtime/Transport.kt
+gen/runtime/Values.kt
+gen/runtime/Wire.kt
+gen/shop/Cart.kt
+gen/shop/Draft.kt
+gen/shop/Line.kt
+gen/shop/NotEnough.kt
+gen/shop/Policies.kt
+gen/shop/Receipt.kt
+gen/shop/ShopClient.kt
+gen/shop/User.kt
+gen/shop/Wallet.kt
+gen/veld/Forbidden.kt
+gen/veld/Internal.kt
+gen/veld/NotFound.kt
+gen/veld/Unauthorized.kt
+gen/veld/ValidationError.kt
+gen/veld/ValidationIssue.kt

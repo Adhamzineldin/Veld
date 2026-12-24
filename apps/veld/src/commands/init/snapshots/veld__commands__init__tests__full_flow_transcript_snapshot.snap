@@ -75,6 +75,8 @@ expression: out
 │  ✓ 1) TypeScript  typed fetch client
 │    2) Java  typed client for JVM apps
 │    3) Rust  typed client, bring your own HTTP stack
+│    4) Kotlin  typed client for Android and JVM apps
+│    5) Swift  typed client for iOS and macOS apps
 │  numbers, comma-separated, `-` for none [1] 1,2
 ◇  Client stacks (space selects)  TypeScript, Java
 │
