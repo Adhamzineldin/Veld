@@ -245,7 +245,17 @@ jobs:
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           # The program in Java is compiled by the JDK while it runs, which Android cannot do.
-          script: VELD_ANDROID=emulator-5554 VELD_ANDROID_SDK="$ANDROID_HOME" cargo test -p veld-emit-kotlin --test toolchain -- --test-threads=2 --skip a_java_program_calls_the_client
+          script: VELD_ANDROID=emulator-5554 VELD_ANDROID_SDK="$ANDROID_HOME" cargo test -p veld-emit-kotlin --test toolchain -- --test-threads=2 --skip a_java_program_calls_the_client > android.log 2>&1
+      - name: Show the output of the tests
+        if: always()
+        run: cat android.log || true
+      - name: Say what failed
+        if: failure()
+        run: |
+          [ -f android.log ] || exit 0
+          text=$(sed 's/\x1b\[[0-9;]*m//g' android.log | sed -n '/^failures:/,$p' | head -c 12000)
+          text=${text//'%'/'%25'}; text=${text//$'\r'/}; text=${text//$'\n'/'%0A'}
+          echo "::error title=Kotlin on Android API ${{ matrix.api }}::$text"
 
   swift:
     name: generated Swift builds and runs (${{ matrix.name }})
