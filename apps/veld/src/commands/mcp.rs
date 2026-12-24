@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::error::Exit;
 
@@ -83,7 +83,10 @@ fn answer(line: &str, call: &dyn Fn(&[String]) -> Result<Value, String>) -> Opti
     let result = match method {
         "initialize" => Ok(initialize(params)),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools() })),
+        "tools/list" => {
+            let tools: Vec<Value> = TOOLS.iter().map(Tool::definition).collect();
+            Ok(json!({ "tools": tools }))
+        }
         "tools/call" => call_tool(params, call),
         other => Err((METHOD_NOT_FOUND, format!("unknown method `{other}`"))),
     };
@@ -111,59 +114,214 @@ fn initialize(params: &Value) -> Value {
     })
 }
 
-fn tools() -> Value {
-    let text = |d: &str| json!({ "type": "string", "description": d });
-    let flag = |d: &str| json!({ "type": "boolean", "description": d });
-    let list =
-        |d: &str| json!({ "type": "array", "items": { "type": "string" }, "description": d });
-    let reads = json!({ "readOnlyHint": true, "openWorldHint": false });
-    json!([
-        tool(
-            "check",
-            "Compile all contracts and lint them. Diagnostics carry a code, a range and often fixes with exact edits. With `impl`, also compile the servers that implement the contracts and name each operation without a handler and each fact without a loader.",
-            json!({
-                "paths": list("Report only diagnostics in these .veld files or directories"),
-                "impl": flag("Also check the implementation with tsc, javac or cargo"),
-                "strict": flag("Lint warnings fail the check too"),
-            }),
-            &reads,
-        ),
-        tool(
-            "context",
-            "The contracts in compact form: services, endpoints with their errors and rules, types, policies and events.",
-            json!({ "packages": list("Only these members of the workspace") }),
-            &reads,
-        ),
-        tool(
-            "impact",
-            "Who a change of the contracts reaches: what changed since a git ref and whether it is breaking, the members and published packages that use it, and the generated files it would change. Writes nothing.",
-            json!({
-                "against": text("The git ref to compare with (default HEAD)"),
-                "offline": flag("Do not ask the registry"),
-            }),
-            &json!({ "readOnlyHint": true, "openWorldHint": true }),
-        ),
-        tool(
-            "generate",
-            "Write the generated code of every target, or of one. Never overwrites a file that a person edited. Stops at a breaking change.",
-            json!({
-                "target": text("Only the target with this name"),
-                "dry_run": flag("Show what would change and write nothing"),
-                "stubs": flag("Also write failing handlers for the interfaces that the servers do not implement yet"),
-                "accept_breaking": flag("Continue past a breaking change. Ask the user first"),
-            }),
-            &json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }),
-        ),
-    ])
+/// A command of veld that an agent can run. The list an agent reads and the command line of a call
+/// both come from it.
+struct Tool {
+    name: &'static str,
+    description: &'static str,
+    effect: Effect,
+    arguments: &'static [Argument],
 }
 
-fn tool(name: &str, description: &str, properties: Value, annotations: &Value) -> Value {
-    json!({
-        "name": name,
-        "description": description,
-        "inputSchema": { "type": "object", "properties": properties, "additionalProperties": false },
-        "annotations": annotations,
-    })
+/// What a tool does to the world outside, for the hints of the protocol.
+enum Effect {
+    /// Reads the project only.
+    Reads,
+    /// Reads the project and asks the registry.
+    ReadsRegistry,
+    /// Writes files, and the same ones however often it runs.
+    Writes,
+}
+
+struct Argument {
+    name: &'static str,
+    description: &'static str,
+    kind: Kind,
+}
+
+/// How an argument of a tool becomes part of the command line.
+enum Kind {
+    Flag(&'static str),
+    Text(Place),
+    List(Place),
+}
+
+#[derive(Clone, Copy)]
+enum Place {
+    Option(&'static str),
+    /// Positional: last, after `--`.
+    Rest,
+}
+
+const TOOLS: &[Tool] = &[
+    Tool {
+        name: "check",
+        description: "Compile all contracts and lint them. Diagnostics carry a code, a range and often fixes with exact edits. With `impl`, also compile the servers that implement the contracts and name each operation without a handler and each fact without a loader.",
+        effect: Effect::Reads,
+        arguments: &[
+            Argument {
+                name: "paths",
+                description: "Report only diagnostics in these .veld files or directories",
+                kind: Kind::List(Place::Rest),
+            },
+            Argument {
+                name: "impl",
+                description: "Also check the implementation with tsc, javac or cargo",
+                kind: Kind::Flag("--impl"),
+            },
+            Argument {
+                name: "strict",
+                description: "Lint warnings fail the check too",
+                kind: Kind::Flag("--strict"),
+            },
+        ],
+    },
+    Tool {
+        name: "context",
+        description: "The contracts in compact form: services, endpoints with their errors and rules, types, policies and events.",
+        effect: Effect::Reads,
+        arguments: &[Argument {
+            name: "packages",
+            description: "Only these members of the workspace",
+            kind: Kind::List(Place::Option("--package")),
+        }],
+    },
+    Tool {
+        name: "impact",
+        description: "Who a change of the contracts reaches: what changed since a git ref and whether it is breaking, the members and published packages that use it, and the generated files it would change. Writes nothing.",
+        effect: Effect::ReadsRegistry,
+        arguments: &[
+            Argument {
+                name: "against",
+                description: "The git ref to compare with (default HEAD)",
+                kind: Kind::Text(Place::Option("--against")),
+            },
+            Argument {
+                name: "offline",
+                description: "Do not ask the registry",
+                kind: Kind::Flag("--offline"),
+            },
+        ],
+    },
+    Tool {
+        name: "generate",
+        description: "Write the generated code of every target, or of one. Never overwrites a file that a person edited. Stops at a breaking change.",
+        effect: Effect::Writes,
+        arguments: &[
+            Argument {
+                name: "target",
+                description: "Only the target with this name",
+                kind: Kind::Text(Place::Rest),
+            },
+            Argument {
+                name: "dry_run",
+                description: "Show what would change and write nothing",
+                kind: Kind::Flag("--dry-run"),
+            },
+            Argument {
+                name: "stubs",
+                description: "Also write failing handlers for the interfaces that the servers do not implement yet",
+                kind: Kind::Flag("--stubs"),
+            },
+            Argument {
+                name: "accept_breaking",
+                description: "Continue past a breaking change. Ask the user first",
+                kind: Kind::Flag("--accept-breaking"),
+            },
+        ],
+    },
+];
+
+impl Tool {
+    /// The tool as `tools/list` answers it.
+    fn definition(&self) -> Value {
+        let properties: Map<String, Value> = self
+            .arguments
+            .iter()
+            .map(|a| (a.name.to_string(), a.schema()))
+            .collect();
+        json!({
+            "name": self.name,
+            "description": self.description,
+            "inputSchema": { "type": "object", "properties": properties, "additionalProperties": false },
+            "annotations": self.effect.hints(),
+        })
+    }
+
+    /// The command line of a call. A value is always joined to its option or placed after `--`, so
+    /// none is ever read as an option.
+    fn command_line(&self, given: &Map<String, Value>) -> Result<Vec<String>, String> {
+        let known = |key: &str| self.arguments.iter().any(|a| a.name == key);
+        if let Some(other) = given.keys().find(|k| !known(k)) {
+            return Err(format!("`{}` has no argument `{other}`", self.name));
+        }
+        let mut options = vec![self.name.to_string()];
+        let mut rest = Vec::new();
+        for argument in self.arguments {
+            if let Some(value) = given.get(argument.name) {
+                argument.push(value, &mut options, &mut rest)?;
+            }
+        }
+        if !rest.is_empty() {
+            options.push("--".to_string());
+            options.extend(rest);
+        }
+        Ok(options)
+    }
+}
+
+impl Effect {
+    fn hints(&self) -> Value {
+        match self {
+            Effect::Reads => json!({ "readOnlyHint": true, "openWorldHint": false }),
+            Effect::ReadsRegistry => json!({ "readOnlyHint": true, "openWorldHint": true }),
+            Effect::Writes => json!({
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+            }),
+        }
+    }
+}
+
+impl Argument {
+    fn schema(&self) -> Value {
+        let description = self.description;
+        match self.kind {
+            Kind::Flag(_) => json!({ "type": "boolean", "description": description }),
+            Kind::Text(_) => json!({ "type": "string", "description": description }),
+            Kind::List(_) => {
+                json!({ "type": "array", "items": { "type": "string" }, "description": description })
+            }
+        }
+    }
+
+    /// Adds the value to the options, or to what comes after `--`.
+    fn push(
+        &self,
+        value: &Value,
+        options: &mut Vec<String>,
+        rest: &mut Vec<String>,
+    ) -> Result<(), String> {
+        match self.kind {
+            Kind::Flag(option) => match value.as_bool() {
+                Some(true) => options.push(option.to_string()),
+                Some(false) => {}
+                None => return Err(format!("`{}` must be true or false", self.name)),
+            },
+            Kind::Text(place) | Kind::List(place) => {
+                let texts = texts(self.name, value)?;
+                match place {
+                    Place::Option(option) => {
+                        options.extend(texts.iter().map(|t| format!("{option}={t}")));
+                    }
+                    Place::Rest => rest.extend(texts),
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 fn call_tool(
@@ -183,72 +341,18 @@ fn call_tool(
     })
 }
 
-/// The command line of a tool call. A value is always joined to its option or placed after `--`,
-/// so none is ever read as an option.
+/// The command line of the tool `name`.
 fn command_line(name: &str, arguments: &Value) -> Result<Vec<String>, String> {
-    let known: &[(&str, Kind)] = match name {
-        "check" => &[
-            ("impl", Kind::Flag("--impl")),
-            ("strict", Kind::Flag("--strict")),
-            ("paths", Kind::Rest),
-        ],
-        "context" => &[("packages", Kind::Text("--package"))],
-        "impact" => &[
-            ("against", Kind::Text("--against")),
-            ("offline", Kind::Flag("--offline")),
-        ],
-        "generate" => &[
-            ("dry_run", Kind::Flag("--dry-run")),
-            ("stubs", Kind::Flag("--stubs")),
-            ("accept_breaking", Kind::Flag("--accept-breaking")),
-            ("target", Kind::Rest),
-        ],
-        _ => return Err(format!("unknown tool `{name}`")),
-    };
-    let empty = serde_json::Map::new();
-    let given = match arguments.as_object() {
-        Some(o) => o,
-        None if arguments.is_null() => &empty,
-        None => return Err("`arguments` must be an object".into()),
-    };
-    if let Some(other) = given.keys().find(|k| known.iter().all(|(n, _)| n != k)) {
-        return Err(format!("`{name}` has no argument `{other}`"));
-    }
-    let mut out = vec![name.to_string()];
-    for (key, kind) in known {
-        let Some(value) = given.get(*key) else {
-            continue;
-        };
-        kind.push(key, value, &mut out)?;
-    }
-    Ok(out)
-}
-
-/// How an argument of a tool becomes part of the command line.
-enum Kind {
-    Flag(&'static str),
-    Text(&'static str),
-    /// Positional: last, after `--`.
-    Rest,
-}
-
-impl Kind {
-    fn push(&self, key: &str, value: &Value, out: &mut Vec<String>) -> Result<(), String> {
-        match self {
-            Kind::Flag(option) => match value.as_bool() {
-                Some(true) => out.push((*option).to_string()),
-                Some(false) => {}
-                None => return Err(format!("`{key}` must be true or false")),
-            },
-            Kind::Text(option) => {
-                out.extend(texts(key, value)?.iter().map(|t| format!("{option}={t}")));
-            }
-            Kind::Rest => {
-                out.push("--".to_string());
-                out.extend(texts(key, value)?);
-            }
+    let tool = TOOLS
+        .iter()
+        .find(|t| t.name == name)
+        .ok_or_else(|| format!("unknown tool `{name}`"))?;
+    match arguments {
+        Value::Object(given) => tool.command_line(given),
+        Value::Null => tool.command_line(&Map::new()),
+        Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
+            Err("`arguments` must be an object".into())
         }
-        Ok(())
     }
 }
 
@@ -264,7 +368,10 @@ fn texts(key: &str, value: &Value) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
+    use clap::Parser;
+
     use super::*;
+    use crate::cli::Cli;
 
     /// Answers with the command line as the document.
     fn reply(message: &Value) -> Option<Value> {
@@ -307,6 +414,29 @@ mod tests {
             json!(["impact", "--against=-x"])
         );
         assert_eq!(line("context", Value::Null), json!(["context"]));
+    }
+
+    /// Every argument an agent is offered is one the command has.
+    #[test]
+    fn the_command_line_understands_every_argument() {
+        for tool in TOOLS {
+            let given: Map<String, Value> = tool
+                .arguments
+                .iter()
+                .map(|a| {
+                    let value = match a.kind {
+                        Kind::Flag(_) => json!(true),
+                        Kind::Text(_) => json!("a"),
+                        Kind::List(_) => json!(["a", "b"]),
+                    };
+                    (a.name.to_string(), value)
+                })
+                .collect();
+            let line = tool.command_line(&given).unwrap();
+            let program = std::iter::once("veld".to_string());
+            let parsed = Cli::try_parse_from(program.chain(line.clone()));
+            assert_eq!(parsed.unwrap().command.name(), tool.name, "{line:?}");
+        }
     }
 
     #[test]
