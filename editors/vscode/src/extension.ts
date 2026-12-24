@@ -301,13 +301,12 @@ class Extension implements vscode.Disposable {
 
   /** Ends the running command and the server. VS Code waits for this when it closes. */
   async stop(): Promise<void> {
-    this.runner.dispose();
     this.lifecycle = this.lifecycle.then(() => this.stopClient());
-    await this.lifecycle;
+    await Promise.all([this.runner.dispose(), this.lifecycle]);
   }
 
   dispose(): void {
-    this.runner.dispose();
+    void this.runner.dispose();
     vscode.Disposable.from(this.output, this.status).dispose();
   }
 }

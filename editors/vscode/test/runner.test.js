@@ -56,6 +56,69 @@ test("only one command runs, and cancelling ends its process", async () => {
   await assert.rejects(runner.run(job("")));
 });
 
+/** A program that starts another one, prints its id and then does `rest`. */
+const parent = (child, rest, options = {}) => {
+  const args = `process.execPath,["-e",${JSON.stringify(child)}],${JSON.stringify({ stdio: "inherit", ...options })}`;
+  return job(`const c=require("child_process").spawn(${args});console.log(c.pid);${rest}`);
+};
+
+const gone = async (pid) => {
+  for (let i = 0; i < 100; i++) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return false;
+};
+
+test("cancelling ends what the program started as well", async () => {
+  const runner = new Runner();
+  const j = parent("setTimeout(()=>{},30000)", "");
+  const started = new Promise((resolve) => (j.onOutput = resolve));
+  const running = runner.run(j);
+  const pid = Number(await started);
+  const before = Date.now();
+  runner.cancel();
+  assert.strictEqual((await running).cancelled, true);
+  assert.ok(Date.now() - before < 5000);
+  assert.ok(await gone(pid), "the program that was started is gone");
+  assert.strictEqual(runner.busy, false);
+});
+
+test("a command can be cancelled when only a program it left behind has its output", async () => {
+  const runner = new Runner();
+  // Node on Windows ends its children with itself, unless they are detached.
+  const detached = process.platform === "win32";
+  const j = parent("setTimeout(()=>{},5000)", "c.unref();setTimeout(()=>process.exit(0),200)", { detached });
+  const started = new Promise((resolve) => (j.onOutput = resolve));
+  const running = runner.run(j);
+  const pid = Number(await started);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.strictEqual(runner.busy, true, "the output is still open");
+  runner.cancel();
+  assert.strictEqual((await running).cancelled, true);
+  assert.strictEqual((await runner.run(job(""))).code, 0);
+  try {
+    process.kill(pid);
+  } catch {
+    // On macOS and Linux it was in the group and is gone.
+  }
+});
+
+test("disposing waits for the end of the command", async () => {
+  const runner = new Runner();
+  const j = job("console.log(process.pid);setInterval(()=>{},1000)");
+  const started = new Promise((resolve) => (j.onOutput = resolve));
+  void runner.run(j);
+  const pid = Number(await started);
+  await runner.dispose();
+  assert.throws(() => process.kill(pid, 0));
+  await assert.rejects(runner.run(job("")));
+});
+
 test("of the requests made while a job runs, only the last one runs", async () => {
   const done = [];
   let release;
