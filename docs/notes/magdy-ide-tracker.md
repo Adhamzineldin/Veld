@@ -40,8 +40,10 @@ committed after every task. Git is the authority on commits; a result here names
 |---|---|---|
 | Java generator | no space in the path | 372 passed, 0 failed |
 | Command line and `xtask` | no space in the path | 438 passed, 0 failed |
-| Rust generator | no space in the path | running; the broker test needs `cmake`, and passes with it |
-| Broker adapters against live Kafka and RabbitMQ | | not run: no broker here |
+| Rust generator | no space in the path | 283 passed, 1 failed: the broker test needs `cmake`, which is not installed here. With it: passed |
+| Broker adapters against live Kafka and RabbitMQ | | not run: no broker here. They compile against the real clients |
+| `--prove` (5 tests) | | skipped: no SMT solver here; CI installs Z3 on Linux |
+| Tests against a running registry (3) | | not run, as in CI on Windows |
 | JetBrains plugin | IntelliJ 2024.3.5 and 2026.1 | 23 of 23 in each, none skipped |
 | VS Code extension | unit | 29 of 29 |
 | VS Code package, installed | 1.85.0 and 1.151.1 | 7 of 7 in each |
