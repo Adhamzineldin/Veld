@@ -3,8 +3,8 @@
 This file is the state of the work, so that it can continue after an interruption. It is updated and
 committed after every task. Git is the authority on commits; a result here names how it was obtained.
 
-- Branch: `magdy/ide-v2-finish`, based on `master` at `f6cd23a1`. The state `182c7fda` was pushed to
-  `origin` on 2026-12-24 at 12:16 from this computer. What came later is local. No pull request is
+- Branch: `magdy/ide-v2-finish`, based on `master` at `f6cd23a1`. It exists only on this
+  computer. (`182c7fda` was on GitHub on 2026-12-24 from 12:16 until about 13:38.) No pull request is
   open and CI has not run for the branch.
 - Rules: no push, no pull request, no publishing, no change of the original checkout, no `--force`,
   no snapshot accepted without a human.
@@ -30,7 +30,7 @@ committed after every task. Git is the authority on commits; a result here names
 
 Nothing is left that can be done on this computer without the team. The next steps:
 
-- [ ] Push the commits after `182c7fda`, and open the pull requests
+- [ ] Push the branch and open the pull requests, when Magdy decides so
 - [ ] CI on Linux and macOS, and a dry run of `release.yml`
 - [ ] Reviews, merge, release, and an installation of the published packages
 
@@ -86,7 +86,29 @@ stop every rename in a window with one broken `veld.toml` anywhere, such as a te
 
 ## Results
 
-@@RESULTS@@
+Everything is on Windows 11, on 2026-12-24.
+
+| Check | Commit | Result |
+|---|---|---|
+| Every test of the workspace, on a trial merge with `master` at `bbe3e0ea`, in a path without spaces | `2bb35307` | 4,172 passed, 1 failed, in 213 suites. Documentation tests pass |
+| The suites with the change after it: `veld-lsp` and `veld`, on the same merge | `d97a16fb` | still running when this was committed |
+| `clippy -D warnings` for the workspace, format, `codegen --check` | `d97a16fb` | clean |
+| VS Code extension, unit | `d97a16fb` | 35 of 35 |
+| VS Code package, installed, in 1.85.0 and 1.151.1 | `d97a16fb` | 7 of 7 in each |
+| JetBrains plugin in IntelliJ 2024.3.5 and 2026.1 | `d97a16fb` | 26 of 26 in each, none skipped |
+| JetBrains Plugin Verifier, both versions | `d97a16fb` | compatible |
+| JetBrains package, installed in a real IDEA 2026.1 | `d97a16fb` | loads, colours, live error, server starts and ends |
+| Demo of the handover with the packaged program | `d97a16fb` | works, and an edited generated file is kept |
+| npm package, installed from a mirror, path with a space and an accent | `0016806a` | server starts through npm's `veld.cmd`, ends, no process left |
+
+The failure is `validate_false_skips_runtime_validation_per_version` of the Node generator. Its script
+ends with `process.exit(0)` after a `fetch`, and Node 24.14 on Windows crashes there: 40 of 40 times
+also without any Veld code. CI has Node 22.
+
+52 of the 4,172 tests say that they skip themselves, because something is not installed here: Kotlin
+(15), Swift (14), an SMT solver (10), Kafka and RabbitMQ (8), PostgreSQL and Go (3), and the right to
+create links (2). CI has these
+except the two brokers, which nobody runs yet: it needs `VELD_KAFKA` and `VELD_RABBITMQ`.
 
 ## Interruption of 2026-12-24
 
