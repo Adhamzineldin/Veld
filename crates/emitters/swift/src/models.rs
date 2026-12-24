@@ -330,14 +330,7 @@ fn write_input(w: &mut CodeWriter, tree: &Tree<'_>, d: &Decl, fields: &[Field]) 
     write_init(w, &props);
     write_conversion(w, tree, &name, &props, Form::Input);
     w.close().close().blank();
-    write_form_conformance(
-        w,
-        tree,
-        &format!("{name}.Input: VeldInput"),
-        &props,
-        Form::Input,
-        d,
-    );
+    write_form_conformance(w, tree, d, &props, Form::Input);
 }
 
 /// A value that is being filled in, for the partial check of a form.
@@ -358,14 +351,7 @@ fn write_draft(w: &mut CodeWriter, tree: &Tree<'_>, d: &Decl, fields: &[Field]) 
     write_init(w, &props);
     write_conversion(w, tree, &name, &props, Form::Draft);
     w.close().close().blank();
-    write_form_conformance(
-        w,
-        tree,
-        &format!("{name}.Draft: VeldDraft"),
-        &props,
-        Form::Draft,
-        d,
-    );
+    write_form_conformance(w, tree, d, &props, Form::Draft);
 }
 
 /// `init(_ value: Full)` of an `Input` or a `Draft`.
@@ -417,16 +403,24 @@ fn convert(tree: &Tree<'_>, ty: &Type, form: Form, value: &str) -> Option<String
     }
 }
 
+/// The name of a form inside the type it is a form of, and the protocol it conforms to.
+fn nested(form: Form) -> (&'static str, &'static str) {
+    match form {
+        Form::Draft => ("Draft", "VeldDraft"),
+        Form::Input | Form::Full => ("Input", "VeldInput"),
+    }
+}
+
 fn write_form_conformance(
     w: &mut CodeWriter,
     tree: &Tree<'_>,
-    head: &str,
+    d: &Decl,
     props: &[Property<'_>],
     form: Form,
-    d: &Decl,
 ) {
     let name = tree.type_name(d.id);
-    w.open(format!("extension {head}"));
+    let (own, protocol) = nested(form);
+    w.open(format!("extension {name}.{own}: {protocol}"));
     if form == Form::Input {
         w.line(format!("public static let sig = {name}.sig"));
     }
@@ -486,7 +480,7 @@ fn write_union(w: &mut CodeWriter, tree: &Tree<'_>, d: &Decl, u: &Union) {
         w,
         doc_text(d.docs.as_deref(), d.deprecated.as_deref()).as_deref(),
     );
-    write_union_cases(w, tree, d.id, u, tree.short_name(d.id), Form::Full);
+    write_union_cases(w, tree, d.id, u, Form::Full);
     w.close().blank();
     w.open(format!("extension {name}: VeldValue"));
     w.line(format!("public static let sig = {}", swift_str(&d.sig)));
@@ -507,31 +501,23 @@ fn write_union(w: &mut CodeWriter, tree: &Tree<'_>, d: &Decl, u: &Union) {
     write_union_codec(w, tree, u, Form::Full);
     w.close();
     if tree.has_input(d.id) {
-        let docs = "in a request: without the fields the server sets or computes";
-        write_union_form(w, tree, d, u, Form::Input, docs);
+        write_union_form(w, tree, d, u, Form::Input);
     }
     if tree.has_draft(d.id) {
-        let docs = "that is still being filled in";
-        write_union_form(w, tree, d, u, Form::Draft, docs);
+        write_union_form(w, tree, d, u, Form::Draft);
     }
 }
 
-fn write_union_form(
-    w: &mut CodeWriter,
-    tree: &Tree<'_>,
-    d: &Decl,
-    u: &Union,
-    form: Form,
-    docs: &str,
-) {
+fn write_union_form(w: &mut CodeWriter, tree: &Tree<'_>, d: &Decl, u: &Union, form: Form) {
     let name = tree.type_name(d.id);
-    let (own, protocol) = match form {
-        Form::Draft => ("Draft", "VeldDraft"),
-        Form::Input | Form::Full => ("Input", "VeldInput"),
+    let (own, protocol) = nested(form);
+    let docs = match form {
+        Form::Draft => "that is still being filled in",
+        Form::Input | Form::Full => "in a request: without the fields the server sets or computes",
     };
     w.blank().open(format!("extension {name}"));
     w.line(format!("/// A `{}` {docs}.", d.name));
-    write_union_cases(w, tree, d.id, u, own, form);
+    write_union_cases(w, tree, d.id, u, form);
     w.close().blank();
     w.open(format!("extension {name}.{own}: {protocol}"));
     if form == Form::Input {
@@ -543,14 +529,11 @@ fn write_union_form(
     w.close();
 }
 
-fn write_union_cases(
-    w: &mut CodeWriter,
-    tree: &Tree<'_>,
-    id: DeclId,
-    u: &Union,
-    name: &str,
-    form: Form,
-) {
+fn write_union_cases(w: &mut CodeWriter, tree: &Tree<'_>, id: DeclId, u: &Union, form: Form) {
+    let name = match form {
+        Form::Full => tree.short_name(id),
+        Form::Input | Form::Draft => nested(form).0,
+    };
     let indirect = if tree.is_indirect(id) {
         "indirect "
     } else {
