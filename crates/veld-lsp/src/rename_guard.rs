@@ -139,22 +139,19 @@ pub(crate) fn syntax_error(ix: &Index) -> Option<&Diagnostic> {
     errors.find(|d| d.code.starts_with("E00"))
 }
 
-/// The first error, when it keeps an example from being run that has `name` in a string and not
-/// in the edits. Only the result of the example tells whether such a string means the name.
-pub(crate) fn unrun_example<'a>(
-    a: &'a Analysis,
-    name: &str,
-    edits: &[Span],
-) -> Option<&'a Diagnostic> {
+/// The first error, when it keeps an example from being run that has `name` in a string. Only the
+/// result of the example tells whether the string means the name, and also whether it was right to
+/// rename it along: the endpoint may still answer with the old one.
+pub(crate) fn unrun_example<'a>(a: &'a Analysis, name: &str) -> Option<&'a Diagnostic> {
     let mut files = a.index.files.iter();
-    if a.index.ir.is_some() || !files.any(|f| is_quoted(a, f, name, edits)) {
+    if a.index.ir.is_some() || !files.any(|f| is_quoted(a, f, name)) {
         return None;
     }
     a.index.diagnostics.iter().find(|d| d.is_error())
 }
 
-/// Whether a string in an example of `f` has the word `name` more often than it is edited there.
-fn is_quoted(a: &Analysis, f: &IndexedFile, name: &str, edits: &[Span]) -> bool {
+/// Whether a string in an example of `f` has the word `name`.
+fn is_quoted(a: &Analysis, f: &IndexedFile, name: &str) -> bool {
     let text = a.index.sources.text(f.id).unwrap_or("");
     if f.ast.examples.is_empty() || !text.contains(name) {
         return false;
@@ -162,9 +159,8 @@ fn is_quoted(a: &Analysis, f: &IndexedFile, name: &str, edits: &[Span]) -> bool 
     let within = |s: Span, outer: Span| outer.start <= s.start && s.end <= outer.end;
     let quotes_name = |s: Span| {
         let string = text.get(s.start as usize..s.end as usize).unwrap_or("");
-        let words = string.split(|c: char| !(c.is_alphanumeric() || c == '_'));
-        let edited = edits.iter().filter(|e| e.file == f.id && within(**e, s));
-        words.filter(|w| *w == name).count() > edited.count()
+        let mut words = string.split(|c: char| !(c.is_alphanumeric() || c == '_'));
+        words.any(|w| w == name)
     };
     // The title of an example says something about it and is not compared.
     let in_example = |s: Span| {
@@ -669,6 +665,15 @@ mod tests {
         assert_eq!(attempt(&broken, "Part {", "Piece"), Ok(2));
         let titled = broken.replace("rows are checked", "Part is checked");
         assert_eq!(attempt(&titled, "Part {", "Piece"), Ok(2));
+        // The path in the example would be renamed along, and what the statement says would not.
+        let stays = "model Stay {\n  open: bool\n}\n@auth(none)\nservice Stays at \"/s\" {\n  get \"/{id}\" one(id: uuid) -> Stay | NotFound {\n    fact stay: Stay = id\n    require stay.open else NotFound { resource: \"stay\" }\n  }\n}\nexample \"closed\" {\n  given stay = { open: false }\n  one(id: \"5d2b3a0e-1c11-4a52-8d0f-0a4f1b7c9e21\") -> NotFound { resource: \"stay\" }\n}\n";
+        let refused = attempt(stays, "stay: Stay", "visit");
+        let Err(RenameError::WouldChangeExample { .. }) = refused else {
+            panic!("{refused:?}");
+        };
+        let broken = format!("{stays}model Other {{\n  x: Nope\n}}\n");
+        let unchecked = Err(RenameError::Unchecked("the error at a.veld:16".into()));
+        assert_eq!(attempt(&broken, "stay: Stay", "visit"), unchecked);
     }
 
     #[test]
