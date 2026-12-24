@@ -139,6 +139,43 @@ pub(crate) fn syntax_error(ix: &Index) -> Option<&Diagnostic> {
     errors.find(|d| d.code.starts_with("E00"))
 }
 
+/// The first error, when it keeps an example from being run that has `name` in a string and not
+/// in the edits. Only the result of the example tells whether such a string means the name.
+pub(crate) fn unrun_example<'a>(
+    a: &'a Analysis,
+    name: &str,
+    edits: &[Span],
+) -> Option<&'a Diagnostic> {
+    let mut files = a.index.files.iter();
+    if a.index.ir.is_some() || !files.any(|f| is_quoted(a, f, name, edits)) {
+        return None;
+    }
+    a.index.diagnostics.iter().find(|d| d.is_error())
+}
+
+/// Whether a string in an example of `f` has the word `name` more often than it is edited there.
+fn is_quoted(a: &Analysis, f: &IndexedFile, name: &str, edits: &[Span]) -> bool {
+    let text = a.index.sources.text(f.id).unwrap_or("");
+    if f.ast.examples.is_empty() || !text.contains(name) {
+        return false;
+    }
+    let within = |s: Span, outer: Span| outer.start <= s.start && s.end <= outer.end;
+    let quotes_name = |s: Span| {
+        let string = text.get(s.start as usize..s.end as usize).unwrap_or("");
+        let words = string.split(|c: char| !(c.is_alphanumeric() || c == '_'));
+        let edited = edits.iter().filter(|e| e.file == f.id && within(**e, s));
+        words.filter(|w| *w == name).count() > edited.count()
+    };
+    // The title of an example says something about it and is not compared.
+    let in_example = |s: Span| {
+        let mut examples = f.ast.examples.iter();
+        examples.any(|x| within(s, x.span) && !within(s, x.name.span))
+    };
+    let tokens = lex(text, f.id).tokens.into_iter();
+    let mut strings = tokens.filter(|t| matches!(t.tok, Tok::Str(_)));
+    strings.any(|t| in_example(t.span) && quotes_name(t.span))
+}
+
 /// The catalog line that translates a message of `target`, as `ar.toml:3`. A key spells the
 /// name (`"shop/Order.notEmpty"`), and a catalog is not a contract, so a rename leaves it alone.
 pub(crate) fn translated_at(a: &Analysis, target: &Target, name: &str) -> Option<String> {
@@ -459,7 +496,9 @@ mod tests {
     #[test]
     fn nothing_is_renamed_while_a_file_does_not_parse() {
         let text = format!("{SHOP}model Broken {{\n  a int\n}}\n");
-        let unchecked = Err(RenameError::Unchecked("the syntax error at a.veld:12".into()));
+        let unchecked = Err(RenameError::Unchecked(
+            "the syntax error at a.veld:12".into(),
+        ));
         assert_eq!(attempt(&text, "Item", "Thing"), unchecked);
     }
 
@@ -608,11 +647,28 @@ mod tests {
 
     #[test]
     fn a_new_error_is_named_also_beside_an_old_one_of_its_kind() {
-        let text = "model A {\n  x: Nope\n  y: int\n  z: int\n}\n";
+        let text = "model A {\n  x: int\n  x: int\n  y: int\n  z: int\n}\n";
         let Err(RenameError::WouldBreak { why, .. }) = attempt(text, "y: int", "z") else {
             panic!("a second field `z` is an error");
         };
-        assert!(why.contains('z'), "{why}");
+        assert!(why.contains("`z`"), "{why}");
+    }
+
+    #[test]
+    fn a_string_of_an_example_that_cannot_be_run_blocks_its_names() {
+        // `p` is a name on the wire only, so the path is not renamed along.
+        let shop = "model Row {\n  n: int\n  rule some: n > 0\n}\nmodel Part {\n  rows: Row[]\n}\nmodel Order {\n  part: Part @wire(\"p\")\n}\n@auth(none)\nservice Shop at \"/s\" {\n  post \"/\" add(body: Order) -> Order\n}\nexample \"rows are checked\" {\n  Shop.add(body: { part: { rows: [{ n: 0 }] } })\n    -> ValidationError { issues: [{ path: \"body.p.rows[0]\" }] }\n}\n";
+        let refused = attempt(shop, "rows: Row", "lines");
+        let Err(RenameError::WouldChangeExample { .. }) = refused else {
+            panic!("{refused:?}");
+        };
+        let broken = format!("{shop}model Other {{\n  x: Nope\n}}\n");
+        let unchecked = Err(RenameError::Unchecked("the error at a.veld:20".into()));
+        assert_eq!(attempt(&broken, "rows: Row", "lines"), unchecked);
+        // The title of an example does not count, and other names are still renamed.
+        assert_eq!(attempt(&broken, "Part {", "Piece"), Ok(2));
+        let titled = broken.replace("rows are checked", "Part is checked");
+        assert_eq!(attempt(&titled, "Part {", "Piece"), Ok(2));
     }
 
     #[test]

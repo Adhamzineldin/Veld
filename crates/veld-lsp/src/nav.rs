@@ -189,6 +189,10 @@ fn plan(a: &Analysis, file: FileId, offset: u32) -> Result<Plan<'_>, RenameError
         let at = place(a, d.primary);
         return Err(RenameError::Unchecked(format!("the syntax error at {at}")));
     }
+    if let Some(d) = rename_guard::unrun_example(a, name, &edits) {
+        let at = place(a, d.primary);
+        return Err(RenameError::Unchecked(format!("the error at {at}")));
+    }
     Ok(Plan {
         target,
         cursor: span,
