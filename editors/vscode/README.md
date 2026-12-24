@@ -46,9 +46,8 @@ contracts, and prints into the **Veld** output channel. A running command can be
 | Veld: Restart Language Server, Show Output | |
 
 The watch command is also a task (`"type": "veld", "command": "watch"` in `tasks.json`; `cwd` is the
-folder of the project, relative to the workspace folder). Tasks use
-the `$veld` problem matcher, which turns `error[E0205]: ...` and ` --> file:line:col` output into
-entries in the Problems panel.
+folder of the project, relative to the workspace folder). The language server reports the problems, so
+these tasks have no problem matcher. For a task of your own that runs `veld`, there is `$veld`.
 
 ## Snippets
 
