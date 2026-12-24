@@ -10,6 +10,7 @@ use veld_compiler::{FileId, Span};
 use crate::query::{self, Hit, Symbol};
 use crate::rename_guard;
 use crate::rfind;
+use crate::uses;
 use crate::workspace::Analysis;
 
 /// An LSP location for a span, when its file lives on disk.
@@ -27,8 +28,9 @@ pub fn location(a: &Analysis, span: Span) -> Option<Location> {
 pub fn definition(a: &Analysis, file: FileId, offset: u32) -> Option<Location> {
     let Some(hit) = query::symbol_at(&a.index, file, offset) else {
         // A name of the rules language: a field, a fact, a policy, a state, an error.
-        let found = crate::rfind::find(a, file, offset)?;
-        return location(a, found.def?);
+        let named = uses::at(&a.index, file, offset);
+        let def = named.and_then(|n| uses::definition(&a.index, &n.target));
+        return location(a, def.or_else(|| rfind::find(a, file, offset)?.def)?);
     };
     match &hit.symbol {
         Symbol::Package(name) => {
@@ -50,32 +52,18 @@ pub fn definition(a: &Analysis, file: FileId, offset: u32) -> Option<Location> {
     }
 }
 
+/// Every use of the name under the cursor, and its definition when `with_def` is set.
 #[must_use]
 pub fn references(a: &Analysis, file: FileId, offset: u32, with_def: bool) -> Vec<Location> {
-    let symbol = if let Some(hit) = query::symbol_at(&a.index, file, offset) {
-        hit.symbol
-    } else {
-        let Some((_, (decl, field))) =
-            rfind::field_uses(a, file, Some(offset)).min_by_key(|(span, _)| span.end - span.start)
-        else {
-            return Vec::new();
-        };
-        Symbol::Field { decl, field }
+    let Some(named) = uses::at(&a.index, file, offset) else {
+        return Vec::new();
     };
-    let mut spans = query::occurrences(&a.index, &symbol, with_def);
-    if let Symbol::Field { decl, field } = symbol {
-        spans.extend(
-            a.index
-                .files
-                .iter()
-                .filter(|f| a.uri(f.id).is_some())
-                .flat_map(|f| rfind::field_uses(a, f.id, None))
-                .filter_map(|(span, origin)| (origin == (decl, field)).then_some(span)),
-        );
-        spans.sort_unstable_by_key(|s| (s.file, s.start, s.end));
-        spans.dedup();
-    }
-    spans.into_iter().filter_map(|s| location(a, s)).collect()
+    let def = uses::definition(&a.index, &named.target);
+    uses::of(&a.index, &named.target)
+        .into_iter()
+        .filter(|s| with_def || Some(*s) != def)
+        .filter_map(|s| location(a, s))
+        .collect()
 }
 
 /// Why a rename was refused.

@@ -145,28 +145,8 @@ pub fn collect(a: &Analysis, file: FileId, only: Option<u32>) -> Vec<Found> {
     collect_in(&a.index, file, only)
 }
 
-/// The uses of fields with the field each one names. With `only`, just those at that offset.
-pub(crate) fn field_uses(
-    a: &Analysis,
-    file: FileId,
-    only: Option<u32>,
-) -> impl Iterator<Item = (Span, (usize, usize))> {
-    let live = move |s: Span| only.is_none_or(|o| s.start <= o && o <= s.end);
-    let words = collect(a, file, only).into_iter();
-    words.filter_map(move |found| {
-        let (What::Local(Local {
-            kind: LocalKind::Field { owner, index },
-            ..
-        })
-        | What::Member { owner, index }) = found.what
-        else {
-            return None;
-        };
-        live(found.span).then_some((found.span, (owner, index)))
-    })
-}
-
-fn collect_in(ix: &Index, file: FileId, only: Option<u32>) -> Vec<Found> {
+/// [`collect`] on an index alone: a rename checks its result before there is an analysis of it.
+pub(crate) fn collect_in(ix: &Index, file: FileId, only: Option<u32>) -> Vec<Found> {
     let Some(f) = ix.file(file) else {
         return Vec::new();
     };

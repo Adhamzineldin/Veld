@@ -36,6 +36,7 @@ mod scope;
 pub mod server;
 pub mod text;
 pub mod uri;
+mod uses;
 pub mod words;
 pub mod workspace;
 
