@@ -22,14 +22,15 @@ committed after every task. Git is the authority on commits; a result here names
 | 8 Lockfile and CI | done | `9169f6ca` `69b9d7ee` |
 | 9 Release packages | done | `3157bdad` |
 | 10 Clean install, demo, docs | in progress | `29426b44` `5aac5c08` `41432092` `0016806a` |
-| 11 Integration and review | pending | |
+| 11 Integration and review | pending: needs a push and the team | |
 
 ## Now
 
 - [x] Run the Java, Rust, CLI and xtask suites again in a path without spaces, with the network on
 - [x] Install the npm package for real, from a local mirror, and start the server through it
 - [x] Test the language features inside IntelliJ, not only in VS Code (`29c259a3`)
-- [ ] Final audit of the whole branch by a second reader, and its fixes (list below)
+- [x] Final audit of the whole branch by a second reader, and its fixes (list below)
+- [ ] A second reader for the fixes of the audit (`34b02b2f..a487a596`)
 - [ ] Rebuild the candidate at the final commit; install both packages in real editors
 - [ ] Release smoke report and notes for the documentation owner
 - [ ] Pull request summaries and the final engineering report
@@ -57,7 +58,8 @@ Found while fixing them, and fixed too:
 - JetBrains: a changed path turned the server off for good when no Veld file had been opened in the
   window yet (`91d5a96a`).
 
-The same reader checks the fixes (`34b02b2f..a487a596`): running.
+A second look at the fixes (`34b02b2f..a487a596`) was stopped before it reported. Their own tests
+pass, but nobody else has read them yet.
 
 ## Results
 
@@ -71,7 +73,7 @@ The same reader checks the fixes (`34b02b2f..a487a596`): running.
 | Tests against a running registry (3) | | not run, as in CI on Windows |
 | JetBrains plugin | IntelliJ 2024.3.5 and 2026.1 | 26 of 26 in each, none skipped (at `a487a596`) |
 | VS Code extension | unit | 34 of 34 (at `a487a596`) |
-| VS Code extension, from source | 1.85.0 and 1.151.1 | 7 of 7 in each (at `3971629b`) |
+| VS Code extension, from source | 1.85.0 and 1.151.1 | 7 of 7 in each (at `a487a596`) |
 | Language server and the crates it uses | this folder | all pass; clippy, format and `codegen --check` are clean (at `a487a596`) |
 | VS Code package, installed | 1.85.0 and 1.151.1 | 7 of 7 in each (candidate of `0016806a`) |
 | npm package, installed from a mirror | path with a space and an accent | server starts through npm's `veld.cmd`, ends, no process left |
