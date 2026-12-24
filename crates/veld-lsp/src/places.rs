@@ -211,26 +211,61 @@ fn directories_named(path: &Path, read: Read<'_>) -> Vec<PathBuf> {
     };
     let text = read(path).or_else(|| fs::read_to_string(path).ok());
     let mut named = vec![dir.join("contracts")];
+    // Whether the line is in a list that belongs to another key.
+    let mut in_other_list = false;
     for line in text.unwrap_or_default().lines() {
-        let key = line.split_once('=').map(|(key, _)| key.trim());
-        if key.is_some_and(|k| OTHER_KEYS.contains(&k)) {
+        if line.trim_start().starts_with('#') {
             continue;
         }
-        let strings = line.split(['"', '\'']).skip(1);
-        let strings = strings.filter(|s| !s.trim().is_empty());
-        let found = strings.map(|s| config::normalize(&dir.join(s)));
-        named.extend(found.filter(|d| line.contains("contract") || !dir.starts_with(d)));
+        let is_about = line.contains("contract");
+        let key = line.split_once('=').map(|(key, _)| key.trim());
+        let is_other = in_other_list || key.is_some_and(|k| OTHER_KEYS.contains(&k));
+        in_other_list = is_other && !line.contains(']') && (in_other_list || line.contains('['));
+        // A lost line break puts two keys on one line.
+        if is_other && !is_about {
+            continue;
+        }
+        let found = strings(line).into_iter();
+        let found = found.map(|s| config::normalize(&dir.join(s)));
+        named.extend(found.filter(|d| is_about || !dir.starts_with(d)));
     }
     named
+}
+
+/// What is between quotes in a line. A string ends with the kind of quote it starts with, or with
+/// the line. Empty ones are left out.
+fn strings(line: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut rest = line;
+    while let Some((_, after)) = rest.split_once(['"', '\'']) {
+        let quote = if rest[..rest.len() - after.len()].ends_with('"') {
+            '"'
+        } else {
+            '\''
+        };
+        let (string, next) = after.split_once(quote).unwrap_or((after, ""));
+        found.extend(Some(string).filter(|s| !s.trim().is_empty()));
+        rest = next;
+    }
+    found
 }
 
 /// The workspace a config with a mistake is shown in: the nearest `[workspace]` around it, else
 /// its own directory. The header counts before it is finished, because the mistake may be in it.
 fn workspace_around(dir: &Path, read: Read<'_>) -> PathBuf {
+    let is_header = |line: &str| {
+        let line = line.trim_start();
+        let key = line.strip_prefix('[').unwrap_or(line);
+        key.starts_with("workspace")
+    };
     let is_workspace = |dir: &&Path| {
         let config = dir.join(CONFIG_FILE);
+        // One that was deleted may still be open.
+        if !config.is_file() {
+            return false;
+        }
         let text = read(&config).or_else(|| fs::read_to_string(&config).ok());
-        text.is_some_and(|t| t.lines().any(|l| l.trim_start().starts_with("[workspace")))
+        text.is_some_and(|t| t.lines().any(is_header))
     };
     dir.ancestors()
         .find(is_workspace)
@@ -291,6 +326,9 @@ mod tests {
             "[service]\ncontracts = [\"../shared\"]\n",
             "service = { nam = \"it's\", \"contracts\" = \"../shared\" }\n",
             "[service]\npath = \"../shared\"\n",
+            "name = \"a\" contracts = \"../shared\"\n",
+            "app = \"it's\", contracts = '../shared'\n",
+            "exclude = [\n  \"tools\"\n[service]\npath = \"../shared\"\n",
             // While it is typed.
             "[service\n  contracts = \"../shared\n",
         ] {
@@ -302,9 +340,18 @@ mod tests {
             "app = \"../shared\"\n",
             "out = \"../shared\"\n",
             "exclude = [\"../shared\"]\n",
+            "exclude = [\n  \"tools\",\n  \"../shared\",\n]\n",
+            "  # contracts = \"../shared\"\n",
         ] {
             assert!(!may_read(text, "/w/shared"), "{text}");
         }
+    }
+
+    #[test]
+    fn a_string_ends_with_its_own_kind_of_quote() {
+        assert_eq!(strings("a = \"../bob's/api\" # 'x'"), ["../bob's/api", "x"]);
+        assert_eq!(strings("a = '../x', \"\", \"../open"), ["../x", "../open"]);
+        assert_eq!(strings("a = "), [""; 0]);
     }
 
     #[test]

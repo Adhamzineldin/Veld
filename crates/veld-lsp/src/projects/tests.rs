@@ -2,6 +2,8 @@ use super::*;
 use crate::nav::RenameError;
 use std::fs;
 
+mod damage;
+
 const LIBRARY: &str = "[service]\nname = \"s\"\ncontracts = \".\"\n";
 
 fn write(root: &Path, files: &[(&str, &str)]) {
@@ -1154,4 +1156,42 @@ fn the_default_contracts_of_a_member_are_protected_while_its_workspace_is_broken
     let refused = RenameError::Unchecked("the mistake shown in `svc/veld.toml`".into());
     let money = tmp.path().join("svc/app/contracts/common/money.veld");
     assert_eq!(rename_money(&p, &money), Err(refused));
+}
+
+#[test]
+fn a_deleted_workspace_that_is_still_open_does_not_hide_the_mistake_of_a_member() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = "[workspace]\nname = \"w\"\nmembers = [\"app\"]\n";
+    write(
+        tmp.path(),
+        &[
+            ("w/veld.toml", root),
+            ("w/app/veld.toml", "[servic]\nname = \"a\"\n"),
+        ],
+    );
+    let config = tmp.path().join("w/veld.toml");
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.open(&config, 1, root.to_owned());
+    p.refresh();
+    assert_eq!(problems(&p), ["w/veld.toml: E0701"]);
+    fs::remove_file(&config).unwrap();
+    p.disk_changed(slice::from_ref(&config));
+    p.refresh();
+    assert_eq!(problems(&p), ["app/veld.toml: E0701"]);
+}
+
+#[test]
+fn a_workspace_in_an_inline_table_reports_a_mistake_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = "workspace = { name = \"w\", members = [\"app\"] }\n";
+    write(
+        tmp.path(),
+        &[
+            ("w/veld.toml", root),
+            ("w/app/veld.toml", "[service]\nnam = \"a\"\n"),
+        ],
+    );
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    assert_eq!(problems(&p), ["w/veld.toml: E0701"]);
 }
