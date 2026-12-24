@@ -37,6 +37,7 @@ mod rules_tests;
 mod scan;
 mod scope;
 pub mod server;
+pub mod symbols;
 pub mod text;
 pub mod uri;
 mod uses;

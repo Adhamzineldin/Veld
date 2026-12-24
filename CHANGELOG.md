@@ -23,6 +23,7 @@ Restores the v1 features that 2.0.0-beta.1 dropped and the owner kept (see [`doc
 - **Website playground** (`/playground`): the real engine compiled to WebAssembly (`crates/veld-wasm`: compile, generate, format, OpenAPI export). Editor with live diagnostics, example presets, target picker, file tree, copy and zip download, offline after first load. `cargo test -p veld-wasm` proves every example and preset is byte-identical to the CLI, and `npm run test:wasm` replays that through the built `.wasm`.
 - **Lint** inside `veld check`: every v1 rule (unused model, empty service, empty model, empty constant, missing description, deprecated endpoint and field, file naming) plus the case rules of `spec/language.md` section 8. Codes `L0001` to `L0013`, levels `off`, `warn` or `error` under `[lint]` in `veld.toml`.
 - **"Did you mean" suggestions** on unknown types, modules, packages, annotations, imports and enum variants, also across modules and packages (`Usr` suggests `User` of another module together with the `use` line).
+- **Go to symbol in workspace** in the editors: declarations and their members by name.
 - **`prefix`** in `[project]` and `[services.<name>]`, prepended to every service prefix in the IR.
 - **`consumes = ["*"]`** (every other service).
 - **Dependency graph** (`veld check --graph text|dot|json`) with cycles reported.

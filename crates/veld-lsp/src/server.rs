@@ -18,7 +18,7 @@ use lsp_types::{
     SemanticTokensOptions, SemanticTokensResult, SemanticTokensServerCapabilities,
     ServerCapabilities, TextDocumentPositionParams, TextDocumentSyncCapability,
     TextDocumentSyncKind, TextDocumentSyncOptions, Uri, WorkspaceFolder,
-    WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities,
+    WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities, WorkspaceSymbolParams,
 };
 use serde::de::DeserializeOwned;
 use veld_compiler::FileId;
@@ -26,7 +26,7 @@ use veld_compiler::FileId;
 use crate::projects::Projects;
 use crate::uri::uri_to_path;
 use crate::workspace::Analysis;
-use crate::{actions, complete, hover, nav, outline};
+use crate::{actions, complete, hover, nav, outline, symbols};
 
 /// Errors that end the server.
 #[derive(Debug, thiserror::Error)]
@@ -79,6 +79,7 @@ pub fn capabilities() -> ServerCapabilities {
                 work_done_progress_options: lsp_types::WorkDoneProgressOptions::default(),
             },
         )),
+        workspace_symbol_provider: Some(OneOf::Left(true)),
         workspace: Some(WorkspaceServerCapabilities {
             workspace_folders: Some(WorkspaceFoldersServerCapabilities {
                 supported: Some(true),
@@ -308,6 +309,7 @@ impl<'c> Server<'c> {
             "textDocument/prepareRename" => self.with_position(req, Self::prepare_rename),
             "textDocument/rename" => self.rename(req),
             "textDocument/codeAction" => self.code_actions(req),
+            "workspace/symbol" => self.workspace_symbols(req),
             other => Err((REQUEST_FAILED, format!("unsupported request `{other}`"))),
         };
         let response = match reply {
@@ -402,6 +404,11 @@ impl<'c> Server<'c> {
             return json(Vec::<lsp_types::CodeActionOrCommand>::new());
         }
         json(actions::quick_fixes(a, file, p.range))
+    }
+
+    fn workspace_symbols(&self, req: Request) -> Reply {
+        let p: WorkspaceSymbolParams = params(req.params)?;
+        json(symbols::find(&self.projects, &p.query))
     }
 
     fn completion(&self, a: &Analysis, file: FileId, offset: usize) -> Reply {

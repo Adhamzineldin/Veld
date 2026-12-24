@@ -620,3 +620,92 @@ fn quick_fixes_are_the_compilers_fix_its() {
     assert_eq!(actions(&mut c, 3, json!(["refactor"])), json!([]));
     c.shutdown();
 }
+
+#[test]
+fn every_folder_is_its_own_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let toml = "[service]\nname = \"s\"\n[lint]\nunused-model = \"off\"\n";
+    let strict = "[service]\nname = \"s\"\n";
+    // The same names in both, and a problem in the second that no one has opened.
+    let (one, two) = (tmp.path().join("one"), tmp.path().join("two"));
+    write(&one, &[("veld.toml", toml), ("contracts/a.veld", SAME)]);
+    let broken = SAME.replace("uuid", "uid");
+    write(&two, &[("veld.toml", toml), ("contracts/a.veld", &broken)]);
+    let (a, b) = (
+        uri(&one.join("contracts/a.veld")),
+        uri(&two.join("contracts/a.veld")),
+    );
+    let mut c = Client::start_with(&[&one, &two], json!({}));
+    assert_eq!(code(&c.diagnostics(&b, not_empty)[0]), "E0205");
+
+    // An unsaved change of one project is not seen by the other.
+    c.open(&a, &SAME.replace("Same", "Other"));
+    let names = |c: &mut Client, query: &str| -> Vec<(String, String)> {
+        let found = c.request("workspace/symbol", json!({"query": query}));
+        let text = |v: &Value| v.as_str().unwrap().to_owned();
+        let found = found.as_array().unwrap().iter();
+        found
+            .map(|s| (text(&s["name"]), text(&s["location"]["uri"])))
+            .collect()
+    };
+    assert_eq!(names(&mut c, "same"), [("Same".to_owned(), b.clone())]);
+    assert_eq!(names(&mut c, "OTH"), [("Other".to_owned(), a.clone())]);
+
+    // The config of one has no say in the other.
+    fs::write(two.join("contracts/a.veld"), SAME).unwrap();
+    fs::write(two.join("veld.toml"), strict).unwrap();
+    let changed = json!({"changes": [{"uri": uri(&two.join("veld.toml")), "type": 2}]});
+    c.notify("workspace/didChangeWatchedFiles", changed);
+    assert_eq!(
+        code(&c.diagnostics(&b, |d| d.iter().any(|x| code(x) == "L0001"))[0]),
+        "L0001"
+    );
+
+    // A removed folder takes its problems with it, and brings them back.
+    let change =
+        |added: Value, removed: Value| json!({"event": {"added": added, "removed": removed}});
+    c.notify(
+        "workspace/didChangeWorkspaceFolders",
+        change(json!([]), json!([folder(&two)])),
+    );
+    assert!(c.diagnostics(&b, is_empty).is_empty());
+    assert_eq!(names(&mut c, "same"), []);
+    c.notify(
+        "workspace/didChangeWorkspaceFolders",
+        change(json!([folder(&two)]), json!([])),
+    );
+    c.diagnostics(&b, not_empty);
+    c.shutdown();
+}
+
+const SAME: &str = "/// The same in two projects.\nmodel Same {\n  id: uuid\n}\n";
+
+fn write(root: &Path, files: &[(&str, &str)]) {
+    for (path, text) in files {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+}
+
+#[test]
+fn workspace_symbols_find_members_and_put_the_nearest_first() {
+    let tmp = project();
+    let mut c = Client::start(tmp.path());
+    let users = uri(&tmp.path().join("iam/users.veld"));
+    let found = c.request("workspace/symbol", json!({"query": "user"}));
+    assert_eq!(found[0]["name"], "User");
+    assert_eq!(found[0]["location"]["uri"], users.as_str());
+    let field = c.request("workspace/symbol", json!({"query": "owner"}));
+    assert_eq!(field[0]["containerName"], "Order");
+    // Nothing of the prelude, which has no file.
+    let all = c.request("workspace/symbol", json!({"query": ""}));
+    let all = all.as_array().unwrap();
+    assert!(
+        all.iter()
+            .all(|s| s["location"]["uri"].as_str().unwrap().ends_with(".veld"))
+    );
+    assert!(all.iter().any(|s| s["name"] == "Orders"));
+    assert!(all.iter().all(|s| s["containerName"].is_null()));
+    c.shutdown();
+}
