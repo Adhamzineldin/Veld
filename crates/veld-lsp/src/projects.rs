@@ -2,11 +2,17 @@
 //! any number of projects, and each project is analysed by itself: its packages, its config and
 //! its problems never mix with the ones of another.
 //!
-//! A project is a `veld.toml` that is not a member of another one, above a folder or below it.
-//! The `.veld` files of a folder without one are one loose project, and open files outside of
-//! all of these are another. A file belongs to the innermost project around it.
+//! A project is a `veld.toml` that is not a member of another one: above a folder, below it or
+//! around an open file. The `.veld` files of a folder without one are one loose project, and open
+//! files outside of all of these are another.
+//!
+//! A contract belongs to the project that reads its directory, which need not be inside the
+//! project (`spec/workspace.md` section 8), else to the innermost project around it. Several
+//! projects may read one directory. Each is told what changes there and each reports what it
+//! finds.
 
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -33,9 +39,18 @@ struct Document {
 struct Project {
     /// `None` for the open files outside of every folder and project.
     root: Option<PathBuf>,
+    /// The directories it reads contracts and catalogs from. None for loose files.
+    reads: Vec<PathBuf>,
     ws: Workspace,
     analysis: Option<Analysis>,
     dirty: bool,
+}
+
+/// Where a project was found.
+#[derive(Debug)]
+struct Place {
+    root: PathBuf,
+    reads: Vec<PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -43,6 +58,9 @@ pub struct Projects {
     folders: Vec<PathBuf>,
     documents: BTreeMap<String, Document>,
     projects: Vec<Project>,
+    /// Every `veld.toml` that was found, and those of them found only around an open file.
+    configs: BTreeSet<String>,
+    visited: BTreeSet<String>,
     /// A folder or a `veld.toml` came, went or changed: find the projects again.
     moved: bool,
 }
@@ -66,31 +84,45 @@ impl Projects {
 
     /// An editor opened a file or changed it.
     pub fn open(&mut self, path: &Path, version: i32, text: String) {
-        match self.owner(path).and_then(|i| self.projects.get_mut(i)) {
-            Some(p) if p.root.is_some() && !is_config(path) => {
+        let known = self.documents.contains_key(&path_key(path));
+        let readers = self.readers(path);
+        // The first file of a project that is too deep, or outside, brings the project with it.
+        if is_config(path) || readers.is_empty() || (!known && self.is_undiscovered(path)) {
+            self.moved = true;
+        }
+        for i in readers {
+            if let Some(p) = self.projects.get_mut(i) {
                 p.ws.open(path, text.clone());
                 p.dirty = true;
             }
-            _ => self.moved = true,
         }
-        let path = path.to_path_buf();
         let document = Document {
-            path: path.clone(),
+            path: path.to_path_buf(),
             text,
             version,
         };
-        self.documents.insert(path_key(&path), document);
+        self.documents.insert(path_key(path), document);
     }
 
     pub fn close(&mut self, path: &Path) {
         self.documents.remove(&path_key(path));
-        match self.owner(path).and_then(|i| self.projects.get_mut(i)) {
-            Some(p) if p.root.is_some() && !is_config(path) => {
+        let config = config::find_config(path).ok();
+        let visited = config.is_some_and(|c| self.visited.contains(&path_key(&c)));
+        // The project of its last open file leaves with it, and so does a file without one.
+        self.moved |= visited || is_config(path);
+        for i in self.readers(path) {
+            if let Some(p) = self.projects.get_mut(i) {
+                self.moved |= p.root.is_none();
                 p.ws.close(path);
                 p.dirty = true;
             }
-            _ => self.moved = true,
         }
+    }
+
+    /// Whether the nearest `veld.toml` around a file was not found below or above a folder.
+    fn is_undiscovered(&self, path: &Path) -> bool {
+        let config = config::find_config(path).ok();
+        config.is_some_and(|c| !self.configs.contains(&path_key(&c)))
     }
 
     /// Files changed on the disk.
@@ -147,44 +179,81 @@ impl Projects {
         })
     }
 
-    /// The problems of every file of every project; files without one have an empty list.
+    /// The problems of every file; files without one have an empty list. A file that several
+    /// projects read has the problems of each, and those they agree on once.
     #[must_use]
     pub fn diagnostics(&self) -> BTreeMap<Uri, Vec<Diagnostic>> {
-        let mut out = BTreeMap::new();
-        for (a, owns) in self.analyses() {
-            out.extend(diag::all(a).into_iter().filter(|(uri, _)| owns(uri)));
+        let mut out: BTreeMap<Uri, Vec<Diagnostic>> = BTreeMap::new();
+        for (i, p) in self.projects.iter().enumerate() {
+            let speaks_for = |uri: &Uri| {
+                uri_to_path(uri).is_some_and(|path| {
+                    let readers = self.readers(&path);
+                    readers.is_empty() || readers.contains(&i)
+                })
+            };
+            let found = p.analysis.iter().flat_map(diag::all);
+            for (uri, diagnostics) in found.filter(|(uri, _)| speaks_for(uri)) {
+                let list = out.entry(uri).or_default();
+                for d in diagnostics {
+                    if !list.contains(&d) {
+                        list.push(d);
+                    }
+                }
+            }
         }
         out
     }
 
-    /// The innermost project around a file, or else one that reads it from elsewhere.
+    /// The project that answers for a file.
     fn owner(&self, path: &Path) -> Option<usize> {
-        let around = self.projects.iter().enumerate().filter_map(|(i, p)| {
-            let root = p.root.as_deref()?;
-            is_within(path, root).then(|| (path_key(root).len(), i))
-        });
-        let reads = |p: &Project| {
-            let a = p.analysis.as_ref();
-            a.is_some_and(|a| a.file_for(path).is_some())
+        self.readers(path).into_iter().next()
+    }
+
+    /// The projects a file is part of: every one that reads its directory, the closest first,
+    /// else the innermost one around it, else the one that was given the open file.
+    fn readers(&self, path: &Path) -> Vec<usize> {
+        let mut reading = Vec::new();
+        if !is_config(path) {
+            reading = self.around(path, |p| p.reads.iter().collect());
+        }
+        if reading.is_empty() {
+            reading = self.around(path, |p| p.root.iter().collect());
+            reading.truncate(1);
+        }
+        if reading.is_empty() {
+            let has = |p: &Project| p.root.is_none() && p.ws.buffer_text(path).is_some();
+            reading.extend(self.projects.iter().position(has));
+        }
+        reading
+    }
+
+    /// The projects with a directory that holds `path`, the innermost directory first.
+    fn around(&self, path: &Path, dirs: impl Fn(&Project) -> Vec<&PathBuf>) -> Vec<usize> {
+        let depth = |p: &Project| {
+            let around = dirs(p).into_iter().filter(|d| is_within(path, d));
+            around.map(|d| path_key(d).len()).max()
         };
-        around
-            .max()
-            .map(|(_, i)| i)
-            .or_else(|| self.projects.iter().position(reads))
+        let projects = self.projects.iter().enumerate();
+        let mut found: Vec<_> = projects.filter_map(|(i, p)| Some((depth(p)?, i))).collect();
+        found.sort_by_key(|(depth, i)| (Reverse(*depth), *i));
+        found.into_iter().map(|(_, i)| i).collect()
     }
 
     /// Finds the projects and gives each open file to its own.
     fn find_projects(&mut self) {
-        let roots = self.roots();
+        let places = self.places();
         let mut before = std::mem::take(&mut self.projects);
-        for root in &roots {
-            let nested: Vec<PathBuf> = roots.iter().filter(|r| *r != root).cloned().collect();
+        for (i, place) in places.iter().enumerate() {
+            let root = &place.root;
+            let others = places.iter().enumerate().filter(|(j, _)| *j != i);
+            let others: Vec<&Place> = others.map(|(_, p)| p).collect();
             let same = |p: &Project| p.root.as_deref().map(path_key) == Some(path_key(root));
             // Its last analysis supplies signatures while the contract has errors.
             let known = before.iter().position(same).map(|i| before.swap_remove(i));
             self.projects.push(Project {
                 root: Some(root.clone()),
-                ws: Workspace::new(Some(root.clone())).without(nested),
+                reads: place.reads.clone(),
+                ws: Workspace::new(Some(root.clone())).without(taken(root, &others)),
                 analysis: known.and_then(|p| p.analysis),
                 dirty: true,
             });
@@ -192,14 +261,21 @@ impl Projects {
         let mut outside = Workspace::new(None);
         let mut any_outside = false;
         for d in self.documents.values() {
-            let owner = self.owner(&d.path).and_then(|i| self.projects.get_mut(i));
-            any_outside |= owner.is_none();
-            let ws = owner.map_or(&mut outside, |p| &mut p.ws);
-            ws.open(&d.path, d.text.clone());
+            let readers = self.readers(&d.path);
+            if readers.is_empty() {
+                any_outside = true;
+                outside.open(&d.path, d.text.clone());
+            }
+            for i in readers {
+                if let Some(p) = self.projects.get_mut(i) {
+                    p.ws.open(&d.path, d.text.clone());
+                }
+            }
         }
         if any_outside {
             self.projects.push(Project {
                 root: None,
+                reads: Vec::new(),
                 ws: outside,
                 analysis: None,
                 dirty: true,
@@ -207,44 +283,87 @@ impl Projects {
         }
     }
 
-    /// The directory of every project, outer ones first.
-    fn roots(&self) -> Vec<PathBuf> {
-        let mut configs = BTreeMap::new();
-        let mut add = |path: PathBuf| configs.insert(path_key(&path), path);
+    /// Every `veld.toml` above and below the folders and around the open files.
+    fn find_configs(&mut self) -> Vec<PathBuf> {
+        let mut found = Vec::new();
         for folder in &self.folders {
-            config::find_config(folder).ok().and_then(&mut add);
-            let mut below = Vec::new();
-            find_configs(folder, 0, &mut below);
-            below.into_iter().for_each(|c| drop(add(c)));
+            found.extend(config::find_config(folder));
+            configs_below(folder, 0, &mut found);
         }
+        self.configs = found.iter().map(|c| path_key(c)).collect();
+        self.visited.clear();
         for d in self.documents.values() {
-            if !self.folders.iter().any(|f| is_within(&d.path, f)) {
-                config::find_config(&d.path).ok().and_then(&mut add);
+            let Ok(config) = config::find_config(&d.path) else {
+                continue;
+            };
+            if self.configs.insert(path_key(&config)) {
+                self.visited.insert(path_key(&config));
+                found.push(config);
             }
         }
-        let mut configs: Vec<PathBuf> = configs.into_values().collect();
-        configs.sort_by_key(|c| c.components().count());
+        found.sort_by_key(|c| (c.components().count(), path_key(c)));
+        found.dedup_by_key(|c| path_key(c));
+        found
+    }
+
+    /// The place of every project, outer ones first, then the folders with loose files.
+    fn places(&mut self) -> Vec<Place> {
+        let configs = self.find_configs();
         let read = |p: &Path| self.documents.get(&path_key(p)).map(|d| d.text.clone());
-        let mut roots: Vec<PathBuf> = Vec::new();
+        let mut places: Vec<Place> = Vec::new();
         for path in configs {
-            let Some(dir) = path.parent() else { continue };
-            let root = match config::load_with(&path, &read) {
-                Ok(project) => project.root,
-                Err(_) => workspace_around(dir, &read),
-            };
-            if !roots.iter().any(|r| path_key(r) == path_key(&root)) {
-                roots.push(root);
+            let place = place_of(&path, &read);
+            if !places
+                .iter()
+                .any(|p| path_key(&p.root) == path_key(&place.root))
+            {
+                places.push(place);
             }
         }
         let mut folders = self.folders.clone();
         folders.sort_by_key(|f| f.components().count());
         for folder in folders {
-            if !roots.iter().any(|r| is_within(&folder, r)) {
-                roots.push(folder);
+            if !places.iter().any(|p| is_within(&folder, &p.root)) {
+                places.push(Place {
+                    root: folder,
+                    reads: Vec::new(),
+                });
             }
         }
-        roots
+        places
     }
+}
+
+/// The project a `veld.toml` belongs to.
+fn place_of(path: &Path, read: &impl Fn(&Path) -> Option<String>) -> Place {
+    if let Ok(project) = config::load_with(path, read) {
+        let messages = project.packages.iter().filter_map(|p| p.messages.as_ref());
+        let messages: Vec<PathBuf> = messages.map(|m| m.dir.clone()).collect();
+        let contracts = project.packages.iter().map(|p| p.root.clone());
+        return Place {
+            reads: contracts.chain(messages).collect(),
+            root: project.root,
+        };
+    }
+    let dir = path.parent().unwrap_or(path);
+    let around = workspace_around(dir, read);
+    // A mistake in a member is shown in its workspace, which it breaks as well. A workspace that
+    // is fine does not know the member, and the error is about the file itself.
+    let unlisted = config::load_with(&around.join(CONFIG_FILE), read).is_ok();
+    Place {
+        root: if unlisted { dir.to_path_buf() } else { around },
+        reads: Vec::new(),
+    }
+}
+
+/// The directories that a search for the loose files of `root` leaves to the other projects.
+fn taken(root: &Path, others: &[&Place]) -> Vec<PathBuf> {
+    let reads = || others.iter().flat_map(|p| &p.reads);
+    if reads().any(|dir| is_within(root, dir)) {
+        return vec![root.to_path_buf()];
+    }
+    let roots = others.iter().map(|p| &p.root);
+    roots.chain(reads()).cloned().collect()
 }
 
 /// The workspace a config with a mistake is shown in: the nearest `[workspace]` around it, else
@@ -273,7 +392,7 @@ fn is_within(path: &Path, dir: &Path) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-fn find_configs(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+fn configs_below(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     let config = dir.join(CONFIG_FILE);
     if config.is_file() {
         out.push(config);
@@ -287,7 +406,7 @@ fn find_configs(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     for e in entries.flatten() {
         // Links are not followed.
         if e.file_type().is_ok_and(|t| t.is_dir()) && is_searched(&e.file_name()) {
-            find_configs(&e.path(), depth + 1, out);
+            configs_below(&e.path(), depth + 1, out);
         }
     }
 }
@@ -295,6 +414,7 @@ fn find_configs(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nav::{self, RenameError};
 
     const LIBRARY: &str = "[service]\nname = \"s\"\ncontracts = \".\"\n";
 
@@ -337,9 +457,12 @@ mod tests {
                 ("repo/notes/loose.veld", "model Loose {\n  id: uuid\n}\n"),
             ],
         );
-        // A config in a workspace that does not list it is not a project for the command either.
-        // Below the folder, with the folder itself for the loose files.
-        assert_eq!(found(tmp.path(), &["repo"]), ["repo/shop", "repo"]);
+        // A config in a workspace that does not list it is an error of its own (`E0710`). The
+        // folder itself has the loose files.
+        assert_eq!(
+            found(tmp.path(), &["repo"]),
+            ["repo/shop", "repo/shop/tools/own", "repo"]
+        );
         // Two members of one workspace opened as folders are one project.
         assert_eq!(
             found(tmp.path(), &["repo/shop/app", "repo/shop/iam"]),
@@ -421,6 +544,200 @@ mod tests {
         p.close(&alone);
         p.refresh();
         assert!(p.locate(&alone).is_none());
+    }
+
+    const QUIET: &str = "[lint]\nunused-model = \"off\"\nmissing-description = \"off\"\n";
+    const MONEY: &str = "model Money {\n  n: int\n}\n";
+
+    /// A workspace in `name` whose library is the directory `shared` beside it.
+    fn with_shared_library(root: &Path, name: &str) {
+        let workspace =
+            format!("[workspace]\nname = \"{name}\"\nmembers = [\"app\", \"lib\"]\n{QUIET}");
+        let library = "[library]\nname = \"common\"\ncontracts = \"../../shared\"\n";
+        let user = "use common:money.{Money}\nmodel A {\n  m: Money\n}\n";
+        write(
+            &root.join(name),
+            &[
+                ("veld.toml", &workspace),
+                ("lib/veld.toml", library),
+                ("app/veld.toml", LIBRARY),
+                ("app/a.veld", user),
+            ],
+        );
+        write(root, &[("shared/money.veld", MONEY)]);
+    }
+
+    /// The problems of a window as `file: code`.
+    fn problems(p: &Projects) -> Vec<String> {
+        let code = |d: &Diagnostic| match &d.code {
+            Some(lsp_types::NumberOrString::String(code)) => code.clone(),
+            Some(lsp_types::NumberOrString::Number(_)) | None => String::new(),
+        };
+        let of_file = |(uri, found): (Uri, Vec<Diagnostic>)| -> Vec<String> {
+            let path = uri_to_path(&uri).unwrap();
+            let dir = path.parent().unwrap().file_name().unwrap();
+            let place = Path::new(dir).join(path.file_name().unwrap());
+            let place = place.to_string_lossy().replace('\\', "/");
+            found
+                .iter()
+                .map(|d| format!("{place}: {}", code(d)))
+                .collect()
+        };
+        p.diagnostics().into_iter().flat_map(of_file).collect()
+    }
+
+    /// The number of edits of a rename of `Money` at its declaration.
+    fn rename_money(p: &Projects, shared: &Path) -> Result<usize, RenameError> {
+        let (a, file) = p.locate(shared).unwrap();
+        let edit = nav::rename(a, file, 6, "Cash")?;
+        Ok(edit.changes.unwrap().values().map(Vec::len).sum())
+    }
+
+    #[test]
+    fn contracts_beside_a_project_belong_to_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        with_shared_library(tmp.path(), "backend");
+        // The folder is the repository, whose loose files are not the ones of the library.
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        let shared = tmp.path().join("shared/money.veld");
+        p.open(&shared, 1, MONEY.to_owned());
+        p.refresh();
+        assert_eq!(problems(&p), [""; 0]);
+        let (a, file) = p.locate(&shared).unwrap();
+        assert_eq!(a.index.file(file).unwrap().package, "common");
+        // The declaration, the import and the field.
+        assert_eq!(rename_money(&p, &shared), Ok(3));
+        // A new file there is part of it before it is saved.
+        let coins = tmp.path().join("shared/coins.veld");
+        p.open(
+            &coins,
+            1,
+            "use money.{Money}\nmodel Coin { m: Money }\n".into(),
+        );
+        p.refresh();
+        assert_eq!(problems(&p), [""; 0]);
+    }
+
+    #[test]
+    fn a_directory_of_two_projects_is_followed_by_both() {
+        let tmp = tempfile::tempdir().unwrap();
+        with_shared_library(tmp.path(), "one");
+        with_shared_library(tmp.path(), "two");
+        let folders = ["one", "two"].map(|f| tmp.path().join(f));
+        let mut p = Projects::new(folders.to_vec());
+        let shared = tmp.path().join("shared/money.veld");
+        p.open(&shared, 1, MONEY.to_owned());
+        p.refresh();
+        assert_eq!(problems(&p), [""; 0]);
+        // Both see the unsaved text, and an error in it is reported once.
+        p.open(&shared, 2, "model Cash {\n  n: Nope\n}\n".into());
+        p.refresh();
+        assert_eq!(
+            problems(&p),
+            [
+                "app/a.veld: E0205",
+                "shared/money.veld: E0205",
+                "app/a.veld: E0205"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_outside_project_leaves_with_its_last_open_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let broken = "model X {\n  a: Nope\n}\n";
+        write(
+            tmp.path(),
+            &[
+                ("work/veld.toml", LIBRARY),
+                ("other/veld.toml", LIBRARY),
+                ("other/x.veld", broken),
+                ("other/y.veld", &broken.replace('X', "Y")),
+            ],
+        );
+        let mut p = Projects::new(vec![tmp.path().join("work")]);
+        let files = ["other/x.veld", "other/y.veld"].map(|f| tmp.path().join(f));
+        for f in &files {
+            p.open(f, 1, fs::read_to_string(f).unwrap());
+        }
+        p.refresh();
+        let both = ["other/x.veld: E0205", "other/y.veld: E0205"];
+        assert_eq!(problems(&p), both);
+        p.close(&files[0]);
+        p.refresh();
+        assert_eq!(problems(&p), both, "its project still has an open file");
+        p.close(&files[1]);
+        assert!(p.refresh());
+        assert_eq!(problems(&p), [""; 0]);
+    }
+
+    #[test]
+    fn an_open_file_brings_a_project_the_search_does_not_find() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (deep, built) = ("a/b/c/d/e/f/g", "build");
+        for dir in [deep, built] {
+            write(
+                &tmp.path().join(dir),
+                &[
+                    ("veld.toml", &format!("{LIBRARY}{QUIET}")),
+                    ("t.veld", "use u.{U}\nmodel T {\n  u: U\n}\n"),
+                    ("u.veld", "model U {\n  a: int\n}\n"),
+                ],
+            );
+        }
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        p.refresh();
+        for dir in [deep, built] {
+            let file = tmp.path().join(dir).join("t.veld");
+            p.open(&file, 1, fs::read_to_string(&file).unwrap());
+            p.refresh();
+            assert_eq!(problems(&p), [""; 0], "{dir}");
+            assert!(p.locate(&file).unwrap().0.config_path.is_some(), "{dir}");
+        }
+    }
+
+    #[test]
+    fn a_member_that_its_workspace_does_not_list_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let workspace = "[workspace]\nname = \"w\"\nmembers = [\"app\"]\n";
+        write(
+            tmp.path(),
+            &[
+                ("veld.toml", workspace),
+                ("app/veld.toml", LIBRARY),
+                ("tools/veld.toml", LIBRARY),
+                ("tools/t.veld", "use u.{U}\nmodel T {\n  u: U\n}\n"),
+                ("tools/u.veld", "model U {\n  a: int\n}\n"),
+            ],
+        );
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        p.refresh();
+        assert_eq!(problems(&p), ["tools/veld.toml: E0710"]);
+        // Listing it is the fix, and it is seen before it is saved.
+        let listed = workspace.replace("\"app\"", "\"app\", \"tools\"");
+        write(
+            tmp.path(),
+            &[("tools/veld.toml", &LIBRARY.replace("\"s\"", "\"t\""))],
+        );
+        p.open(&tmp.path().join("veld.toml"), 1, format!("{listed}{QUIET}"));
+        p.refresh();
+        assert_eq!(problems(&p), [""; 0]);
+    }
+
+    #[test]
+    fn typing_outside_of_every_folder_does_not_search_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), &[("work/veld.toml", LIBRARY)]);
+        let mut p = Projects::new(vec![tmp.path().join("work")]);
+        let alone = tmp.path().join("alone.veld");
+        p.open(&alone, 1, "model A { b: Nope }\n".into());
+        p.refresh();
+        let found = problems(&p);
+        assert_eq!(found.len(), 1, "{found:?}");
+        p.open(&alone, 2, "model A { b: int }\n".into());
+        assert!(!p.moved, "the projects are the same");
+        assert!(p.refresh());
+        assert_eq!(problems(&p), [""; 0]);
     }
 
     #[test]

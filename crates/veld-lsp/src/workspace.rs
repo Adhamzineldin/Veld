@@ -34,8 +34,8 @@ struct Buffer {
 #[derive(Debug, Default)]
 pub struct Workspace {
     pub root: Option<PathBuf>,
-    /// Directories below the root that are projects of their own.
-    nested: Vec<PathBuf>,
+    /// Directories whose contracts are part of other projects.
+    taken: Vec<PathBuf>,
     buffers: BTreeMap<String, Buffer>,
 }
 
@@ -251,15 +251,15 @@ impl Workspace {
     pub fn new(root: Option<PathBuf>) -> Self {
         Self {
             root,
-            nested: Vec::new(),
+            taken: Vec::new(),
             buffers: BTreeMap::new(),
         }
     }
 
-    /// Leaves the contracts of `nested` to their own projects when it looks for loose files.
+    /// Leaves the contracts of `taken` to their own projects when it looks for loose files.
     #[must_use]
-    pub fn without(self, nested: Vec<PathBuf>) -> Self {
-        Self { nested, ..self }
+    pub fn without(self, taken: Vec<PathBuf>) -> Self {
+        Self { taken, ..self }
     }
 
     pub fn open(&mut self, path: &Path, text: String) {
@@ -314,23 +314,7 @@ impl Workspace {
             Some(ir) => (Sigs::from_ir(ir), false),
             None => (prev.cloned().unwrap_or_default(), true),
         };
-        let mut by_key = BTreeMap::new();
-        let files = index
-            .files
-            .iter()
-            .map(|f| {
-                let path = paths.get(&(f.package.clone(), f.rel_path.clone())).cloned();
-                if let Some(p) = &path {
-                    by_key.insert(path_key(p), f.id);
-                }
-                let text = index.sources.text(f.id).unwrap_or("");
-                FileMeta {
-                    uri: path.as_deref().and_then(path_to_uri),
-                    path,
-                    lines: LineIndex::new(text),
-                }
-            })
-            .collect();
+        let (files, by_key) = file_table(&index, &paths);
         let mut analysis = Analysis {
             index,
             files,
@@ -400,8 +384,8 @@ impl Workspace {
     }
 
     fn walk(&self, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-        let own = self.nested.iter().any(|n| path_key(n) == path_key(dir));
-        if own || depth > 6 || out.len() >= MAX_AD_HOC_FILES {
+        let taken = self.taken.iter().any(|t| path_key(t) == path_key(dir));
+        if taken || depth > 6 || out.len() >= MAX_AD_HOC_FILES {
             return;
         }
         let Ok(entries) = fs::read_dir(dir) else {
@@ -419,6 +403,26 @@ impl Workspace {
             }
         }
     }
+}
+
+/// Where each file of the index lives, by its id, and the ids by path.
+fn file_table(
+    index: &Index,
+    paths: &BTreeMap<(String, String), PathBuf>,
+) -> (Vec<FileMeta>, BTreeMap<String, FileId>) {
+    let mut by_key = BTreeMap::new();
+    let files = index.files.iter().map(|f| {
+        let path = paths.get(&(f.package.clone(), f.rel_path.clone())).cloned();
+        if let Some(p) = &path {
+            by_key.insert(path_key(p), f.id);
+        }
+        FileMeta {
+            uri: path.as_deref().and_then(path_to_uri),
+            path,
+            lines: LineIndex::new(index.sources.text(f.id).unwrap_or("")),
+        }
+    });
+    (files.collect(), by_key)
 }
 
 /// The registry packages of `[dependencies]` that are installed. They have no path, so the

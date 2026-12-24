@@ -14,7 +14,8 @@ features come from the language server that ships inside the `veld` binary (`vel
   the contract is refused with the reason
 
 Every `veld.toml` below or above the open folders is a project of its own, and a workspace with its
-members is one project.
+members is one project. One that is more than six levels deep, or in a directory such as `build` or
+`node_modules`, is found when a file of it is opened.
 
 The TextMate grammar (`syntaxes/veld.tmLanguage.json`) is generated from the compiler's language
 table with `cargo xtask codegen`. Do not edit it by hand.
