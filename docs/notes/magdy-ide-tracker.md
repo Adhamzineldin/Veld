@@ -38,18 +38,26 @@ committed after every task. Git is the authority on commits; a result here names
 
 | # | Finding | State |
 |---|---|---|
-| 1 | Contracts outside the directory of their `veld.toml` are given to the loose folder: false errors, and a rename that breaks the contract | open |
-| 2 | A rename in a directory that two projects share breaks the second one | open |
-| 3 | One catalog error or `E0206` blocks every rename, with an empty reason | open |
-| 4 | A rename leaves the old name in `issues[].path` of an example | open |
-| 5 | VS Code: cancelling leaves a `post-generate` hook running and blocks the commands | open |
-| 6 | VS Code: one failed start blocks every later restart | open |
-| 7 | Problems of an outside project stay after its last file is closed | open |
-| 8 | An unlisted member, a deep `veld.toml` and one below `build` are ignored without a word | open |
-| 9 | The guides describe a beta upload that the marketplace refuses | open |
-| 10 | The release job of the plugins has a token that can write | open |
-| 11 | JetBrains: a relative path setting starts a program of an untrusted project | open |
-| 12 | The translation check of a rename matches a part of a package name | open |
+| 1 | Contracts outside the directory of their `veld.toml` are given to the loose folder: false errors, and a rename that breaks the contract | fixed in `a1f9d9c5` |
+| 2 | A rename in a directory that two projects share breaks the second one | fixed in `a1f9d9c5`: the rename is refused, and both projects follow the file |
+| 3 | One catalog error or `E0206` blocks every rename, with an empty reason | fixed in `64481b83` |
+| 4 | A rename leaves the old name in `issues[].path` of an example | fixed in `64481b83` |
+| 5 | VS Code: cancelling leaves a `post-generate` hook running and blocks the commands | fixed in `3971629b` |
+| 6 | VS Code: one failed start blocks every later restart | fixed in `3971629b` |
+| 7 | Problems of an outside project stay after its last file is closed | fixed in `a1f9d9c5` |
+| 8 | An unlisted member, a deep `veld.toml` and one below `build` are ignored without a word | fixed in `a1f9d9c5` |
+| 9 | The guides describe a beta upload that the marketplace refuses | fixed in `a487a596` |
+| 10 | The release job of the plugins has a token that can write | fixed in `a487a596` |
+| 11 | JetBrains: a relative path setting starts a program of an untrusted project | fixed in `91d5a96a` |
+| 12 | The translation check of a rename matches a part of a package name | fixed in `64481b83` |
+
+Found while fixing them, and fixed too:
+
+- While a `veld.toml` was broken, every import of its contracts was reported as unknown (`a1f9d9c5`).
+- JetBrains: a changed path turned the server off for good when no Veld file had been opened in the
+  window yet (`91d5a96a`).
+
+The same reader checks the fixes (`34b02b2f..a487a596`): running.
 
 ## Results
 
@@ -61,9 +69,11 @@ committed after every task. Git is the authority on commits; a result here names
 | Broker adapters against live Kafka and RabbitMQ | | not run: no broker here. They compile against the real clients |
 | `--prove` (5 tests) | | skipped: no SMT solver here; CI installs Z3 on Linux |
 | Tests against a running registry (3) | | not run, as in CI on Windows |
-| JetBrains plugin | IntelliJ 2024.3.5 and 2026.1 | 23 of 23 in each, none skipped |
-| VS Code extension | unit | 29 of 29 |
-| VS Code package, installed | 1.85.0 and 1.151.1 | 7 of 7 in each |
+| JetBrains plugin | IntelliJ 2024.3.5 and 2026.1 | 26 of 26 in each, none skipped (at `a487a596`) |
+| VS Code extension | unit | 34 of 34 (at `a487a596`) |
+| VS Code extension, from source | 1.85.0 and 1.151.1 | 7 of 7 in each (at `3971629b`) |
+| Language server and the crates it uses | this folder | all pass; clippy, format and `codegen --check` are clean (at `a487a596`) |
+| VS Code package, installed | 1.85.0 and 1.151.1 | 7 of 7 in each (candidate of `0016806a`) |
 | npm package, installed from a mirror | path with a space and an accent | server starts through npm's `veld.cmd`, ends, no process left |
 
 ## Interruption of 2026-12-24
