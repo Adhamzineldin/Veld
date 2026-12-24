@@ -112,3 +112,49 @@ fn a_mistyped_key_does_not_hide_the_directory_of_the_config() {
         &[("lib/veld.toml", &inner("contracts"))],
     );
 }
+
+#[test]
+fn a_member_that_leaves_the_list_still_imports_from_the_others() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = "[workspace]\nname = \"w\"\nmembers = [\"app\", \"tools\"]\n";
+    let user = "use app:money.{Money}\nmodel T {\n  m: Money\n}\n";
+    write(
+        tmp.path(),
+        &[
+            ("w/veld.toml", root),
+            ("w/app/veld.toml", "[library]\nname = \"app\"\n"),
+            ("w/app/contracts/money.veld", MONEY),
+            ("w/tools/veld.toml", "[service]\nname = \"tools\"\n"),
+            ("w/tools/contracts/t.veld", user),
+        ],
+    );
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    let money = tmp.path().join("w/app/contracts/money.veld");
+    assert_eq!(rename_money(&p, &money), Ok(3));
+    // The saved file still lists it.
+    let typed = root.replace(", \"tools\"", "");
+    p.open(&tmp.path().join("w/veld.toml"), 1, typed);
+    p.refresh();
+    assert_refused(&p, tmp.path(), &money, &[]);
+}
+
+#[test]
+fn a_broken_project_that_reads_a_wider_directory_is_seen_by_its_loose_contracts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let order = "use common.money.{Money}\nmodel O {\n  m: Money\n}\n";
+    write(
+        tmp.path(),
+        &[
+            ("shared/common/veld.toml", LIBRARY),
+            ("shared/common/money.veld", MONEY),
+            ("shared/orders/o.veld", order),
+            ("tools/veld.toml", "[service]\nname = \"t\"\ncontracts =\n"),
+        ],
+    );
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    let money = tmp.path().join("shared/common/money.veld");
+    let mended = "[service]\nname = \"t\"\ncontracts = \"../shared\"\n";
+    assert_refused(&p, tmp.path(), &money, &[("tools/veld.toml", mended)]);
+}

@@ -181,9 +181,7 @@ impl Projects {
         let unsure = self.projects.iter().filter(unsure);
         let mut broken: Vec<Place> = unsure.filter_map(|p| p.place.clone()).collect();
         for place in &mut broken {
-            if place.certainty == Certainty::Guessed {
-                place.add(&self.traced(place));
-            }
+            place.add(&self.traced(place));
         }
         for p in &mut self.projects {
             let own = p.place.as_ref().filter(|p| !p.reads.is_empty());
@@ -207,18 +205,32 @@ impl Projects {
         }
     }
 
-    /// The directories of other projects that have the contracts a guess needs and does not have.
-    fn traced(&self, guess: &Place) -> Vec<String> {
+    /// Where other projects have the contracts that a project needs and does not have, by keys.
+    fn traced(&self, place: &Place) -> Vec<String> {
         let (mut own, mut others) = (Contracts::new(), Contracts::new());
+        let mut loose = Contracts::new();
         for p in &self.projects {
-            let is_it = p.place.as_ref().is_some_and(|p| p.key == guess.key);
+            let is_it = p.place.as_ref().is_some_and(|p| p.key == place.key);
+            let is_loose = p.place.as_ref().is_none_or(|p| p.reads.is_empty());
             for (key, file) in p.analysis.iter().flat_map(Analysis::contracts) {
-                let is_own = is_it || guess.reads.iter().any(|dir| is_within(key, dir));
-                let side = if is_own { &mut own } else { &mut others };
-                side.insert(key, file);
+                if is_it || place.reads.iter().any(|dir| is_within(key, dir)) {
+                    own.insert(key, file);
+                    continue;
+                }
+                others.insert(key, file);
+                if is_loose {
+                    loose.insert(key, file);
+                }
             }
         }
-        traces::lost_directories(&guess.snapshot, &own, &others)
+        let mut found = traces::lost(&place.snapshot, &own, &others);
+        // Contracts that no other project has may be its own, and tell the same. What they have
+        // is no proof that nothing is lost, so this is asked apart.
+        if place.certainty == Certainty::Guessed {
+            loose.extend(own);
+            found.extend(traces::lost(&[], &loose, &others));
+        }
+        found.into_iter().collect()
     }
 
     /// The analysis of the project a file belongs to, and the file in it.
