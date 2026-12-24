@@ -191,6 +191,12 @@ fn damaged(text: &str) -> Vec<String> {
         all.push(with(&format!("{key}=")));
         all.push(with(&format!("{key}{value}")));
         all.push(with(line.trim_end_matches(['"', ']'])));
+        // The last letter of the last string.
+        if let Some((start, end)) = line.rsplit_once('"') {
+            let mut start = start.to_owned();
+            start.pop();
+            all.push(with(&format!("{start}\"{end}")));
+        }
         all.push(with(&format!("# {line}\n]")));
         all.push(with(&format!("{line} x")));
         all.push(lines[..i].join("\n") + "\n[");

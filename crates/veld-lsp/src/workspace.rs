@@ -11,7 +11,7 @@ use veld_compiler::index::{self, Index};
 use veld_compiler::syntax::ast;
 use veld_compiler::{CompileInput, FileId, PackageInput, SourceFile};
 use veld_ir::PackageKind;
-use veld_project::config::{self, Project};
+use veld_project::config::{self, CONFIG_FILE, Project};
 use veld_project::packages::PackagesError;
 use veld_tools::lint::{LintConfig, UnknownRule};
 
@@ -474,7 +474,7 @@ impl Workspace {
     }
 
     /// Adds the contracts of every package. Returns why they are not all there: one that cannot
-    /// be read stops `veld check` as well. A directory that is not made yet has none.
+    /// be read stops `veld check` as well, and so does a directory that does not exist.
     fn add_project_files(&self, project: &Project, b: &mut InputBuilder) -> Option<String> {
         let mut unread = None;
         for pkg in &project.packages {
@@ -485,10 +485,10 @@ impl Workspace {
                     files
                         .extend(found.map(|(rel, text)| (rel.clone(), (pkg.root.join(rel), text))));
                 }
-                Err(e) if pkg.root.is_dir() => {
+                Err(_) if is_not_made_yet(&pkg.root) => {}
+                Err(e) => {
                     unread.get_or_insert(e.to_string());
                 }
-                Err(_) => {}
             }
             for buf in self.buffers.values() {
                 if let Some(rel) = relative_to(&pkg.root, &buf.path)
@@ -612,6 +612,16 @@ fn installed_packages(project: &Project) -> Result<Vec<PackageInput>, PackagesEr
 pub(crate) fn is_searched(name: &std::ffi::OsStr) -> bool {
     let name = name.to_string_lossy();
     !SKIP_DIRS.contains(&name.as_ref()) && !name.starts_with('.')
+}
+
+/// Whether the contracts of a new project are missing: the default directory beside a `veld.toml`.
+/// `veld check` reports that too, but it is no mistake to show while somebody starts.
+pub(crate) fn is_not_made_yet(contracts: &Path) -> bool {
+    let is_default = contracts
+        .file_name()
+        .is_some_and(|name| name == "contracts");
+    let config = contracts.with_file_name(CONFIG_FILE);
+    is_default && config.is_file() && !contracts.exists()
 }
 
 /// `p` relative to `root` with `/` separators, when `p` is inside `root`.

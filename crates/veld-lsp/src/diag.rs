@@ -186,6 +186,22 @@ mod tests {
     }
 
     #[test]
+    fn a_directory_that_the_config_names_has_to_exist() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("veld.toml");
+        fs::write(
+            config,
+            "[service]\nname = \"a\"\ncontracts = \"ap/contracts\"\n",
+        )
+        .unwrap();
+        let a = Workspace::new(Some(tmp.path().to_path_buf())).analyze(None);
+        assert!(a.has_broken_config());
+        let found: Vec<_> = all(&a).into_values().flatten().collect();
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(found[0].message.contains("ap"), "{}", found[0].message);
+    }
+
+    #[test]
     fn a_broken_config_hides_what_follows_from_it() {
         let tmp = tempfile::tempdir().unwrap();
         let write = |file: &str, text: &str| fs::write(tmp.path().join(file), text).unwrap();

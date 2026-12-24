@@ -16,7 +16,7 @@ use veld_project::config::{self, CONFIG_FILE, Project};
 
 use crate::traces::Needed;
 use crate::uri::dir_key;
-use crate::workspace::is_searched;
+use crate::workspace::{is_not_made_yet, is_searched};
 
 /// How deep below a folder a `veld.toml` is looked for.
 const MAX_DEPTH: usize = 6;
@@ -68,6 +68,11 @@ impl<'a> Configs<'a> {
         let read = self.read;
         let reads = self.loaded.entry(file).or_insert_with_key(|file| {
             let project = config::load_with(file, read).ok()?;
+            // A directory that does not exist is a mistake as well: it is not known what it is.
+            let mut contracts = project.packages.iter().map(|p| &p.root);
+            if contracts.any(|dir| !dir.exists() && !is_not_made_yet(dir)) {
+                return None;
+            }
             Some(by_key(directories_read(&project)))
         });
         Some((root, reads.clone()?))
