@@ -98,6 +98,11 @@ test("what cannot be started is explained", () => {
   // Veld 1 put its programs elsewhere.
   assert.match(without({ [String.raw`${PKG}\package.json`]: '{"version":"0.3.21"}' }), /is Veld 0\.3\.21.*needs Veld 2/);
   const script = String.raw`C:\tools\veld.cmd`;
+  const locked = windows({ [script]: "" });
+  locked.readFile = () => {
+    throw new Error("EPERM");
+  };
+  assert.match(findVeld(script, undefined, locked).problem, /is a script/);
   assert.match(findVeld(script, undefined, windows({ [script]: "@my-veld %*" })).problem, /is a script/);
   assert.match(findVeld("/nope/veld", undefined, host("linux", "x64", {})).problem, /`\/nope\/veld`.*no such file/);
 });

@@ -33,8 +33,10 @@ class Extension implements vscode.Disposable {
   // ---- the program ---------------------------------------------------------------------------
 
   private find(): Found {
-    const setting = vscode.workspace.getConfiguration("veld").get<string>("path");
-    return findVeld(setting, vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
+    // Settings are written by hand, and VS Code passes on a value of a wrong type.
+    const setting = vscode.workspace.getConfiguration("veld").get<unknown>("path");
+    const wanted = typeof setting === "string" ? setting : undefined;
+    return findVeld(wanted, vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
   }
 
   /** The program, after telling the user what is wrong when there is none. */

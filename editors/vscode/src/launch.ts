@@ -139,8 +139,14 @@ function native(file: string, host: Host): Found {
 
 /** The `veld.js` that a `veld.cmd` written by npm, pnpm or yarn runs. */
 function shimTarget(shim: string, host: Host): string | undefined {
+  let text: string;
+  try {
+    text = host.readFile(shim);
+  } catch {
+    return undefined; // It cannot be read, so it is a script like any other.
+  }
   // They all name it relative to themselves: "%dp0%\node_modules\@maayn\veld\bin\veld.js".
-  const named = /"%(?:~dp0|dp0%)[\\/]*([^"%]+[\\/]bin[\\/]veld\.js)"/i.exec(host.readFile(shim));
+  const named = /"%(?:~dp0|dp0%)[\\/]*([^"%]+[\\/]bin[\\/]veld\.js)"/i.exec(text);
   return named ? path.win32.resolve(path.win32.dirname(shim), named[1]) : undefined;
 }
 
