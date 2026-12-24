@@ -25,6 +25,7 @@ pub mod outline;
 #[cfg(test)]
 mod platform_tests;
 pub mod query;
+mod rename_guard;
 pub mod rfind;
 mod rfind_platform;
 #[cfg(test)]

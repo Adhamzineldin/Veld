@@ -8,6 +8,7 @@ use veld_compiler::language;
 use veld_compiler::{FileId, Span};
 
 use crate::query::{self, Hit, Symbol};
+use crate::rename_guard;
 use crate::rfind;
 use crate::workspace::Analysis;
 
@@ -92,6 +93,13 @@ pub enum RenameError {
     Prelude(String),
     #[error("`{0}` already exists here")]
     Taken(String),
+    /// `at` is the file and line of the use, so that the user can look at it.
+    #[error("`{name}` cannot be renamed yet: the use at {at} would be left behind")]
+    UseLeftBehind { name: String, at: String },
+    #[error(
+        "the name `{0}` decides where a parameter is read from the request, so this rename would change the endpoint"
+    )]
+    BoundParameter(String),
 }
 
 /// The identifier a rename would change, if the cursor is on a renamable symbol.
@@ -116,6 +124,8 @@ fn text_of(ix: &Index, span: Span) -> &str {
         .unwrap_or("")
 }
 
+/// The symbol under the cursor, when it can be renamed without leaving a use behind. Both
+/// requests go through here: a client may send `rename` without preparing it.
 fn renamable(a: &Analysis, file: FileId, offset: u32) -> Result<Hit, RenameError> {
     let ix = &a.index;
     let hit = query::symbol_at(ix, file, offset).ok_or(RenameError::NotRenamable)?;
@@ -141,7 +151,34 @@ fn renamable(a: &Analysis, file: FileId, offset: u32) -> Result<Hit, RenameError
         // An alias of an import: renaming it would not rename the declaration.
         return Err(RenameError::NotRenamable);
     }
+    if rename_guard::binds_by_name(ix, &hit.symbol, name) {
+        return Err(RenameError::BoundParameter(name.to_string()));
+    }
+    let edited = spelled_uses(ix, &hit.symbol, name);
+    if let Some(s) = rename_guard::uncovered_use(a, &hit.symbol, name, &edited) {
+        return Err(RenameError::UseLeftBehind {
+            name: name.to_string(),
+            at: place(a, s),
+        });
+    }
     Ok(hit)
+}
+
+/// The definition and the recorded uses that spell `name`. A use under an import alias spells
+/// another name and stays as it is.
+fn spelled_uses(ix: &Index, symbol: &Symbol, name: &str) -> Vec<Span> {
+    let mut spans = query::occurrences(ix, symbol, true);
+    spans.retain(|s| text_of(ix, *s) == name);
+    spans
+}
+
+/// `file.veld:12`, for a message.
+fn place(a: &Analysis, s: Span) -> String {
+    let file = a.index.file(s.file).map_or("", |f| f.rel_path.as_str());
+    let line = a
+        .lines(s.file)
+        .map_or(0, |l| l.range(s.start as usize, s.end as usize).start.line);
+    format!("{file}:{}", line + 1)
 }
 
 fn decl_name<'a>(ix: &'a Index, s: &Symbol) -> &'a str {
@@ -174,11 +211,11 @@ pub fn rename(
     if !language::is_valid_ident(new) {
         return Err(RenameError::BadName(new.to_string()));
     }
+    if rename_guard::binds_by_name(ix, &hit.symbol, new) {
+        return Err(RenameError::BoundParameter(new.to_string()));
+    }
     check_collision(ix, &hit.symbol, new)?;
-    let old = text_of(ix, hit.span).to_string();
-    let mut spans = query::occurrences(ix, &hit.symbol, true);
-    // Uses under an import alias spell another name; leave them alone.
-    spans.retain(|s| text_of(ix, *s) == old);
+    let spans = spelled_uses(ix, &hit.symbol, text_of(ix, hit.span));
     let mut changes: BTreeMap<Uri, Vec<TextEdit>> = BTreeMap::new();
     for s in spans {
         let (Some(meta), Some(uri)) = (a.meta(s.file), a.uri(s.file)) else {
@@ -205,6 +242,7 @@ fn check_collision(ix: &Index, sym: &Symbol, new: &str) -> Result<(), RenameErro
                     .services
                     .iter()
                     .any(|s| s.package == pkg && s.name == new)
+                || rename_guard::taken_where_visible(ix, *d, new)
         }
         Symbol::Service(s) => {
             let pkg = ix
@@ -217,6 +255,10 @@ fn check_collision(ix: &Index, sym: &Symbol, new: &str) -> Result<(), RenameErro
                     .services
                     .iter()
                     .any(|x| x.package == pkg && x.name == new)
+                || ix
+                    .services
+                    .get(*s)
+                    .is_some_and(|s| rename_guard::taken_in(ix, s.file, new))
         }
         Symbol::Variant { decl, .. } => ix
             .decls
@@ -226,8 +268,14 @@ fn check_collision(ix: &Index, sym: &Symbol, new: &str) -> Result<(), RenameErro
             .decls
             .get(*decl)
             .is_some_and(|d| d.arms.iter().any(|(l, _)| l == new)),
-        Symbol::Endpoint { service, .. } => query::service_ast(ix, *service)
-            .is_some_and(|s| s.endpoints.iter().any(|e| e.name.name == new)),
+        Symbol::Endpoint { service, .. } => {
+            query::service_ast(ix, *service)
+                .is_some_and(|s| s.endpoints.iter().any(|e| e.name.name == new))
+                || ix
+                    .services
+                    .get(*service)
+                    .is_some_and(|s| rename_guard::called_without_service(ix, &s.package, new))
+        }
         Symbol::Param {
             service, endpoint, ..
         } => query::service_ast(ix, *service)

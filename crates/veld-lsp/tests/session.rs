@@ -481,6 +481,37 @@ fn rename_edits_several_files_and_refuses_reserved_words() {
 }
 
 #[test]
+fn a_rename_that_would_miss_a_use_is_refused_over_the_protocol() {
+    let tmp = project();
+    let mut c = Client::start(tmp.path());
+    let users = uri(&tmp.path().join("iam/users.veld"));
+    let orders = uri(&tmp.path().join("app/orders.veld"));
+    let rename = |c: &mut Client, uri: &str, line: u32, col: u32, new: &str| {
+        c.request_raw(
+            "textDocument/rename",
+            json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": col}, "newName": new}),
+        )
+    };
+    // `getOrder` can be renamed until an unsaved example calls it.
+    assert!(rename(&mut c, &orders, 9, 15, "fetch").error.is_none());
+    let called = format!("{ORDERS}\nexample \"one\" {{\n  getOrder() -> NotFound\n}}\n");
+    c.open(&orders, &called);
+    let reason = "`getOrder` cannot be renamed yet: the use at orders.veld:14 would be left behind";
+    assert_rename_refused(rename(&mut c, &orders, 9, 15, "fetch"), reason);
+    let prepare = c.request_raw(
+        "textDocument/prepareRename",
+        json!({"textDocument": {"uri": orders}, "position": {"line": 9, "character": 15}}),
+    );
+    assert_rename_refused(prepare, reason);
+    // `Order` is free in the file of `User`, but not in the file that imports `User`.
+    assert_rename_refused(
+        rename(&mut c, &users, 1, 8, "Order"),
+        "`Order` already exists here",
+    );
+    c.shutdown();
+}
+
+#[test]
 fn formatting_returns_a_full_document_edit() {
     let tmp = project();
     let mut c = Client::start(tmp.path());
