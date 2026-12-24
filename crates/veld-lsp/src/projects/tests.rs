@@ -1129,3 +1129,29 @@ fn a_mistake_in_a_member_is_shown_with_the_name_of_its_file() {
     let message = shown("lib/veld.toml", "[hooks]\n");
     assert_eq!(message.matches("lib/veld.toml").count(), 1, "{message}");
 }
+
+#[test]
+fn the_default_contracts_of_a_member_are_protected_while_its_workspace_is_broken() {
+    let tmp = tempfile::tempdir().unwrap();
+    let outer = "[service]\nname = \"outer\"\ncontracts = \"svc/app/contracts/common\"\n";
+    let order = "use common.money.{Money}\nmodel O {\n  m: Money\n}\n";
+    write(
+        tmp.path(),
+        &[
+            ("veld.toml", outer),
+            // Neither the pattern nor the file of the member names the directory.
+            (
+                "svc/veld.toml",
+                "[workspace]\nnam = \"w\"\nmembers = [\"*\"]\n",
+            ),
+            ("svc/app/veld.toml", "[service]\n"),
+            ("svc/app/contracts/common/money.veld", MONEY),
+            ("svc/app/contracts/o.veld", order),
+        ],
+    );
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    let refused = RenameError::Unchecked("the mistake shown in `svc/veld.toml`".into());
+    let money = tmp.path().join("svc/app/contracts/common/money.veld");
+    assert_eq!(rename_money(&p, &money), Err(refused));
+}
