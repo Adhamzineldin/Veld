@@ -8,9 +8,11 @@ the Marketplace is a separate step, by hand, for the owner of the publisher `adh
 
 - CI is green: the `vscode` job installs the package in VS Code 1.85.0 and in the current version,
   on Linux, macOS and Windows.
+- The release is a final one. The Marketplace takes three numbers and each version once, so
+  `2.0.0-beta.1` would use up `2.0.0`. The package of a beta stays on its GitHub release, and
+  testers install the file (**Extensions: Install from VSIX...**).
 - `version` in `package.json` equals the core version of `Cargo.toml` (`2.0.0` for `2.0.0-beta.1`);
-  `distribution/package.sh` refuses anything else. The Marketplace takes no `-beta.1`: a pre-release
-  is marked with a flag, and each upload needs a version that was not used before.
+  `distribution/package.sh` refuses anything else.
 
 ## Build and check it by hand
 
@@ -33,7 +35,7 @@ Publish the file of the GitHub release, so that what users get is what was teste
 
 ```bash
 npx vsce login adhamzineldin               # asks for a token with the scope Marketplace (Manage)
-npx vsce publish --packagePath veld-vscode-2.0.0.vsix     # --pre-release for a beta
+npx vsce publish --packagePath veld-vscode-2.0.0.vsix
 ```
 
 A token never goes into a file of the repository or on a command line. VS Code forks such as

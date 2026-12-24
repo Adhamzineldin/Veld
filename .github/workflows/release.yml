@@ -104,8 +104,13 @@ jobs:
   editors:
     name: editor plugins (VSIX and JetBrains ZIP)
     runs-on: ubuntu-latest
+    # npm packages and Gradle plugins run code here, so this job gets no token that can write.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
