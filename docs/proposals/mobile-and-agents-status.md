@@ -36,6 +36,7 @@ The work of "Mohamed: Mobile Emitters, AI & MCP" in the final plan, as of 24 Dec
 | Round trips of both clients | against the generated Node server, in the tests of phase 2 |
 | Kotlin on Android | the programs of the toolchain tests in emulators with Android 8.0 (API 26) and Android 15 (API 35): 14 of 14 on each. The caller written in Java runs on the JVM only |
 | Swift on iOS | the program of the toolchain tests, built for iOS 15, passes in the iOS simulator in CI. The simulator has the iOS version of the CI machine, not iOS 15 |
+| Cancelling early | the emulator with Android 8.0 showed that a Kotlin stream or channel cancelled while it was being created could crash the app. That is fixed; `Cleanup.kt` in the toolchain tests cancels one before it begins |
 | Oldest versions | Kotlin 2.0 with Java 8 and OkHttp 4: 15 of 15. Swift 5.9 on Linux, where Foundation has no WebSockets: they answer with a typed error there |
 | Rule vectors | of the 169 cases in `tests/rules/core`, Kotlin passes 166 and Swift 167. Two test an output mode only a server has. One more gives Kotlin a malformed value that its types cannot hold |
 | Offline | rules, policies, state moves and messages answer without a network |
@@ -43,6 +44,7 @@ The work of "Mohamed: Mobile Emitters, AI & MCP" in the final plan, as of 24 Dec
 | Exported MCP | `veld`, `examples_e2e`: `bookings_server_enforces_the_contract_rules` starts the server and lets an agent book and pay through the MCP tools ([`agent.ts`](../../examples/bookings/web/test/agent.ts)) |
 | Demo for a meeting | [`examples/bookings/demo`](../../examples/bookings/demo/README.md), which `examples_e2e` runs. Its agents are scripted |
 | MCP auth and rules | the same test: `Unauthorized`, `Forbidden`, `ValidationError`, `RoomFull`, `RoomClosed` and `InvalidTransition` reach the agent exactly as they reach the web app |
+| CI | all 18 jobs pass at commit `d2eae89c` ([run](https://github.com/Adhamzineldin/Veld/actions/runs/51500980204)): the tests on Linux, macOS and Windows, both clients, Android, the iOS simulator, the registry and the Java adapters |
 
 ## What has not been shown
 
