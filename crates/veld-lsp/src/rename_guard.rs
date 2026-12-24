@@ -146,12 +146,17 @@ pub(crate) fn translated_at(a: &Analysis, target: &Target, name: &str) -> Option
             .map(|e| e.path())
             .collect();
         files.sort();
+        // A key has a `/`, so TOML wants it in quotes.
+        let keys = ['"', '\''].map(|quote| format!("{quote}{key}"));
         let catalogs = files
             .iter()
             .filter(|p| p.extension().is_some_and(|e| e == "toml"));
         catalogs.into_iter().find_map(|path| {
             let text = fs::read_to_string(path).ok()?;
-            let line = text.lines().position(|l| l.contains(&key))? + 1;
+            let line = text
+                .lines()
+                .position(|l| keys.iter().any(|k| l.contains(k)))?
+                + 1;
             Some(format!("{}:{line}", path.file_name()?.to_string_lossy()))
         })
     })
@@ -357,11 +362,20 @@ mod tests {
     /// Renames the first `old` of a one-file project to `new`; `Ok` is the number of edits.
     /// `prepareRename` must agree whenever the refusal is about the symbol, not the new name.
     fn attempt(text: &str, old: &str, new: &str) -> Result<usize, RenameError> {
+        let config = ("veld.toml", "[service]\nname = \"p\"\n");
+        attempt_in(&[("contracts/a.veld", text), config], old, new)
+    }
+
+    /// The same in the first file of a project.
+    fn attempt_in(files: &[(&str, &str)], old: &str, new: &str) -> Result<usize, RenameError> {
         let tmp = tempfile::tempdir().unwrap();
-        fs::write(tmp.path().join("veld.toml"), "[service]\nname = \"p\"\n").unwrap();
-        fs::create_dir_all(tmp.path().join("contracts")).unwrap();
-        let path = tmp.path().join("contracts/a.veld");
-        fs::write(&path, text).unwrap();
+        for (path, text) in files {
+            let path = tmp.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let (first, text) = files[0];
+        let path = tmp.path().join(first);
         let a: Analysis = Workspace::new(Some(tmp.path().to_path_buf())).analyze(None);
         let file = a.file_for(&path).unwrap();
         let at = u32::try_from(text.find(old).unwrap()).unwrap();
@@ -511,5 +525,26 @@ mod tests {
         assert_eq!(attempt(text, "state: State", "phase"), Ok(4));
         // The fact, the transition, two `given` lines and `resource`.
         assert_eq!(attempt(text, "stay: Stay", "visit"), Ok(5));
+    }
+
+    #[test]
+    fn a_translation_of_another_package_does_not_block() {
+        let order = "model Order {\n  n: int\n  rule some: n > 0 message \"none\"\n}\n";
+        let service = "[service]\n";
+        let files = [
+            ("shop/contracts/a.veld", order),
+            ("webshop/contracts/a.veld", order),
+            (
+                "veld.toml",
+                "[workspace]\nname = \"w\"\nmembers = [\"shop\", \"webshop\"]\n",
+            ),
+            ("shop/veld.toml", service),
+            ("webshop/veld.toml", service),
+            (
+                "webshop/messages/ar.toml",
+                "\"webshop/Order.some\" = \"x\"\n",
+            ),
+        ];
+        assert_eq!(attempt_in(&files, "Order", "Sale"), Ok(1));
     }
 }
