@@ -28,7 +28,11 @@ pub fn all(a: &Analysis) -> BTreeMap<Uri, Vec<Diagnostic>> {
     if let Some(uri) = &config_uri {
         let list = out.entry(uri.clone()).or_default();
         if let Some(msg) = &a.config_error {
-            list.push(plain(msg, DiagnosticSeverity::ERROR, Some("E0700")));
+            list.push(plain(
+                msg,
+                DiagnosticSeverity::ERROR,
+                Some(config_code(msg)),
+            ));
         }
         // `[lint]` names a rule that does not exist. `veld check` stops at it without a code.
         if let Some(Err(unknown)) = &a.lint {
@@ -36,7 +40,10 @@ pub fn all(a: &Analysis) -> BTreeMap<Uri, Vec<Diagnostic>> {
             list.push(plain(&msg, DiagnosticSeverity::ERROR, None));
         }
     }
-    for d in &a.index.diagnostics {
+    // Without its config a project has no packages, so an import that is fine is not found. Like
+    // `veld check`, this reports the config and not what follows from it.
+    let is_known = |code: &str| !a.has_broken_config() || code.starts_with("E00");
+    for d in a.index.diagnostics.iter().filter(|d| is_known(d.code)) {
         let converted = convert(a, d);
         let target = if d.primary.file == FileId::NONE {
             config_uri.clone()
@@ -53,6 +60,15 @@ pub fn all(a: &Analysis) -> BTreeMap<Uri, Vec<Diagnostic>> {
         }
     }
     out
+}
+
+/// The code of an error of `veld.toml`, which starts its message. One about a file that cannot be
+/// read has none.
+fn config_code(message: &str) -> &str {
+    let code = message.split(':').next().unwrap_or_default();
+    let digits = code.strip_prefix('E').unwrap_or_default();
+    let is_code = digits.len() == 4 && digits.bytes().all(|b| b.is_ascii_digit());
+    if is_code { code } else { "E0700" }
 }
 
 /// A diagnostic without a place. The caller sets the range, or leaves it at the start.
@@ -157,5 +173,29 @@ mod tests {
             .find(|(u, _)| u.as_str().ends_with("veld.toml"))
             .unwrap();
         assert_eq!(toml.1.len(), 1);
+    }
+
+    #[test]
+    fn a_broken_config_hides_what_follows_from_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let write = |file: &str, text: &str| fs::write(tmp.path().join(file), text).unwrap();
+        fs::create_dir_all(tmp.path().join("contracts")).unwrap();
+        write("contracts/a.veld", "model A {\n  id: uuid\n}\n");
+        write("contracts/b.veld", "use a.{A}\nmodel B {\n  a: A\n}\n");
+        let codes = || -> Vec<NumberOrString> {
+            let a = Workspace::new(Some(tmp.path().to_path_buf())).analyze(None);
+            all(&a)
+                .into_values()
+                .flatten()
+                .filter_map(|d| d.code)
+                .collect()
+        };
+        let code = |c: &str| NumberOrString::String(c.to_owned());
+        write("veld.toml", "[service]\nnam = \"p\"\n");
+        assert_eq!(codes(), [code("E0701")]);
+        // What is wrong in a contract by itself is still shown.
+        write("contracts/a.veld", "model A {\n  id uuid\n}\n");
+        let found = codes();
+        assert_eq!(found.len(), 2, "{found:?}");
     }
 }

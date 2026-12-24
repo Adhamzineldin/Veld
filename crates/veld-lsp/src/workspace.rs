@@ -180,6 +180,12 @@ impl Analysis {
         index::index_prefixed(&input, &self.prefixes)
     }
 
+    /// True when there is a `veld.toml` that could not be loaded.
+    #[must_use]
+    pub fn has_broken_config(&self) -> bool {
+        self.config_path.is_some() && self.lint.is_none()
+    }
+
     /// True when `veld check` would stop with an error of the compiler.
     #[must_use]
     pub fn has_errors(&self) -> bool {
