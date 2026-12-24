@@ -355,6 +355,8 @@ manifest. Files that Veld did not write are never touched.
 
 ## Editor support
 
+See the [editor setup guide](docs/guides/getting-started.md#9-editors) for installation steps.
+
 - VS Code: [`editors/vscode`](editors/vscode), a thin client for the language server in the binary
   (`veld lsp`): diagnostics, hover, go to definition, completion, rename, formatting.
 - JetBrains (IntelliJ IDEA, RustRover, WebStorm 2024.3+): [`editors/jetbrains`](editors/jetbrains), a
