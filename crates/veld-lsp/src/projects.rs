@@ -297,12 +297,14 @@ impl Projects {
     }
 
     /// The projects a file is part of: every one that reads its directory, the closest first,
-    /// else the innermost one around it, else the one that was given the open file.
+    /// else the innermost one around it, else the one that was given the open file. What a config
+    /// with a mistake says is not certain, however close it is, so the healthy ones go first.
     fn readers(&self, path: &Path) -> Vec<usize> {
         let key = path_key(path);
         let mut reading = Vec::new();
         if !is_config(path) {
             reading = self.around(&key, |p| &p.reads);
+            reading.sort_by_key(|i| self.projects.get(*i).is_some_and(Project::is_broken));
         }
         if reading.is_empty() {
             reading = self.around(&key, |p| slice::from_ref(&p.key));
@@ -315,8 +317,7 @@ impl Projects {
         reading
     }
 
-    /// The projects with a directory that holds the file `key`, the innermost directory first. Of
-    /// two that read the same one, the one without a mistake can answer for it.
+    /// The projects with a directory that holds the file `key`, the innermost directory first.
     fn around(&self, key: &str, dirs: impl Fn(&Place) -> &[String]) -> Vec<usize> {
         let depth = |p: &Project| {
             let around = dirs(p.place.as_ref()?).iter();
@@ -324,10 +325,10 @@ impl Projects {
         };
         let projects = self.projects.iter().enumerate();
         let mut found: Vec<_> = projects
-            .filter_map(|(i, p)| Some((Reverse(depth(p)?), p.is_broken(), i)))
+            .filter_map(|(i, p)| Some((Reverse(depth(p)?), i)))
             .collect();
         found.sort_unstable();
-        found.into_iter().map(|(_, _, i)| i).collect()
+        found.into_iter().map(|(_, i)| i).collect()
     }
 
     /// Finds the projects and gives each open file to its own.

@@ -891,3 +891,44 @@ fn an_unsaved_workspace_counts_for_the_projects_inside_it() {
         assert!(!problems(&p).iter().any(config), "{:?}", problems(&p));
     }
 }
+
+#[test]
+fn a_broken_config_does_not_take_a_directory_of_a_healthy_project() {
+    let user = "use money.{Money}\nmodel U {\n  m: Money\n}\n";
+    // It names a directory below the one that the healthy project reads, or has its default one
+    // there.
+    for (reads, config, inner) in [
+        (
+            "shared",
+            "[service]\nnam = \"b\"\ncontracts = \"../shared/billing\"\n",
+            "shared/billing",
+        ),
+        ("b", "[service]\nnam = \"b\"\n", "b/contracts"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let healthy = format!("[service]\nname = \"h\"\ncontracts = \"../{reads}\"\n");
+        write(
+            tmp.path(),
+            &[
+                ("h/veld.toml", &healthy),
+                ("b/veld.toml", config),
+                (&format!("{reads}/money.veld"), MONEY),
+                (&format!("{inner}/bill.veld"), user),
+            ],
+        );
+        let bill = tmp.path().join(inner).join("bill.veld");
+        let mut p = Projects::new(["h", "b"].map(|f| tmp.path().join(f)).to_vec());
+        p.refresh();
+        // Before the file is opened, and when each reader has its text.
+        for _ in 0..2 {
+            let found = p.references(&bill, USE, true).unwrap_or_default();
+            assert_eq!(found.len(), 3, "{inner}: {:?}", uses(&found));
+            assert_eq!(crate::symbols::find(&p, "").len(), 2, "{inner}");
+            p.open(&bill, 1, user.to_owned());
+            p.refresh();
+        }
+        // The broken one still reports its own config.
+        let config = |p: &String| p.starts_with("b/veld.toml");
+        assert!(problems(&p).iter().any(config), "{:?}", problems(&p));
+    }
+}
