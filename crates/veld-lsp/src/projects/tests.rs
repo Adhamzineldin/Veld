@@ -1096,3 +1096,36 @@ fn a_contract_that_cannot_be_read_does_not_hide_that_the_others_are_shared() {
         Err(RenameError::Shared { .. })
     ));
 }
+
+#[test]
+fn a_mistake_in_a_member_is_shown_with_the_name_of_its_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = "[workspace]\nname = \"w\"\nmembers = [\"app\", \"lib\"]\n";
+    write(
+        tmp.path(),
+        &[
+            ("veld.toml", root),
+            ("app/veld.toml", LIBRARY),
+            ("lib/veld.toml", "[library]\nname = \"l\"\n"),
+        ],
+    );
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    let mut shown = |file: &str, text: &str| {
+        let path = tmp.path().join(file);
+        p.open(&path, 1, text.to_owned());
+        p.refresh();
+        let all: Vec<Diagnostic> = p.diagnostics().into_values().flatten().collect();
+        p.close(&path);
+        assert_eq!(all.len(), 1, "{all:?}");
+        all[0].message.clone()
+    };
+    for text in ["[library]\nnam = \"l\"\n", "[library]\nname =\n"] {
+        let message = shown("lib/veld.toml", text);
+        assert!(message.ends_with("\nin `lib/veld.toml`"), "{message}");
+    }
+    // One in the root itself, and one that names the file already.
+    let message = shown("veld.toml", &root.replace("name", "nam"));
+    assert!(!message.contains("\nin "), "{message}");
+    let message = shown("lib/veld.toml", "[hooks]\n");
+    assert_eq!(message.matches("lib/veld.toml").count(), 1, "{message}");
+}

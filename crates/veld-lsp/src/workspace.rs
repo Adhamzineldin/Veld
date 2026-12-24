@@ -1,6 +1,7 @@
 //! The workspace model: `veld.toml`, open buffers over disk contents, and the analysis of
 //! the whole project, which is recomputed from scratch on every change.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -415,11 +416,37 @@ impl Workspace {
         let Ok(path) = config::find_config(root) else {
             return (None, None, None);
         };
+        let members = RefCell::new(Vec::new());
         // An open, unsaved `veld.toml` (the root's or a member's) wins over the disk.
-        let result = config::load_with(&path, &|p| self.buffer_text(p).map(str::to_string));
+        let result = config::load_with(&path, &|p| {
+            if p != path {
+                members.borrow_mut().push(p.to_path_buf());
+            }
+            self.buffer_text(p).map(str::to_string)
+        });
         match result {
             Ok(p) => (Some(p), Some(path), None),
-            Err(e) => (None, Some(path), Some(e.to_string())),
+            Err(e) => {
+                let error = self.with_member(e.to_string(), &path, &members.into_inner());
+                (None, Some(path), Some(error))
+            }
+        }
+    }
+
+    /// Adds which member's file has the mistake. The error is shown in the root file, and one of
+    /// the syntax or of a key does not name the file it is in.
+    fn with_member(&self, error: String, root: &Path, members: &[PathBuf]) -> String {
+        let has_it = |path: &&PathBuf| {
+            let open = self.buffer_text(path).map(str::to_string);
+            let text = open.or_else(|| fs::read_to_string(path).ok());
+            let parsed = text.map(|text| config::FileConfig::parse(&text));
+            matches!(parsed, Some(Err(e)) if e.to_string() == error)
+        };
+        let dir = root.parent().unwrap_or(root);
+        let member = members.iter().find(has_it);
+        match member.and_then(|path| relative_to(dir, path)) {
+            Some(file) => format!("{error}\nin `{file}`"),
+            None => error,
         }
     }
 
