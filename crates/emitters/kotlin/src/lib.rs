@@ -24,9 +24,9 @@ mod types;
 use serde::Deserialize;
 use veld_codegen::{
     Capabilities, FileSet, FrameworkInfo, GenDiagnostic, GenRequest, Generator, Profile, Role,
-    check_capabilities,
+    check_capabilities, warnings,
 };
-use veld_ir::{Decl, DeclKind, Feature, Origin, ServiceId, Type};
+use veld_ir::{Decl, DeclKind, Feature, ServiceId, Type};
 
 use crate::client::Requests;
 use crate::names::segment;
@@ -348,34 +348,15 @@ fn clients(
     Ok(())
 }
 
-/// `W0904`: `validate = false` leaves rules unchecked (`spec/diagnostics.md`).
+/// `W0904` (`spec/rules.md` section 5.3): `validate = false` leaves the rules unchecked.
 fn validation_off(req: &GenRequest<'_>, opts: &Options) -> Vec<GenDiagnostic> {
-    let Ok(services) = services(req) else {
-        return Vec::new();
-    };
     if opts.validate != Some(false) {
         return Vec::new();
     }
-    let tree = Tree::new(req.ir, "client", services);
-    let mut ruled: Vec<(&str, &Origin)> = Vec::new();
-    for d in tree.decls.iter().map(|id| tree.ir.decl(*id)) {
-        if let Some(rule) = d.rules().first() {
-            ruled.push((&d.qualified, &rule.origin));
-        }
-    }
-    let Some((first, origin)) = ruled.first() else {
+    let Ok(services) = services(req) else {
         return Vec::new();
     };
-    let more = match ruled.len() {
-        1 => String::new(),
-        n => format!(" and {} more", n - 1),
-    };
-    let mut diag = GenDiagnostic::new(
-        "W0904",
-        format!(
-            "request validation is off (`validate = false`), so the client does not check the rules of `{first}`{more} before it sends a request"
-        ),
-    );
-    diag.origin = Some((*origin).clone());
-    vec![diag]
+    let tree = Tree::new(req.ir, "client", services);
+    let warning = warnings::validation_off(req.ir, &tree.decls, &tree.services);
+    warning.into_iter().collect()
 }
