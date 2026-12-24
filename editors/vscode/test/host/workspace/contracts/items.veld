@@ -1,0 +1,7 @@
+/// Something for sale.
+model Item {
+  id: uuid
+  price: decimal
+
+  rule positive: price > 0
+}

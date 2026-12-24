@@ -1,0 +1,8 @@
+use items.{Item}
+
+/// The public shop.
+@auth(none)
+service Shop at "/items" {
+  /// One item.
+  get "/{id}" getItem(id: uuid) -> Item | NotFound
+}

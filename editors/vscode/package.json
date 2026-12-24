@@ -221,6 +221,7 @@
     "watch": "tsc -watch -p ./",
     "package": "vsce package",
     "test": "npm run compile && node --test test/cli.test.js test/launch.test.js test/project.test.js test/runner.test.js",
+    "test:host": "npm run compile && node test/host/run.js",
     "lint": "tsc -p ./ --noEmit"
   },
   "dependencies": {
@@ -229,6 +230,7 @@
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.85.0",
+    "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "^2.24.0",
     "typescript": "^5.3.0"
   }
