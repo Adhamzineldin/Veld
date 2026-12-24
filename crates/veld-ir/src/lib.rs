@@ -1175,6 +1175,18 @@ impl StringFormat {
             _ => return None,
         })
     }
+
+    /// The name of the format in a contract, which [`from_name`](Self::from_name) reads.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Email => "email",
+            Self::Uri => "uri",
+            Self::Hostname => "hostname",
+            Self::Ipv4 => "ipv4",
+            Self::Ipv6 => "ipv6",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1816,6 +1828,16 @@ mod tests {
     fn feature_round_trips_names() {
         for f in Feature::ALL {
             assert_eq!(Feature::from_name(f.name()), Some(f));
+        }
+    }
+
+    #[test]
+    fn string_format_round_trips_names() {
+        for name in ["email", "uri", "hostname", "ipv4", "ipv6"] {
+            assert_eq!(
+                StringFormat::from_name(name).map(StringFormat::name),
+                Some(name)
+            );
         }
     }
 }
