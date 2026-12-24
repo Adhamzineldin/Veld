@@ -163,9 +163,12 @@ impl Projects {
     fn mark_shared(&mut self) {
         let mut seen = BTreeSet::new();
         let mut shared = BTreeSet::new();
-        // A broken project cannot say which of the open files are its own.
-        let healthy = self.projects.iter().filter(|p| !p.is_broken());
-        for a in healthy.filter_map(|p| p.analysis.as_ref()) {
+        // A broken project that never was healthy cannot say which files are its own.
+        let known = self.projects.iter().filter_map(|p| {
+            let a = p.analysis.as_ref()?;
+            (!p.is_broken() || a.has_packages()).then_some(a)
+        });
+        for a in known {
             for key in a.file_keys() {
                 if !seen.insert(key) {
                     shared.insert(key.clone());

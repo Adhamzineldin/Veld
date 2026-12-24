@@ -92,3 +92,25 @@ fn the_packages_of_a_project_that_was_never_healthy_are_not_mixed() {
         assert_eq!((found.len(), found.iter().filter(of_it).count()), (3, 3));
     }
 }
+
+#[test]
+fn a_mistake_takes_no_use_of_a_shared_name_away() {
+    let tmp = tempfile::tempdir().unwrap();
+    with_shared_library(tmp.path(), "one");
+    with_shared_library(tmp.path(), "two");
+    let mut p = Projects::new(["one", "two"].map(|f| tmp.path().join(f)).to_vec());
+    p.refresh();
+    let shared = tmp.path().join("shared/money.veld");
+    let user = tmp.path().join("two/app/a.veld");
+    let all = |p: &Projects| {
+        let from_it = p.references(&shared, Position::new(0, 7), false).unwrap();
+        let from_user = p.references(&user, USE, false).unwrap();
+        (uses(&from_it), uses(&from_user))
+    };
+    let before = all(&p);
+    assert_eq!((before.0.len(), before.1.len()), (4, 4));
+    let config = tmp.path().join("two/app/veld.toml");
+    p.open(&config, 1, LIBRARY.replace("name", "nam"));
+    p.refresh();
+    assert_eq!(all(&p), before);
+}

@@ -266,7 +266,8 @@ fn a_mistake_in_a_config_does_not_give_its_contracts_away() {
     p.refresh();
     let refused = RenameError::Unchecked("the mistake shown in `two/veld.toml`".into());
     assert_eq!(rename_money(&p, &shared), Err(refused));
-    // Until then it answers for the shared files, also when it is found after the other one.
+    // It answers for the shared files, also when it is found after the other one, and it still
+    // finds the uses in `one`, whose packages are known from before the mistake.
     with_shared_library(tmp.path(), "three");
     p.open(
         &tmp.path().join("one/app/veld.toml"),
@@ -281,6 +282,8 @@ fn a_mistake_in_a_config_does_not_give_its_contracts_away() {
         uses(&found),
         [
             "app/a.veld:1",
+            "app/a.veld:1",
+            "app/a.veld:3",
             "app/a.veld:3",
             "shared/coins.veld:1",
             "shared/coins.veld:3"

@@ -186,6 +186,12 @@ fn plan(a: &Analysis, file: FileId, offset: u32) -> Result<Plan<'_>, RenameError
             at: place(a, s),
         });
     }
+    // Who shares a file is certain only without a mistake, so that is told first.
+    if let Some(config) = edits.iter().find_map(|s| a.unsure(s.file)) {
+        return Err(RenameError::Unchecked(format!(
+            "the mistake shown in `{config}`"
+        )));
+    }
     // This analysis does not see the uses that the other project has, and a copy of the file in
     // another package would keep its old text when the rename is tried.
     if let Some(s) = edits.iter().find(|s| a.is_shared(s.file)) {
@@ -193,11 +199,6 @@ fn plan(a: &Analysis, file: FileId, offset: u32) -> Result<Plan<'_>, RenameError
             name: name.to_owned(),
             file: ix.file(s.file).map_or("", |f| &f.rel_path).to_owned(),
         });
-    }
-    if let Some(config) = edits.iter().find_map(|s| a.unsure(s.file)) {
-        return Err(RenameError::Unchecked(format!(
-            "the mistake shown in `{config}`"
-        )));
     }
     if let Some(at) = rename_guard::translated_at(a, &target, name) {
         return Err(RenameError::Translated {

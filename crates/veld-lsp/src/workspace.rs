@@ -202,6 +202,12 @@ impl Analysis {
         self.config_path.is_some() && self.lint.is_none()
     }
 
+    /// True when the packages are known: from the `veld.toml`, or from before its mistake.
+    #[must_use]
+    pub fn has_packages(&self) -> bool {
+        self.project.is_some()
+    }
+
     /// True when `veld check` would stop with an error of the compiler.
     #[must_use]
     pub fn has_errors(&self) -> bool {
