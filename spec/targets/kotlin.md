@@ -125,10 +125,10 @@ Everything the matrix of `mobile.md` marks for Kotlin is generated.
 - The rules of an **error's** data are the server's: the client does not check them when an error arrives.
 - A constructor of a model has no overloads, so a Java caller passes every argument.
 - `suspend` functions do not notice the cancellation of a coroutine's `Job` by themselves (section 3, Cancelling).
-- Not tried on a device: the tests run on a JVM, and compare what the code uses with the API of Android 8.0 (level 26). What Android differs in is kept out of the way (section 0), and the parts that only a JVM needs are found by reflection.
+- Tried in emulators, not on a phone and not inside an app: the test programs run in the runtime of Android 8.0 and Android 15 (section 10), so the main thread, the life cycle of an activity and R8 are not part of the tests.
 
 ## 10. Tests
 
 `crates/emitters/kotlin/README.md` says how to run them. `tests/toolchain.rs` compiles the client of every contract of the repository in strict mode with warnings as errors and calls it: the wire goldens, every vector of `tests/rules/core` that a client can run (not those of a server whose output mode is off, and not the one with a malformed text in a derived member, which no Kotlin value can hold), the generated Node server (success, declared errors, `ValidationError`, auth, paging, streams, sockets, dropped connections), a server that answers by hand (the exact bytes of a request, `PATCH`, timeouts, cancelling, limits, versions, no silent retry), two separately generated packages, and a caller written in Java. What does not depend on the framework runs with both transports. Counting transports and sockets check that every connection is given back.
 
-The same tests run at both ends of what section 0 promises: Kotlin 2.5.0, Java 21 and OkHttp 5.5.1, and Kotlin 2.0.0, Java 8 and OkHttp 4.12.0. The examples of every generated `README.md` are compiled with them.
+The same tests run at both ends of what section 0 promises: Kotlin 2.5.0, Java 21 and OkHttp 5.5.1, and Kotlin 2.0.0, Java 8 and OkHttp 4.12.0. The examples of every generated `README.md` are compiled with them. In a third job the programs run as DEX files in emulators with Android 8.0 (API 26) and Android 15 (API 35), started by `app_process`; only the caller written in Java stays on the JVM, because it compiles while it runs.
