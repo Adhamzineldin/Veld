@@ -3,24 +3,35 @@
 A thin client for the [Veld](https://github.com/Adhamzineldin/Veld) contract language. All language
 features come from the language server that ships inside the `veld` binary (`veld lsp`):
 
-- diagnostics for the whole project, with codes and related locations
+- diagnostics for the whole project while you type, the same as `veld check`: compiler errors, lint
+  findings with the levels of `[lint]`, message catalogs, with codes and related locations
+- quick fixes for the errors that carry one
 - hover (docs, kind, signature, resolved type; method, path, statuses and errors for endpoints)
 - go to definition (types, `use` imports, errors) and find references
 - completion (keywords, HTTP methods, types with auto-import, annotations with argument snippets, enum variants after `= .`)
-- outline, rename across files, formatting, semantic tokens
+- outline, go to symbol in the workspace, formatting, semantic tokens
+- find references and rename, into rules, examples, events, sagas and paths; a rename that would break
+  the contract is refused with the reason
+
+Every `veld.toml` below or above the open folders is a project of its own, and a workspace with its
+members is one project.
 
 The TextMate grammar (`syntaxes/veld.tmLanguage.json`) is generated from the compiler's language
 table with `cargo xtask codegen`. Do not edit it by hand.
 
 ## Requirements
 
-Install Veld 2 and make sure `veld` is on your `PATH`, or set `veld.path`.
+VS Code 1.85 or later. Install Veld 2 and make sure `veld` is on your `PATH`, or set `veld.path`. The
+npm package `@maayn/veld` works too, also on Windows.
+
+The extension does not run in Restricted Mode: a workspace can set `veld.path`, which names a program
+to start. It needs files on a disk, so it is not available on vscode.dev.
 
 ## Commands
 
 Open the command palette and type `Veld`. Every command runs the `veld` CLI (see `veld.path`) in the
-folder of the active file, or in the folder that holds `veld.toml`, and prints into the **Veld**
-output channel. The status bar item shows the result of the last run; click it to validate.
+project of the active file (with several and no active file, it asks), after saving the changed
+contracts, and prints into the **Veld** output channel. A running command can be cancelled. The status bar item shows the result of the last run; click it to validate.
 
 | Command | Runs |
 |---|---|
@@ -34,7 +45,8 @@ output channel. The status bar item shows the result of the last run; click it t
 | Veld: Doctor | `veld doctor` |
 | Veld: Restart Language Server, Show Output | |
 
-The watch command is also a task (`"type": "veld", "command": "watch"` in `tasks.json`). Tasks use
+The watch command is also a task (`"type": "veld", "command": "watch"` in `tasks.json`; `cwd` is the
+folder of the project, relative to the workspace folder). Tasks use
 the `$veld` problem matcher, which turns `error[E0205]: ...` and ` --> file:line:col` output into
 entries in the Problems panel.
 
@@ -59,16 +71,36 @@ extension to get completion, hover documentation and validation of `veld.toml` (
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `veld.path` | `veld` | The executable used for `veld lsp` and every command |
+| `veld.path` | `veld` | The program for the server, the commands and the tasks: a name on `PATH` or a path (absolute, relative to the workspace folder, or from `~/`) |
 | `veld.validateOnSave` | `true` | Run `veld check` when a .veld file is saved (status bar) |
 | `veld.trace.server` | `off` | Trace the language server protocol |
+
+## When something does not work
+
+| You see | Reason and remedy |
+|---|---|
+| "`veld` was not found on PATH" though the terminal finds it | The editor has the `PATH` it was started with. Restart it after an installation; on macOS an application started from the Dock does not read your shell profile. Or set the path in the settings. |
+| A message that the program is Veld 1 | `veld --version` shows 0.x, usually from an old global npm installation. Install Veld 2, or set the path to it. |
+| A script that cannot be started (Windows) | A `.cmd` or `.bat` of your own is refused, because it would run through a shell. The one that npm writes for `@maayn/veld` works: the program behind it is started. |
+| No problems in a file | A file with a syntax error shows that error first. A file outside every `veld.toml` is checked by itself, without lint levels or packages. |
+| A new message key is not known | Files in `messages/` are read from the disk: save them. |
+
+## Limits
+
+- No quick fix yet for an enum default without its dot (`E0304`), a missing brace (`E0004`) or a
+  misplaced statement word (`E0003`).
+- `body` and `query` parameters, the names of rules and the principal without a name cannot be
+  renamed.
 
 ## Development
 
 ```bash
-npm install
-npm run compile
+npm ci
+npm test                 # compile and unit tests
+npm run test:host        # in real VS Code, 1.85.0 and the current one; needs `cargo build -p veld`
 ```
+
+[PUBLISHING.md](PUBLISHING.md) has the package and the release.
 
 The v1 extension re-implemented the language in TypeScript. That code was removed in 2.0 and
 is preserved in git history.
