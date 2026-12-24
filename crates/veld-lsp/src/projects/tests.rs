@@ -304,17 +304,19 @@ fn a_project_that_a_broken_config_mentions_still_answers() {
     );
     let mut p = Projects::new(vec![tmp.path().join("repo")]);
     let config = tmp.path().join("repo/app/veld.toml");
-    p.open(&config, 1, app.replace("name", "nam"));
+    p.open(&config, 1, app.replace("app =", "ap ="));
     p.refresh();
     let money = tmp.path().join("repo/tools/money.veld");
     let found = p.references(&money, Position::new(0, 7), false);
     assert_eq!(uses(&found.unwrap()), ["tools/u.veld:1", "tools/u.veld:3"]);
-    // Whether the text means it as contracts is not known.
+    // Whether an unknown key means it as contracts is not known. `app` never does.
     let refused = RenameError::Unchecked("the mistake shown in `repo/veld.toml`".into());
     assert_eq!(rename_money(&p, &money), Err(refused));
-    p.open(&config, 2, app);
-    p.refresh();
-    assert_eq!(rename_money(&p, &money), Ok(3));
+    for (version, text) in [(2, app.replace("name", "nam")), (3, app)] {
+        p.open(&config, version, text);
+        p.refresh();
+        assert_eq!(rename_money(&p, &money), Ok(3));
+    }
 }
 
 #[test]
@@ -978,4 +980,55 @@ fn typing_in_a_known_workspace_does_not_stop_the_other_projects() {
     // The header is not finished, and the mistake is not one of the member.
     let shown = problems(&p);
     assert_eq!(shown, ["w/veld.toml: E0700"], "{shown:?}");
+}
+
+#[test]
+fn a_broken_config_whose_contracts_are_its_own_directory_is_protected() {
+    let tmp = tempfile::tempdir().unwrap();
+    let inner = "[workspace]\nnam = \"w\"\nmembers = [\"app\"]\n[library]\nname = \"common\"\n";
+    let user = "use common:money.{Money}\nmodel A {\n  m: Money\n}\n";
+    write(
+        tmp.path(),
+        &[
+            (
+                "veld.toml",
+                "[service]\nname = \"outer\"\ncontracts = \"lib\"\n",
+            ),
+            ("lib/veld.toml", &format!("{inner}contracts = \".\"\n")),
+            ("lib/money.veld", MONEY),
+            (
+                "lib/app/veld.toml",
+                "[service]\nname = \"app\"\ncontracts = \"../../api\"\n",
+            ),
+            ("api/a.veld", user),
+        ],
+    );
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    let refused = RenameError::Unchecked("the mistake shown in `lib/veld.toml`".into());
+    let money = tmp.path().join("lib/money.veld");
+    assert_eq!(rename_money(&p, &money), Err(refused));
+}
+
+#[test]
+fn loose_files_that_a_broken_config_mentions_know_each_other() {
+    let tmp = tempfile::tempdir().unwrap();
+    let server = "[service]\nname = \"s\"\n[server]\nemitter = \"node\"\napp = \"../web\"\n";
+    let user = "use web.money.{Money}\nmodel U {\n  m: Money\n}\n";
+    write(
+        tmp.path(),
+        &[
+            ("server/veld.toml", server),
+            ("web/money.veld", MONEY),
+            ("web/u.veld", user),
+        ],
+    );
+    let config = tmp.path().join("server/veld.toml");
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    for (version, text) in [(1, server.to_owned()), (2, server.replace("name", "nam"))] {
+        p.open(&config, version, text);
+        p.refresh();
+        let found = p.references(&tmp.path().join("web/u.veld"), USE, true);
+        assert_eq!(found.unwrap_or_default().len(), 3, "version {version}");
+    }
 }

@@ -9,7 +9,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::iter;
 use std::path::{Path, PathBuf};
 
 use veld_project::config::{self, CONFIG_FILE, Project};
@@ -173,23 +172,41 @@ pub(crate) fn taken(place: &Place, others: &[&Place]) -> Vec<String> {
     roots.chain(reads()).cloned().collect()
 }
 
+/// The keys of a `veld.toml` with a string that is known to be something else than contracts. A
+/// member that is excluded is a project of its own.
+const OTHER_KEYS: [&str; 7] = [
+    "app",
+    "base-url",
+    "emitter",
+    "exclude",
+    "framework",
+    "name",
+    "out",
+];
+
 /// The directories that a config with a mistake may read: the default one and those its text
 /// names, which are its strings, whatever they stand for. The text need not be TOML, because this
 /// is also asked while somebody types in it, and the mistake may be in the key `contracts` itself.
-/// A string that is something else names a directory that does not exist. The directories around
-/// the config are left out, because a `"/"` would claim everything.
+/// A string that is something else names a directory that does not exist. The directory of the
+/// config and the ones around it count only where the line is about contracts, because a `"/"`
+/// would claim everything.
 fn directories_named(path: &Path, read: Read<'_>) -> Vec<PathBuf> {
     let Some(dir) = path.parent() else {
         return Vec::new();
     };
     let text = read(path).or_else(|| fs::read_to_string(path).ok());
-    let text = text.unwrap_or_default();
-    let strings = text.lines().flat_map(|l| l.split(['"', '\'']).skip(1));
-    iter::once("contracts")
-        .chain(strings)
-        .map(|s| config::normalize(&dir.join(s)))
-        .filter(|named| !dir.starts_with(named))
-        .collect()
+    let mut named = vec![dir.join("contracts")];
+    for line in text.unwrap_or_default().lines() {
+        let key = line.split_once('=').map(|(key, _)| key.trim());
+        if key.is_some_and(|k| OTHER_KEYS.contains(&k)) {
+            continue;
+        }
+        let strings = line.split(['"', '\'']).skip(1);
+        let strings = strings.filter(|s| !s.trim().is_empty());
+        let found = strings.map(|s| config::normalize(&dir.join(s)));
+        named.extend(found.filter(|d| line.contains("contract") || !dir.starts_with(d)));
+    }
+    named
 }
 
 /// The workspace a config with a mistake is shown in: the nearest `[workspace]` around it, else
@@ -240,13 +257,13 @@ fn search(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 mod tests {
     use super::*;
 
-    /// Whether a config in `/w/app` with this text may read `/w/shared`, and nothing around it.
-    fn names_shared(text: &str) -> bool {
+    /// Whether a config in `/w/app` with this text may read a directory.
+    fn may_read(text: &str, dir: &str) -> bool {
         let read = |_: &Path| Some(text.to_owned());
         let found = directories_named(Path::new("/w/app/veld.toml"), &read);
-        assert!(!found.iter().any(|d| Path::new("/w/app").starts_with(d)));
-        assert!(found.iter().any(|d| dir_key(d) == "/w/app/contracts"));
-        found.iter().any(|d| dir_key(d) == "/w/shared")
+        let found: Vec<_> = found.iter().map(|d| dir_key(d)).collect();
+        assert!(found.iter().any(|d| d == "/w/app/contracts"), "{found:?}");
+        found.iter().any(|d| d == dir)
     }
 
     #[test]
@@ -258,16 +275,31 @@ mod tests {
             "[service]\ncontract = \"../shared\"\n",
             "[service]\ncontracts = [\"../shared\"]\n",
             "service = { nam = \"it's\", \"contracts\" = \"../shared\" }\n",
+            "[service]\npath = \"../shared\"\n",
             // While it is typed.
             "[service\n  contracts = \"../shared\n",
         ] {
-            assert!(names_shared(text), "{text}");
+            assert!(may_read(text, "/w/shared"), "{text}");
+            assert!(!may_read(text, "/w/app") && !may_read(text, "/w"), "{text}");
         }
         for text in [
             "contracts = \n",
-            "[server]\nbase-url = \"/\"\nout = \"..\"\n",
+            "app = \"../shared\"\n",
+            "out = \"../shared\"\n",
+            "exclude = [\"../shared\"]\n",
         ] {
-            assert!(!names_shared(text), "{text}");
+            assert!(!may_read(text, "/w/shared"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_directory_around_a_config_is_read_only_as_contracts() {
+        assert!(may_read("contracts = \".\"\n", "/w/app"));
+        assert!(may_read("contracts = \"./\"\n", "/w/app"));
+        assert!(may_read("[servic]\ncontracts = '..'\n", "/w"));
+        for text in ["url = \"..\"\n", "url = \"/\"\n", "url = \".\"\n"] {
+            let around = ["/", "/w", "/w/app"];
+            assert!(!around.iter().any(|dir| may_read(text, dir)), "{text}");
         }
     }
 
