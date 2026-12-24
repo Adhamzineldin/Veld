@@ -118,81 +118,108 @@ fn inputs(names: Vec<String>) -> Vec<String> {
     unique(all).split_off(2)
 }
 
+/// A policy with the names its functions use.
+struct Named<'p> {
+    policy: &'p Policy,
+    /// The Kotlin names of the parameters, in order.
+    params: Vec<String>,
+    context: Context,
+}
+
+impl<'p> Named<'p> {
+    fn of(policy: &'p Policy) -> Self {
+        Self {
+            policy,
+            params: inputs(policy.params.iter().map(|x| property(&x.name)).collect()),
+            context: Context::of(policy),
+        }
+    }
+
+    /// The name of a function that belongs to the policy: `canEditVerdict`.
+    fn function(&self, suffix: &str) -> String {
+        format!("{}{suffix}", function(self.policy).trim_matches('`'))
+    }
+}
+
+/// The three functions of a policy: `canEdit`, `canEditVerdict` and `canEditRule`.
 fn policy(
     w: &mut CodeWriter,
     fc: &mut FileCtx<'_, '_>,
     p: &Policy,
     problems: &mut Vec<GenDiagnostic>,
 ) {
-    let context = Context::of(p);
-    let name = function(p);
-    let bare = name.trim_matches('`');
-    let names = inputs(p.params.iter().map(|x| property(&x.name)).collect());
+    let named = Named::of(p);
     let mut typed: Vec<String> = Vec::new();
     let mut views: Vec<String> = Vec::new();
-    for (x, id) in p.params.iter().zip(&names) {
+    for (x, id) in p.params.iter().zip(&named.params) {
         typed.push(format!("{id}: {}", fc.ty(&x.ty)));
         let (value, c) = (fc.rt("RuleValue"), codec(fc, &x.ty));
         views.push(format!("{value}.of({c}, {id})"));
     }
-    typed.extend(context.public(fc));
-    views.extend(context.forward());
-    let overloads = if context.now || context.flags {
-        "@JvmOverloads"
-    } else {
-        ""
-    };
+    typed.extend(named.context.public(fc));
+    views.extend(named.context.forward());
+    permitted(w, fc, &named, &typed);
+    w.blank();
+    verdict(w, fc, &named, &typed, &views);
+    w.blank();
+    rule(w, fc, &named, problems);
+}
+
+/// `public fun canEdit(...): Boolean`.
+fn permitted(w: &mut CodeWriter, fc: &mut FileCtx<'_, '_>, named: &Named<'_>, typed: &[String]) {
+    let boolean = fc.kt("Boolean");
+    let p = named.policy;
     let docs = p
         .docs
         .clone()
         .unwrap_or_else(|| format!("The policy `{}`.", p.name));
-    let (boolean, verdict) = (fc.kt("Boolean"), fc.rt("PolicyVerdict"));
-
-    kdoc(
-        w,
-        Some(&format!(
-            "{}\n\nWhether the policy permits.{}",
-            docs.trim(),
-            context.docs()
-        )),
+    let docs = format!(
+        "{}\n\nWhether the policy permits.{}",
+        docs.trim(),
+        named.context.docs()
     );
-    annotation(w, overloads);
-    let mut passed = names.clone();
-    passed.extend(context.now.then(|| "now".to_string()));
-    passed.extend(context.flags.then(|| "flags".to_string()));
-    call(
-        w,
-        &format!("public fun {name}"),
-        &typed,
-        &format!(": {boolean} ="),
-    );
+    kdoc(w, Some(&docs));
+    overloads(w, named.context);
+    let head = format!("public fun {}", function(p));
+    call(w, &head, typed, &format!(": {boolean} ="));
+    let mut passed = named.params.clone();
+    passed.extend(named.context.now.then(|| "now".to_string()));
+    passed.extend(named.context.flags.then(|| "flags".to_string()));
     w.indent();
-    w.line(format!("{bare}Verdict({}).permitted", passed.join(", ")));
+    w.line(format!(
+        "{}({}).permitted",
+        named.function("Verdict"),
+        passed.join(", ")
+    ));
     w.dedent();
-    w.blank();
-    kdoc(
-        w,
-        Some(&format!(
-            "Like [{bare}], with the message of the `forbid` that said no."
-        )),
-    );
-    annotation(w, overloads);
-    call(
-        w,
-        &format!("public fun {bare}Verdict"),
-        &typed,
-        &format!(": {verdict} ="),
-    );
-    w.indent();
-    call(w, &format!("{bare}Rule"), &views, "");
-    w.dedent();
-    w.blank();
-    rule(w, fc, p, &names, context, problems);
 }
 
-fn annotation(w: &mut CodeWriter, text: &str) {
-    if !text.is_empty() {
-        w.line(text);
+/// `public fun canEditVerdict(...): PolicyVerdict`. `views` are its values in wire form.
+fn verdict(
+    w: &mut CodeWriter,
+    fc: &mut FileCtx<'_, '_>,
+    named: &Named<'_>,
+    typed: &[String],
+    views: &[String],
+) {
+    let verdict = fc.rt("PolicyVerdict");
+    let docs = format!(
+        "Like [{}], with the message of the `forbid` that said no.",
+        named.function("")
+    );
+    kdoc(w, Some(&docs));
+    overloads(w, named.context);
+    let head = format!("public fun {}", named.function("Verdict"));
+    call(w, &head, typed, &format!(": {verdict} ="));
+    w.indent();
+    call(w, &named.function("Rule"), views, "");
+    w.dedent();
+}
+
+/// Java sees a function without the arguments that have a default.
+fn overloads(w: &mut CodeWriter, context: Context) {
+    if context.now || context.flags {
+        w.line("@JvmOverloads");
     }
 }
 
@@ -201,11 +228,14 @@ fn annotation(w: &mut CodeWriter, text: &str) {
 fn rule(
     w: &mut CodeWriter,
     fc: &mut FileCtx<'_, '_>,
-    p: &Policy,
-    names: &[String],
-    context: Context,
+    named: &Named<'_>,
     problems: &mut Vec<GenDiagnostic>,
 ) {
+    let Named {
+        policy: p,
+        params: names,
+        context,
+    } = named;
     let (value, verdict, policies) = (
         fc.rt("RuleValue"),
         fc.rt("PolicyVerdict"),
@@ -243,8 +273,7 @@ fn rule(
         diag.origin = Some(p.origin.clone());
         problems.push(diag);
     }
-    let name = function(p);
-    let head = format!("internal fun {}Rule", name.trim_matches('`'));
+    let head = format!("internal fun {}", named.function("Rule"));
     call(
         w,
         &head,
@@ -425,9 +454,7 @@ pub fn write_can(
         )),
     );
     w.line("@JvmStatic");
-    if context.now || context.flags {
-        w.line("@JvmOverloads");
-    }
+    overloads(w, context);
     call(
         w,
         &format!("public fun {name}"),
