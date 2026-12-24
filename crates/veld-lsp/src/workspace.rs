@@ -454,8 +454,8 @@ impl Workspace {
         }
     }
 
-    /// Adds which member's file has the mistake. The error is shown in the root file, and one of
-    /// the syntax or of a key does not name the file it is in.
+    /// Adds which other file has the mistake. The error is shown in the root file, and one of the
+    /// syntax or of a key does not name the file it is in.
     fn with_member(&self, error: String, root: &Path, members: &[PathBuf]) -> String {
         let has_it = |path: &&PathBuf| {
             let open = self.buffer_text(path).map(str::to_string);
@@ -464,11 +464,13 @@ impl Workspace {
             matches!(parsed, Some(Err(e)) if e.to_string() == error)
         };
         let dir = root.parent().unwrap_or(root);
-        let member = members.iter().find(has_it);
-        match member.and_then(|path| relative_to(dir, path)) {
-            Some(file) => format!("{error}\nin `{file}`"),
-            None => error,
-        }
+        let Some(path) = members.iter().find(has_it) else {
+            return error;
+        };
+        // One above the root may list the root as a member, so it is read as well.
+        let absolute = || path.to_string_lossy().replace('\\', "/");
+        let file = relative_to(dir, path).unwrap_or_else(absolute);
+        format!("{error}\nin `{file}`")
     }
 
     /// Adds the contracts of every package. Returns why they are not all there: one that cannot

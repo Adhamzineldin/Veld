@@ -1250,3 +1250,99 @@ fn an_unlisted_member_does_not_stop_the_other_projects() {
         assert_eq!(rename_money(&p, &shared), Ok(3), "{text}");
     }
 }
+
+#[test]
+fn a_mistake_in_a_config_above_is_shown_with_the_name_of_its_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(
+        tmp.path(),
+        &[
+            ("outer/veld.toml", "[service]\nname =\n"),
+            ("outer/inner/veld.toml", LIBRARY),
+        ],
+    );
+    let mut p = Projects::new(vec![tmp.path().join("outer/inner")]);
+    p.refresh();
+    let all: Vec<_> = p.diagnostics().into_iter().collect();
+    let shown: Vec<String> = all
+        .iter()
+        .flat_map(|(uri, found)| {
+            found
+                .iter()
+                .map(|d| format!("{}: {}", uri.as_str(), d.message))
+        })
+        .collect();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].contains("outer/veld.toml"), "{shown:?}");
+}
+
+#[test]
+fn the_case_of_a_path_does_not_matter_on_windows() {
+    if !cfg!(windows) {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    with_shared_library(tmp.path(), "one");
+    let two = "[service]\nname = \"two\"\ncontracts = \"../SHARED\"\n";
+    write(tmp.path(), &[("two/veld.toml", two)]);
+    let upper = PathBuf::from(tmp.path().to_string_lossy().to_uppercase());
+    let mut p = Projects::new(vec![upper]);
+    p.refresh();
+    let shared = tmp.path().join("Shared/Money.veld");
+    assert!(matches!(
+        rename_money(&p, &shared),
+        Err(RenameError::Shared { .. })
+    ));
+    let config = tmp.path().join("TWO/veld.toml");
+    p.open(&config, 1, two.replace("name", "nam"));
+    p.refresh();
+    assert!(matches!(
+        rename_money(&p, &shared),
+        Err(RenameError::Unchecked(_))
+    ));
+}
+
+#[test]
+fn a_loose_file_that_a_guess_may_read_is_not_renamed_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(
+        tmp.path(),
+        &[
+            ("notes/money.veld", MONEY),
+            ("two/veld.toml", "[library]\nname =\n"),
+        ],
+    );
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    let refused = rename_money(&p, &tmp.path().join("notes/money.veld"));
+    assert!(
+        matches!(refused, Err(RenameError::Unchecked(_))),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_deleted_config_takes_its_packages_with_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(
+        tmp.path(),
+        &[
+            (
+                "p/veld.toml",
+                "[library]\nname = \"p\"\ncontracts = \"../notes\"\n",
+            ),
+            ("notes/money.veld", MONEY),
+        ],
+    );
+    let mut p = Projects::new(["p", "notes"].map(|f| tmp.path().join(f)).to_vec());
+    p.refresh();
+    let config = tmp.path().join("p/veld.toml");
+    fs::remove_file(&config).unwrap();
+    p.disk_changed(slice::from_ref(&config));
+    p.refresh();
+    assert_eq!(crate::symbols::find(&p, "").len(), 1);
+    assert_eq!(
+        rename_money(&p, &tmp.path().join("notes/money.veld")),
+        Ok(1)
+    );
+}
