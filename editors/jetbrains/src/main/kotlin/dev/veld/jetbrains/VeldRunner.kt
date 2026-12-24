@@ -4,9 +4,14 @@ import com.intellij.execution.ExecutionException
 import com.intellij.execution.RunContentExecutor
 import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.execution.process.KillableProcessHandler
+import com.intellij.execution.process.ProcessEvent
+import com.intellij.execution.process.ProcessListener
+import com.intellij.ide.SaveAndSyncHandler
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Key
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.VirtualFileManager
 import java.io.File
 import java.nio.charset.StandardCharsets
 
@@ -30,6 +35,7 @@ object VeldRunner {
         val command = commandLine(exe, args, workDir)
         try {
             val handler = KillableProcessHandler(command)
+            handler.addProcessListener(ShowWrittenFiles)
             RunContentExecutor(project, handler)
                 .withTitle("Veld: $title")
                 .withRerun { run(project, title, args, context) }
@@ -38,5 +44,18 @@ object VeldRunner {
         } catch (e: ExecutionException) {
             VeldNotifications.cannotStart(project, "`$exe` could not be run (${e.message}).")
         }
+    }
+}
+
+/**
+ * Makes the IDE look at the disk for what a command wrote. By itself it does so only when its window
+ * is activated, and a run console, unlike a run configuration, does not ask for it.
+ */
+private object ShowWrittenFiles : ProcessListener {
+    /** `generate --watch` writes while it runs. Requests that follow each other become one. */
+    override fun onTextAvailable(event: ProcessEvent, outputType: Key<*>) = SaveAndSyncHandler.getInstance().scheduleRefresh()
+
+    override fun processTerminated(event: ProcessEvent) {
+        VirtualFileManager.getInstance().asyncRefresh()
     }
 }
