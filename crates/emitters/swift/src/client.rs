@@ -106,7 +106,7 @@ pub fn emit(
             write_method(&mut w, tree, ep, &m);
             if policy::is_guarded(ep) {
                 w.blank();
-                policy::write_can(&mut w, tree, policies, (svc, ep), &m.can, &mut diags);
+                diags.extend(policy::write_can(&mut w, tree, policies, (svc, ep), &m.can));
             }
             w.close();
         }

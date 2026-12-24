@@ -365,15 +365,14 @@ fn scope(svc: &Service, ep: &Endpoint) -> Scope {
     }
 }
 
-/// Writes `can<Endpoint>` as a static function of the client.
+/// Writes `can<Endpoint>` as a static function of the client. Returns what it cannot decide.
 pub fn write_can(
     w: &mut CodeWriter,
     tree: &Tree<'_>,
     policies: &Policies,
     (svc, ep): (&Service, &Endpoint),
     name: &str,
-    diags: &mut Vec<GenDiagnostic>,
-) {
+) -> Vec<GenDiagnostic> {
     let given = inputs(svc, ep);
     let mut notes: Vec<String> = Vec::new();
     let unique: BTreeSet<&str> = given.iter().map(|g| g.name).collect();
@@ -409,19 +408,32 @@ pub fn write_can(
     notes.extend(printer.unsupported().iter().cloned());
     let origin = ep.rules.first_origin().unwrap_or(&ep.origin);
     let what = format!("{}.{}", svc.name, ep.name);
-    diags.extend(notes.iter().map(|why| refuse(&what, why, origin)));
-    write_can_function(w, tree, ep, &given, flagged, name, &checks);
+    let can = Can {
+        name,
+        given,
+        flagged,
+        checks,
+    };
+    write_can_function(w, tree, ep, &can);
+    notes.iter().map(|why| refuse(&what, why, origin)).collect()
 }
 
-fn write_can_function(
-    w: &mut CodeWriter,
-    tree: &Tree<'_>,
-    ep: &Endpoint,
-    given: &[Given<'_>],
+/// The function `can<Endpoint>`: its name, what it takes and what it decides.
+struct Can<'e> {
+    name: &'e str,
+    given: Vec<Given<'e>>,
+    /// Whether an answer depends on a feature flag.
     flagged: bool,
-    name: &str,
-    checks: &[Check],
-) {
+    checks: Vec<Check>,
+}
+
+fn write_can_function(w: &mut CodeWriter, tree: &Tree<'_>, ep: &Endpoint, can: &Can<'_>) {
+    let Can {
+        name,
+        given,
+        flagged,
+        checks,
+    } = can;
     let mut docs = format!(
         "Whether the server would let a call of `{}` past the policies and the transition guard. It\nsends nothing: use it to show or hide a button. The server decides.\n",
         ep.name
@@ -449,7 +461,7 @@ fn write_can_function(
     if reads_now {
         params.push("now: VeldInstant = .now()".into());
     }
-    if flagged {
+    if *flagged {
         params.push(FLAGS.into());
         docs.push_str("\n- Parameter flags: which feature flags are on");
     }
@@ -462,6 +474,12 @@ fn write_can_function(
         " -> Bool {",
     );
     w.indent();
+    write_checks(w, tree, given, checks);
+    w.close();
+}
+
+/// `return Guards.hold { ... }`: every condition, over the values they read.
+fn write_checks(w: &mut CodeWriter, tree: &Tree<'_>, given: &[Given<'_>], checks: &[Check]) {
     let codes: Vec<&str> = checks.iter().map(|c| c.code.as_str()).collect();
     let needs_try = checks.iter().any(|c| c.needs_try);
     let body = format!(
@@ -475,7 +493,6 @@ fn write_can_function(
     }
     w.open("return Guards.hold");
     w.line(body);
-    w.close();
     w.close();
 }
 
