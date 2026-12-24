@@ -5,7 +5,7 @@
 //! A `veld.toml` with a mistake does not say what its project reads. The files are still its files,
 //! and a rename in them that does not see the project breaks it, so the rest is known in this
 //! order: what it read before the mistake, in this window or by the file on the disk, what its
-//! strings name, and else that it is not known.
+//! strings name, what it left behind elsewhere (`traces`), and else that it is not known.
 
 use std::fs;
 use std::iter;
@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use veld_project::config::{self, CONFIG_FILE, Project};
 
+use crate::traces::Needed;
 use crate::uri::dir_key;
 use crate::workspace::is_searched;
 
@@ -43,6 +44,8 @@ pub(crate) struct Place {
     /// The keys of the directories it reads contracts and catalogs from. None for loose files.
     pub reads: Vec<String>,
     pub certainty: Certainty,
+    /// The packages it had when it was last generated. Only for a guess.
+    pub snapshot: Vec<Needed>,
 }
 
 impl Place {
@@ -52,6 +55,7 @@ impl Place {
             reads: reads.into_iter().map(|dir| dir_key(&dir)).collect(),
             root,
             certainty: Certainty::Stated,
+            snapshot: Vec::new(),
         }
     }
 
@@ -124,8 +128,11 @@ pub(crate) fn is_within(path: &str, dir: &str) -> bool {
 }
 
 /// The keys of the directories that a search for the loose files of `place` leaves to the others.
+/// What a guess may read is not left to it, because it does not read it: its contracts are found
+/// with the loose ones (`traces`), and the problems of a file are still the ones of its readers.
 pub(crate) fn taken(place: &Place, others: &[&Place]) -> Vec<String> {
-    let reads = || others.iter().flat_map(|p| &p.reads);
+    let known = |p: &&&Place| p.certainty != Certainty::Guessed;
+    let reads = || others.iter().filter(known).flat_map(|p| &p.reads);
     if reads().any(|dir| is_within(&place.key, dir)) {
         return vec![place.key.clone()];
     }

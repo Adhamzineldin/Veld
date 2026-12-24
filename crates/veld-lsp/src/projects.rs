@@ -22,6 +22,7 @@ use veld_compiler::FileId;
 use veld_project::config;
 
 use crate::places::{self, Certainty, Place, is_config, is_within};
+use crate::traces::{self, Contracts};
 use crate::uri::{path_key, uri_to_path};
 use crate::workspace::{Analysis, Workspace};
 use crate::{diag, nav};
@@ -171,7 +172,12 @@ impl Projects {
             }
         }
         let places = self.projects.iter().filter_map(|p| p.place.as_ref());
-        let broken: Vec<Place> = places.filter(|p| p.is_broken()).cloned().collect();
+        let mut broken: Vec<Place> = places.filter(|p| p.is_broken()).cloned().collect();
+        for place in &mut broken {
+            if place.certainty == Certainty::Guessed {
+                place.add(&self.traced(place));
+            }
+        }
         for p in &mut self.projects {
             let own = p.place.as_ref().filter(|p| !p.reads.is_empty());
             // What is in the directory of a project is its own: a broken config anywhere in a
@@ -192,6 +198,20 @@ impl Projects {
                 });
             }
         }
+    }
+
+    /// The directories of other projects that have the contracts a guess needs and does not have.
+    fn traced(&self, guess: &Place) -> Vec<String> {
+        let (mut own, mut others) = (Contracts::new(), Contracts::new());
+        for p in &self.projects {
+            let is_it = p.place.as_ref().is_some_and(|p| p.key == guess.key);
+            for (key, file) in p.analysis.iter().flat_map(Analysis::contracts) {
+                let is_own = is_it || guess.reads.iter().any(|dir| is_within(key, dir));
+                let side = if is_own { &mut own } else { &mut others };
+                side.insert(key, file);
+            }
+        }
+        traces::lost_directories(&guess.snapshot, &own, &others)
     }
 
     /// The analysis of the project a file belongs to, and the file in it.
@@ -405,6 +425,8 @@ impl Projects {
                 place.certainty = Certainty::Remembered;
                 // Saving the mistake does not make it unknown again.
                 self.known_reads.insert(place.key.clone(), reads);
+            } else {
+                place.snapshot = traces::snapshot(&place.root);
             }
         }
         let mut folders = self.folders.clone();
@@ -834,6 +856,105 @@ mod tests {
         );
     }
 
+    /// The answer to a rename while the config of `two` has a mistake.
+    fn unchecked_for_two() -> Result<usize, RenameError> {
+        let mistake = "the mistake shown in `two/veld.toml`";
+        Err(RenameError::Unchecked(mistake.into()))
+    }
+
+    #[test]
+    fn contracts_that_a_broken_config_lost_are_found_by_their_imports() {
+        let tmp = tempfile::tempdir().unwrap();
+        with_library_inside_another(tmp.path());
+        write(
+            tmp.path(),
+            &[
+                ("two/lib/veld.toml", "[library]\nname =\n"),
+                // The same file name with something else in it.
+                ("three/veld.toml", &format!("{LIBRARY}{QUIET}")),
+                ("three/money.veld", "model Money2 {\n  n: int\n}\n"),
+            ],
+        );
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        p.refresh();
+        let money = tmp.path().join("one/money.veld");
+        assert_eq!(rename_money(&p, &money), unchecked_for_two());
+        // The whole directory is read, also what nobody imports yet.
+        let alone = tmp.path().join("one/a.veld");
+        assert_eq!(rename_money(&p, &alone), unchecked_for_two());
+        let three = tmp.path().join("three/money.veld");
+        assert_eq!(rename_money(&p, &three), Ok(1), "it is not the one");
+        // Without the import nothing in `two` needs it.
+        let user = tmp.path().join("two/app/b.veld");
+        p.open(&user, 1, "model B {\n  m: int\n}\n".into());
+        p.refresh();
+        assert_eq!(rename_money(&p, &money), Ok(1));
+        // It has one of its own.
+        p.open(&user, 2, fs::read_to_string(&user).unwrap());
+        write(tmp.path(), &[("two/lib/contracts/money.veld", MONEY)]);
+        p.disk_changed(&[tmp.path().join("two/lib/contracts/money.veld")]);
+        p.refresh();
+        assert_eq!(rename_money(&p, &money), Ok(1));
+    }
+
+    #[test]
+    fn the_contracts_beside_a_broken_project_tell_as_well() {
+        let tmp = tempfile::tempdir().unwrap();
+        with_library_inside_another(tmp.path());
+        let user = tmp.path().join("two/app/b.veld");
+        let text = fs::read_to_string(&user).unwrap();
+        fs::remove_file(&user).unwrap();
+        write(
+            tmp.path(),
+            &[
+                ("two/lib/veld.toml", "[library]\nname =\n"),
+                (
+                    "two/app/veld.toml",
+                    "[service]\ncontracts = \"../../contracts/app\"\n",
+                ),
+                ("contracts/app/b.veld", &text),
+            ],
+        );
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        p.refresh();
+        let money = tmp.path().join("one/money.veld");
+        assert_eq!(rename_money(&p, &money), unchecked_for_two());
+        assert_eq!(problems(&p), ["two/veld.toml: E0700"]);
+    }
+
+    #[test]
+    fn contracts_that_a_broken_config_lost_are_found_by_its_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        with_library_inside_another(tmp.path());
+        // The app does not import from it, so nothing but the snapshot tells.
+        write(
+            tmp.path(),
+            &[("two/app/b.veld", "model B {\n  m: int\n}\n")],
+        );
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        p.refresh();
+        let snapshot = p.projects.iter().find_map(|p| {
+            let is_two = p.place.as_ref().is_some_and(|p| p.key.ends_with("/two"));
+            let ir = p.analysis.as_ref()?.index.ir.as_ref()?;
+            is_two.then(|| serde_json::to_string(ir).unwrap())
+        });
+        write(
+            tmp.path(),
+            &[
+                ("two/veld.lock.ir.json", &snapshot.unwrap()),
+                ("two/lib/veld.toml", "[library]\nname =\n"),
+            ],
+        );
+        let money = tmp.path().join("one/money.veld");
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        p.refresh();
+        assert_eq!(rename_money(&p, &money), unchecked_for_two());
+        fs::remove_file(tmp.path().join("two/veld.lock.ir.json")).unwrap();
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        p.refresh();
+        assert_eq!(rename_money(&p, &money), Ok(1), "it was never generated");
+    }
+
     #[test]
     fn an_unsaved_mistake_does_not_hide_what_the_saved_config_says() {
         let tmp = tempfile::tempdir().unwrap();
@@ -845,14 +966,11 @@ mod tests {
         let mistake = "[library]\nname =\n";
         p.open(&library, 1, mistake.to_owned());
         p.refresh();
-        let unchecked = Err(RenameError::Unchecked(
-            "the mistake shown in `two/veld.toml`".into(),
-        ));
-        assert_eq!(rename_money(&p, &money), unchecked);
+        assert_eq!(rename_money(&p, &money), unchecked_for_two());
         fs::write(&library, mistake).unwrap();
         p.disk_changed(slice::from_ref(&library));
         p.refresh();
-        assert_eq!(rename_money(&p, &money), unchecked);
+        assert_eq!(rename_money(&p, &money), unchecked_for_two());
     }
 
     #[test]

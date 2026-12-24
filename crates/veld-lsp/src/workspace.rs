@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use lsp_types::Uri;
 use veld_compiler::index::{self, Index};
+use veld_compiler::syntax::ast;
 use veld_compiler::{CompileInput, FileId, PackageInput, SourceFile};
 use veld_ir::PackageKind;
 use veld_project::config::{self, Project};
@@ -244,6 +245,14 @@ impl Analysis {
     /// The keys (`path_key`) of the files that have a path.
     pub fn file_keys(&self) -> impl Iterator<Item = &String> {
         self.by_key.keys()
+    }
+
+    /// The contracts that have a path, by its key.
+    pub(crate) fn contracts(&self) -> impl Iterator<Item = (&str, &ast::File)> {
+        self.by_key.iter().flat_map(|(key, ids)| {
+            let copies = ids.iter().filter_map(|id| self.index.file(*id));
+            copies.map(move |f| (key.as_str(), &f.ast))
+        })
     }
 
     /// Keeps which of the files are in several packages, or in several projects: `keys`.

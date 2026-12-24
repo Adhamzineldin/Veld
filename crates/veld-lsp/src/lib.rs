@@ -40,6 +40,7 @@ mod scope;
 pub mod server;
 pub mod symbols;
 pub mod text;
+mod traces;
 pub mod uri;
 mod uses;
 pub mod words;
