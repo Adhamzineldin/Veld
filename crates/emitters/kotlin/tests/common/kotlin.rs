@@ -250,7 +250,8 @@ fn jars(wanted: &[Jar]) -> Result<Vec<String>, Unavailable> {
 fn fetch(url: &str, to: &Path) -> Result<(), Unavailable> {
     let part = to.with_extension(format!("part{}", std::process::id()));
     let out = Command::new("curl")
-        .args(["-fsSL", "--max-time", "120", "-o"])
+        .args(["-fsSL", "--max-time", "120"])
+        .args(["--retry", "4", "--retry-all-errors", "-o"])
         .arg(&part)
         .arg(url)
         .output();
