@@ -201,6 +201,7 @@ fn the_members_of_a_workspace_with_a_mistyped_header_still_belong_to_it() {
     with_library_inside_another(tmp.path());
     let two = tmp.path().join("two");
     let good = fs::read_to_string(two.join("veld.toml")).unwrap();
+    let good = good.replace("[\"app\", \"lib\"]", "[\"*\"]");
     let library = fs::read_to_string(two.join("lib/veld.toml")).unwrap();
     // Each member is a project of its own now, and the one with the library names a directory
     // that does not exist.

@@ -376,13 +376,7 @@ impl Workspace {
             }
             None => has_all = self.add_loose_files(&mut builder),
         }
-        let used: BTreeSet<String> = builder.keys();
-        for b in self.buffers.values() {
-            let is_veld = b.path.extension().is_some_and(|e| e == "veld");
-            if is_veld && !used.contains(&path_key(&b.path)) {
-                self.add_loose(&b.path, b.text.clone(), &mut builder);
-            }
-        }
+        self.add_open_files(&mut builder);
         let (mut input, paths) = builder.finish(project.as_ref());
         match project.as_ref().map(installed_packages) {
             Some(Ok(packages)) => input.packages.extend(packages),
@@ -522,6 +516,17 @@ impl Workspace {
             self.add_loose(&path, text, b);
         }
         has_all
+    }
+
+    /// Adds the open contracts that are in no package and in no directory that was searched.
+    fn add_open_files(&self, b: &mut InputBuilder) {
+        let used = b.keys();
+        for (key, buffer) in &self.buffers {
+            let is_veld = buffer.path.extension().is_some_and(|e| e == "veld");
+            if is_veld && !used.contains(key) {
+                self.add_loose(&buffer.path, buffer.text.clone(), b);
+            }
+        }
     }
 
     /// Adds a file to the package of the likely directory it is in, else to the ad-hoc package.
