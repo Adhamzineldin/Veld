@@ -1195,3 +1195,26 @@ fn a_workspace_in_an_inline_table_reports_a_mistake_once() {
     p.refresh();
     assert_eq!(problems(&p), ["w/veld.toml: E0701"]);
 }
+
+#[test]
+fn a_deleted_config_does_not_speak_for_the_next_one_at_its_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    with_shared_library(tmp.path(), "one");
+    let config = tmp.path().join("tools/veld.toml");
+    let shared = tmp.path().join("shared/money.veld");
+    let old = "[service]\nname = \"t\"\ncontracts = \"../elsewhere\"\n";
+    write(tmp.path(), &[("tools/veld.toml", old)]);
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    fs::remove_file(&config).unwrap();
+    p.disk_changed(slice::from_ref(&config));
+    p.refresh();
+    assert_eq!(rename_money(&p, &shared), Ok(3));
+    // Another project is made there, and it is not finished.
+    fs::write(&config, "[library]\nname = \"new\"\ncontracts =\n").unwrap();
+    p.disk_changed(slice::from_ref(&config));
+    p.refresh();
+    let mut anew = Projects::new(vec![tmp.path().to_path_buf()]);
+    anew.refresh();
+    assert_eq!(rename_money(&p, &shared), rename_money(&anew, &shared));
+}

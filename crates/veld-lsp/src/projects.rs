@@ -188,10 +188,10 @@ impl Projects {
         for p in &mut self.projects {
             let own = p.place.as_ref().filter(|p| !p.reads.is_empty());
             // What is in the directory of a project is its own: a broken config anywhere in a
-            // large window must not stop every rename. One around the project is not anywhere,
-            // it may be the workspace that lists it.
+            // large window must not stop every rename. One around the file is not anywhere: it is
+            // the config of these contracts, or of a workspace that may list the project.
             let is_own = |file: &str, guess: &Place| {
-                own.is_some_and(|p| is_within(file, &p.key) && !is_within(&p.key, &guess.key))
+                own.is_some_and(|p| is_within(file, &p.key)) && !is_within(file, &guess.key)
             };
             let may_read = |p: &&Place, file: &str| {
                 p.reads.iter().any(|dir| is_within(file, dir))
@@ -420,6 +420,9 @@ impl Projects {
     /// The place of every project, outer ones first, then the folders with loose files.
     fn places(&mut self) -> Vec<Place> {
         let configs = self.find_configs();
+        // Another project may be made where one was deleted.
+        self.known_reads
+            .retain(|config, _| self.configs.contains(config));
         let read = |p: &Path| self.documents.get(&path_key(p)).map(|d| d.text.clone());
         let mut open = Configs::new(&read);
         let mut saved = Configs::new(&|_| None);
@@ -428,9 +431,14 @@ impl Projects {
             let mut place = Place::of_config(&path, &mut open);
             let key = path_key(&path);
             if place.certainty == Certainty::Guessed {
+                // Both: a value that was valid for a moment while it was typed is known as well,
+                // and the file on the disk is what the project is without the edit.
                 let known = self.known_reads.remove(&key);
-                let before = known.or_else(|| Some(saved.project_of(&path)?.1));
-                if let Some(reads) = before {
+                let on_disk = saved.project_of(&path).map(|(_, reads)| reads);
+                let before = known.into_iter().chain(on_disk);
+                if let Some(mut reads) = before.reduce(|a, b| [a, b].concat()) {
+                    reads.sort();
+                    reads.dedup();
                     place.remember(&reads);
                     // Saving the mistake does not make it unknown again.
                     self.known_reads.insert(key, reads);

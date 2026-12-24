@@ -61,3 +61,54 @@ fn two_keys_on_one_line_do_not_hide_the_contracts() {
     let mended = lib("\n");
     assert_refused(&p, tmp.path(), &money, &[("two/lib/veld.toml", &mended)]);
 }
+
+#[test]
+fn the_saved_config_counts_after_a_passing_valid_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    with_library_inside_another(tmp.path());
+    let money = tmp.path().join("one/money.veld");
+    let library = tmp.path().join("two/lib/veld.toml");
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    for (version, line) in [(1, "contracts = \"\""), (2, "contracts = ")] {
+        p.open(&library, version, format!("[library]\n{line}\n"));
+        p.refresh();
+    }
+    // The edit is undone: the saved file was fine all the time.
+    assert_refused(&p, tmp.path(), &money, &[]);
+}
+
+#[test]
+fn a_mistyped_key_does_not_hide_the_directory_of_the_config() {
+    let user = "use common:money.{Money}\nmodel A {\n  m: Money\n}\n";
+    let inner = |key: &str| {
+        let head = "[workspace]\nname = \"w\"\nmembers = [\"app\"]\n[library]\nname = \"common\"\n";
+        format!("{head}{key} = \".\"\n")
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    write(
+        tmp.path(),
+        &[
+            (
+                "veld.toml",
+                "[service]\nname = \"outer\"\ncontracts = \"lib\"\n",
+            ),
+            ("lib/veld.toml", &inner("contacts")),
+            ("lib/money.veld", MONEY),
+            (
+                "lib/app/veld.toml",
+                "[service]\nname = \"app\"\ncontracts = \"../../api\"\n",
+            ),
+            ("api/a.veld", user),
+        ],
+    );
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    let money = tmp.path().join("lib/money.veld");
+    assert_refused(
+        &p,
+        tmp.path(),
+        &money,
+        &[("lib/veld.toml", &inner("contracts"))],
+    );
+}
