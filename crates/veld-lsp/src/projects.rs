@@ -660,6 +660,19 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_with_a_slash_at_its_end_is_the_same_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        with_shared_library(tmp.path(), "one");
+        let mut p = Projects::new(["one/", "shared/"].map(|f| tmp.path().join(f)).to_vec());
+        p.refresh();
+        assert_eq!(problems(&p), [""; 0]);
+        assert_eq!(
+            rename_money(&p, &tmp.path().join("shared/money.veld")),
+            Ok(3)
+        );
+    }
+
+    #[test]
     fn a_directory_of_two_packages_is_not_renamed_in_and_all_uses_are_found() {
         let tmp = tempfile::tempdir().unwrap();
         let library = "[library]\ncontracts = \"../shared\"\n";

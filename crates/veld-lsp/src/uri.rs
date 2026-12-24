@@ -13,6 +13,12 @@ pub fn path_key(p: &Path) -> String {
     if cfg!(windows) { s.to_lowercase() } else { s }
 }
 
+/// The key of a directory. An editor may send a folder with a slash at its end.
+#[must_use]
+pub(crate) fn dir_key(dir: &Path) -> String {
+    path_key(dir).trim_end_matches('/').to_owned()
+}
+
 /// Percent-decodes `s`; invalid escapes are kept.
 fn decode(s: &str) -> String {
     let bytes = s.as_bytes();

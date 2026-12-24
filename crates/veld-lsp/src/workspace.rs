@@ -15,7 +15,7 @@ use veld_tools::lint::{LintConfig, UnknownRule};
 
 use crate::project_checks;
 use crate::text::LineIndex;
-use crate::uri::{path_key, path_to_uri};
+use crate::uri::{dir_key, path_key, path_to_uri};
 
 /// Name of the package that holds `.veld` files that belong to no configured package.
 pub const AD_HOC_PACKAGE: &str = "_adhoc";
@@ -413,7 +413,7 @@ impl Workspace {
     }
 
     fn walk(&self, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-        if self.taken.contains(&path_key(dir)) || depth > 6 || out.len() >= MAX_AD_HOC_FILES {
+        if self.taken.contains(&dir_key(dir)) || depth > 6 || out.len() >= MAX_AD_HOC_FILES {
             return;
         }
         let Ok(entries) = fs::read_dir(dir) else {

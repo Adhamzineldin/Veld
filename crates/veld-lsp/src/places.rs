@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use veld_project::config::{self, CONFIG_FILE};
 
-use crate::uri::path_key;
+use crate::uri::dir_key;
 use crate::workspace::is_searched;
 
 /// How deep below a folder a `veld.toml` is looked for.
@@ -61,11 +61,6 @@ impl Place {
             self.reads.dedup();
         }
     }
-}
-
-/// The key of a directory, without a slash at its end.
-fn dir_key(dir: &Path) -> String {
-    path_key(dir).trim_end_matches('/').to_owned()
 }
 
 /// Whether the path with the key `path` is the directory with the key `dir`, or below it.
@@ -150,7 +145,7 @@ mod tests {
     fn named(text: &str) -> Option<String> {
         let read = |_: &Path| Some(text.to_owned());
         let dir = contracts_named(Path::new("/w/app/veld.toml"), &read)?;
-        Some(path_key(&dir))
+        Some(dir_key(&dir))
     }
 
     #[test]
