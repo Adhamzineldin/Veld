@@ -214,8 +214,9 @@ fn write_handlers(dir: &Path, lang: &Lang) {
     }
 }
 
-/// From stubs to a finished application, and every way it can be unfinished.
-fn lifecycle(dir: &Path, lang: &Lang) {
+/// From stubs to a finished application, and every way it can be unfinished. `tool` is what the check
+/// says it compiled with.
+fn lifecycle(dir: &Path, lang: &Lang, tool: &str) {
     let out = veld(dir)
         .args(["generate", "--stubs", "--format", "json"])
         .output()
@@ -266,7 +267,9 @@ fn lifecycle(dir: &Path, lang: &Lang) {
     write_handlers(dir, lang);
     let (code, _, doc) = check(dir);
     assert_eq!(code, 0, "{doc:#}");
-    assert_eq!(doc["result"]["impl"]["targets"][0]["status"], "ok");
+    let target = &doc["result"]["impl"]["targets"][0];
+    assert_eq!(target["status"], "ok");
+    assert_eq!(target["tool"], tool);
 
     // Written files are the application's: another run changes nothing.
     let before = fs::read_to_string(dir.join(lang.stubs[0])).unwrap();
@@ -353,7 +356,7 @@ fn a_node_server_from_stubs_to_done() {
     let tmp = work("ts");
     project(tmp.path(), &NODE, CONTRACT);
     node_app(tmp.path());
-    lifecycle(tmp.path(), &NODE);
+    lifecycle(tmp.path(), &NODE, "tsc");
 }
 
 #[test]
@@ -400,7 +403,82 @@ fn a_java_server_from_stubs_to_done() {
     }
     let tmp = tempfile::tempdir().unwrap();
     project(tmp.path(), &JAVA, CONTRACT);
-    lifecycle(tmp.path(), &JAVA);
+    lifecycle(tmp.path(), &JAVA, "javac");
+}
+
+/// Copies the wrapper of a build tool, `script` with its folder `support`, from `from`.
+fn wrapper(dir: &Path, from: &str, script: &str, support: &str) {
+    let from = repo_root().join(from);
+    for name in [
+        script.to_string(),
+        format!("{script}.{}", if script == "mvnw" { "cmd" } else { "bat" }),
+    ] {
+        fs::copy(from.join(&name), dir.join(&name)).unwrap();
+    }
+    fs::create_dir_all(dir.join(support)).unwrap();
+    for entry in fs::read_dir(from.join(support)).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), dir.join(support).join(entry.file_name())).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir.join(script), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+/// The application is built by its own Maven, whose messages are not those of `javac`.
+#[test]
+fn a_java_server_with_a_maven_build() {
+    if !runs("javac") && missing("javac") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    project(tmp.path(), &JAVA, CONTRACT);
+    wrapper(
+        tmp.path(),
+        "tests/toolchain/java/spring",
+        "mvnw",
+        ".mvn/wrapper",
+    );
+    let pom = r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.example</groupId>
+  <artifactId>hotel</artifactId>
+  <version>1</version>
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+</project>
+"#;
+    fs::write(tmp.path().join("pom.xml"), pom).unwrap();
+    lifecycle(tmp.path(), &JAVA, "mvn compile");
+}
+
+/// The same with Gradle.
+#[test]
+fn a_java_server_with_a_gradle_build() {
+    if !runs("javac") && missing("javac") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    project(tmp.path(), &JAVA, CONTRACT);
+    wrapper(tmp.path(), "editors/jetbrains", "gradlew", "gradle/wrapper");
+    let build = "plugins { java }\n\ntasks.withType<JavaCompile> {\n    options.release = 17\n    options.encoding = \"UTF-8\"\n}\n";
+    fs::write(tmp.path().join("build.gradle.kts"), build).unwrap();
+    fs::write(
+        tmp.path().join("settings.gradle.kts"),
+        "rootProject.name = \"hotel\"\n",
+    )
+    .unwrap();
+    // A daemon would outlive the test and hold the directory.
+    fs::write(
+        tmp.path().join("gradle.properties"),
+        "org.gradle.daemon=false\n",
+    )
+    .unwrap();
+    lifecycle(tmp.path(), &JAVA, "gradle compileJava");
 }
 
 #[test]
@@ -420,7 +498,7 @@ fn a_rust_server_from_stubs_to_done() {
     let tmp = work("rust");
     project(tmp.path(), &RUST, CONTRACT);
     rust_app(tmp.path());
-    lifecycle(tmp.path(), &RUST);
+    lifecycle(tmp.path(), &RUST, "cargo check");
 }
 
 #[test]

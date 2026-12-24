@@ -92,7 +92,7 @@ fn argument_file(files: &[PathBuf]) -> String {
         .collect()
 }
 
-/// `File.java:12: error: message` (javac, Gradle) and `[ERROR] File.java:[12,8] message` (Maven,
+/// `File.java:12: error: message` (javac; Gradle repeats it, indented, in its summary) and `[ERROR] File.java:[12,8] message` (Maven,
 /// which prints each error twice).
 fn parse(text: &str) -> Vec<CompileError> {
     let mut out: Vec<CompileError> = Vec::new();
@@ -107,7 +107,7 @@ fn parse(text: &str) -> Vec<CompileError> {
 }
 
 fn javac_line(line: &str) -> Option<CompileError> {
-    let (at, message) = line.split_once(": error: ")?;
+    let (at, message) = line.trim_start().split_once(": error: ")?;
     let (file, number) = at.rsplit_once(':')?;
     error(file, number, "1", message)
 }
@@ -193,6 +193,7 @@ mod tests {
 src/main/java/a/B.java:7: error: B is not abstract and does not override abstract method f(R,C) in S
 public class B implements S {
        ^
+  src/main/java/a/B.java:7: error: B is not abstract and does not override abstract method f(R,C) in S
 [ERROR] /C:/w/a/B.java:[7,8] a.B is not abstract and does not override abstract method f(R,C) in g.S
 [ERROR] /C:/w/a/B.java:[7,8] a.B is not abstract and does not override abstract method f(R,C) in g.S
 2 errors
