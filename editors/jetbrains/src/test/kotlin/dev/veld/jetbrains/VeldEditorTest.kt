@@ -2,6 +2,7 @@ package dev.veld.jetbrains
 
 import com.intellij.codeInsight.completion.CompletionType
 import com.intellij.codeInsight.navigation.actions.GotoDeclarationAction
+import com.intellij.ide.impl.setTrusted
 import com.intellij.lang.annotation.HighlightSeverity
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.command.WriteCommandAction
@@ -16,6 +17,7 @@ import com.intellij.testFramework.builders.EmptyModuleFixtureBuilder
 import com.intellij.testFramework.fixtures.CodeInsightTestFixture
 import com.intellij.testFramework.fixtures.IdeaTestFixtureFactory
 import com.redhat.devtools.lsp4ij.LanguageServerManager
+import com.redhat.devtools.lsp4ij.LanguageServiceAccessor
 import com.redhat.devtools.lsp4ij.ServerStatus
 import com.redhat.devtools.lsp4ij.features.rename.LSPRenameUnitTestMode
 import com.redhat.devtools.lsp4ij.features.rename.LSPRenameUnitTestMode.LSPRenameUnitTestModeHandler
@@ -58,6 +60,7 @@ class VeldEditorTest : UsefulTestCase() {
         fixture.setUp()
         VfsRootAccess.allowRootAccess(testRootDisposable, PathManager.getPluginsPath()) // LSP4IJ reads its own JAR.
         VeldSettings.getInstance().executablePath = program
+        trust(true)
     }
 
     @Before
@@ -77,6 +80,28 @@ class VeldEditorTest : UsefulTestCase() {
         } finally {
             super.tearDown()
         }
+    }
+
+    @Test
+    fun `the server starts when the user trusts the project`() {
+        trust(false)
+        open("shop.veld")
+        waitUntil("the server was not refused") { refusals().any { VeldTrust.PROBLEM in it.message.orEmpty() } }
+        trust(true)
+        waitUntil("the server did not start") { status() == ServerStatus.started }
+    }
+
+    @Test
+    fun `the server follows a changed path, with and without an open file`() {
+        VeldLanguageServerFactory.restart(fixture.project)
+        open("shop.veld")
+        waitUntil("the server did not start") { status() == ServerStatus.started }
+        VeldSettings.getInstance().executablePath = File(root, "missing").path
+        VeldLanguageServerFactory.restart(fixture.project)
+        waitUntil("the wrong path was not used") { refusals().any { "does not exist" in it.message.orEmpty() } }
+        VeldSettings.getInstance().executablePath = program
+        VeldLanguageServerFactory.restart(fixture.project)
+        waitUntil("the server is not back") { status() == ServerStatus.started }
     }
 
     @Test
@@ -154,7 +179,16 @@ class VeldEditorTest : UsefulTestCase() {
         document.setText(document.text.replaceFirst(old, new))
     }
 
+    @Suppress("DEPRECATION")
+    private fun trust(given: Boolean) = fixture.project.setTrusted(given)
+
     private fun status() = LanguageServerManager.getInstance(fixture.project).getServerStatus(VeldLanguageServerFactory.SERVER_ID)
+
+    /** Why the server is not running: its last error with the causes. */
+    private fun refusals(): Sequence<Throwable> {
+        val servers = LanguageServiceAccessor.getInstance(fixture.project).startedServers
+        return servers.asSequence().flatMap { server -> generateSequence<Throwable>(server.serverError) { it.cause } }
+    }
 
     private fun errors() = fixture.doHighlighting(HighlightSeverity.ERROR).map { it.description.orEmpty() }
 

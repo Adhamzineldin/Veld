@@ -8,8 +8,11 @@ Marketplace is a separate step, by hand, for the owner of the plugin.
 
 - CI is green: the `jetbrains` jobs run the tests in the oldest and in the newest supported IDE and
   the Plugin Verifier against both.
+- The release is a final one. Each upload needs a new version, and the plugin of `2.0.0-beta.1` is
+  `2.0.0` already. The ZIP of a beta stays on its GitHub release, and testers install the file
+  (Settings | Plugins | Install Plugin from Disk).
 - `version` in `build.gradle.kts` equals the core version of `Cargo.toml` (`2.0.0` for
-  `2.0.0-beta.1`); `distribution/package.sh` refuses anything else. Each upload needs a new version.
+  `2.0.0-beta.1`); `distribution/package.sh` refuses anything else.
 
 ## Supported IDEs
 
@@ -36,7 +39,6 @@ Set `VELD_BIN` to a built `veld`, or the tests that start it are skipped. The ZI
 
 Upload the ZIP of the GitHub release at <https://plugins.jetbrains.com/plugin/add> (the first time)
 or on the page of the plugin, after comparing it with `SHA256SUMS`. JetBrains reviews an upload
-before it is listed. A beta goes to a channel of its own, for example `beta`, which users add in
-Settings | Plugins | Manage Plugin Repositories.
+before it is listed.
 
 The build has no signing key and no publishing token, and needs none for a manual upload.

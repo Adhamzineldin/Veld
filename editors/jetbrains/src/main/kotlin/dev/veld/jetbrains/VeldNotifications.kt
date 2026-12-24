@@ -9,6 +9,13 @@ import com.intellij.openapi.project.Project
 object VeldNotifications {
     private const val GROUP = "Veld"
 
+    fun notTrusted(project: Project) {
+        NotificationGroupManager.getInstance()
+            .getNotificationGroup(GROUP)
+            .createNotification("Veld was not started", VeldTrust.PROBLEM, NotificationType.WARNING)
+            .notify(project)
+    }
+
     /** Says why `veld` cannot be started. [problem] is a sentence. */
     fun cannotStart(project: Project?, problem: String) {
         NotificationGroupManager.getInstance()

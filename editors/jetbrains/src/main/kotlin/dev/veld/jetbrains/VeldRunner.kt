@@ -20,6 +20,7 @@ object VeldRunner {
             .withWorkDirectory(workDir)
 
     fun run(project: Project, title: String, args: List<String>, context: VirtualFile? = null) {
+        if (!VeldTrust.isGiven(project)) return VeldNotifications.notTrusted(project)
         FileDocumentManager.getInstance().saveAllDocuments()
         val exe = when (val found = VeldExecutable.find(VeldSettings.getInstance().executablePath, project.basePath)) {
             is VeldExecutable.Found -> found.exe

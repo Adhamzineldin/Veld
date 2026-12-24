@@ -48,6 +48,11 @@
     <internalFileTemplate name="Veld Workspace Config"/>
   </extensions>
 
+  <applicationListeners>
+    <listener class="dev.veld.jetbrains.VeldTrustListener"
+              topic="com.intellij.ide.trustedProjects.TrustedProjectsListener"/>
+  </applicationListeners>
+
   <extensions defaultExtensionNs="com.redhat.devtools.lsp4ij">
     <server id="veld"
             name="Veld Language Server"

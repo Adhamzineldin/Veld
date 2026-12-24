@@ -18,12 +18,15 @@ class VeldLanguageServerFactory : LanguageServerFactory {
         const val SERVER_ID = "veld"
 
         /** Starts the server of every open project again, for a changed setting. */
-        fun restartAll() {
-            for (project in ProjectManager.getInstance().openProjects) {
-                val servers = LanguageServerManager.getInstance(project)
-                servers.stop(SERVER_ID)
-                servers.start(SERVER_ID)
-            }
+        fun restartAll() = ProjectManager.getInstance().openProjects.forEach(::restart)
+
+        /**
+         * Starts the server, again if it runs. `LanguageServerManager.stop` is not for this: it also
+         * disables the server, and one that never ran in this window would stay disabled.
+         */
+        fun restart(project: Project) {
+            val options = LanguageServerManager.StartOptions().setForceRestart(true)
+            LanguageServerManager.getInstance(project).start(SERVER_ID, options)
         }
     }
 }
@@ -35,6 +38,8 @@ class VeldConnectionProvider(
 
     /** The program is looked up at each start, so installing Veld and restarting the server is enough. */
     override fun start() {
+        // Without a message: the IDE already says that the project is in safe mode.
+        if (project != null && !VeldTrust.isGiven(project)) throw CannotStartProcessException(VeldTrust.PROBLEM)
         when (val found = VeldExecutable.find(configured, project?.basePath)) {
             is VeldExecutable.Found -> {
                 commands = listOf(found.exe, "lsp")
