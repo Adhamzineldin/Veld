@@ -51,6 +51,7 @@ Restores the v1 features that 2.0.0-beta.1 dropped and the owner kept (see [`doc
 - **The editors show what `veld check` shows**: lint findings with the levels of `[lint]`, examples that cannot be completed (`E0953`), imports of packages that are not a direct dependency (`E0206`) and problems of message catalogs, while you type. Names from installed registry packages resolve.
 - **Every folder and project of an editor window is served by itself.** The language server read only the first folder, and ignored a `veld.toml` below it. Now each `veld.toml` that is not a member of another is its own project, found above and below the folders; folders can come and go. Problems show before a file is opened, and changes on the disk are seen in every editor.
 - A quick fix that is a guess is never marked as preferred, so no editor applies it unasked. Fixes and renames name the version of the text they are for. An unknown request is answered with the standard error `-32601`.
+- The words of events, sagas, policies and examples (`event`, `channel`, `carries`, `else`, `absent`, ...) have the colour of keywords in the editors. Many had none.
 - The "Use it:" block printed after `generate` aligns its columns for any target name length.
 
 ### Decisions

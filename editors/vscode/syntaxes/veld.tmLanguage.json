@@ -17,6 +17,9 @@
       "include": "#annotations"
     },
     {
+      "include": "#statements"
+    },
+    {
       "include": "#declarations"
     },
     {
@@ -134,7 +137,7 @@
       "name": "keyword.operator.arrow.veld",
       "match": "->|\\|"
     },
-    "rules": {
+    "statements": {
       "patterns": [
         {
           "match": "^\\s*(rule)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*:)",
@@ -148,7 +151,36 @@
           }
         },
         {
-          "match": "^\\s*(message)(?=\\s+\")",
+          "begin": "^\\s*(expect)(?=\\s+[A-Za-z_])",
+          "end": "$",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.rule.veld"
+            }
+          },
+          "patterns": [
+            {
+              "name": "keyword.control.rule.veld",
+              "match": "(?<=\\s)(not|emitted|called|once|rejected|compensated|stuck|timeout)(?=\\s|$)"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
+          "match": "^\\s*(given)\\s+(?:(event|flag|step|undo|key)\\b(?=\\s+[A-Za-z_\"]))?",
+          "captures": {
+            "1": {
+              "name": "keyword.control.rule.veld"
+            },
+            "2": {
+              "name": "keyword.control.rule.veld"
+            }
+          }
+        },
+        {
+          "match": "(?:^|(?<=\\{))\\s*(fact|require|ensure|transition|flow|final|allow|permit|forbid|policy|principal|event|channel|example|given|expect|returns|ifMatch|carries|key|publishes|subscribes|on|saga|step|timeout|message)(?=\\s+[A-Za-z_\"0-9!\\(])",
           "captures": {
             "1": {
               "name": "keyword.control.rule.veld"
@@ -156,12 +188,48 @@
           }
         },
         {
+          "match": "(?<=[\\s\\)}])(when|else|emits|after|since|compensate|message)(?=\\s+[A-Za-z_\"0-9!\\(])",
+          "captures": {
+            "1": {
+              "name": "keyword.control.rule.veld"
+            }
+          }
+        },
+        {
+          "match": "(?<=[=>] )(absent|unavailable|ok)\\b(?=\\s*(?:$|//|\\}))",
+          "captures": {
+            "1": {
+              "name": "keyword.control.rule.veld"
+            }
+          }
+        },
+        {
+          "match": "(?<=\" )(on|off|running|stored)\\b(?!\\()",
+          "captures": {
+            "1": {
+              "name": "keyword.control.rule.veld"
+            }
+          }
+        },
+        {
+          "name": "variable.language.veld",
+          "match": "(?<=[<>=+-] |\\()now\\b(?!\\??\\s*:)"
+        },
+        {
+          "name": "variable.language.veld",
+          "match": "(?<![.\\w])result(?=\\.)"
+        }
+      ]
+    },
+    "rules": {
+      "patterns": [
+        {
           "name": "keyword.operator.word.veld",
           "match": "(?<=\\s)(implies|not|in)(?=\\s)"
         },
         {
           "name": "support.function.builtin.veld",
-          "match": "\\b(has)(?=\\()"
+          "match": "(?<![.\\w@])(has|old|any|all|flag)(?=\\()"
         },
         {
           "name": "keyword.operator.logical.veld",
