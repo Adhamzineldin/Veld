@@ -86,4 +86,4 @@ The agent reads the rules before it calls ("the party must fit the room, otherwi
 - **`@agent(hidden)`** on an endpoint or a service keeps it out of the list. It forbids nothing: use a policy for that.
 - Streams and WebSockets are not offered.
 
-[`examples/bookings`](../../examples/bookings) has one: `npm run mcp` in `web/`, and `web/test/agent.ts` drives it.
+[`examples/bookings`](../../examples/bookings) has one: `npm run mcp` in `web/`, and `web/test/agent.ts` drives it. [`demo/`](../../examples/bookings/demo/README.md) shows both kinds of agent on it, to present.

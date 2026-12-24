@@ -510,6 +510,25 @@ fn bookings_server_enforces_the_contract_rules() {
         .clone();
     let text = String::from_utf8(out).unwrap();
     assert!(!text.to_lowercase().contains("disagree"), "{text}");
+    agent_demo(&root);
+}
+
+/// The demo for a meeting: it changes the contract and the server of this copy, so it runs last.
+fn agent_demo(root: &Path) {
+    let mut cmd = Command::new("node");
+    cmd.arg("demo/agent-demo.mjs")
+        .arg("--veld")
+        .arg(assert_cmd::cargo::cargo_bin("veld"))
+        .arg("--dir")
+        .arg(root)
+        .current_dir(root);
+    let out = limited(&mut cmd, RUN_LIMIT);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && text.contains("demo ok"),
+        "{text}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// The rules of the contract over plain HTTP: who may call, which moves are legal, what the answers

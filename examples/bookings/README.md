@@ -21,6 +21,7 @@ web/                        Vite + React 18 app, hand-written
   test/client.ts            calls the running server through the generated client
   test/agent.ts             an agent that books through the tools and is stopped by the same rules
   src/generated/            generated, committed  ->  package @veld/web
+demo/                       both kinds of AI agent on this project, to present (see demo/README.md)
 ```
 
 ## What the contract says
