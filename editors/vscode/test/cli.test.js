@@ -42,17 +42,6 @@ test("watch and generate modes keep the subcommand and flag as separate argument
   assert.deepStrictEqual(args["veld.generateCheck"], ["generate", "--check"]);
 });
 
-test("the veld.path setting is honoured, blank means PATH", () => {
-  assert.strictEqual(cli.executable(undefined), "veld");
-  assert.strictEqual(cli.executable("  "), "veld");
-  assert.strictEqual(cli.executable("/opt/veld"), "/opt/veld");
-});
-
-test("the configured executable preserves spaces and Unicode in the path", () => {
-  const executable = String.raw`C:\Program Files\Veld Édition\veld.exe`;
-  assert.strictEqual(cli.executable(` ${executable} `), executable);
-});
-
 test("export keeps a path with spaces and Unicode in one CLI argument", () => {
   const file = String.raw`C:\Workspaces\Café Store\API exports\contract.json`;
   assert.deepStrictEqual(cli.exportArgs("openapi", file), ["export", "openapi", "-o", file, "--force"]);
@@ -62,6 +51,13 @@ test("export keeps a path with spaces and Unicode in one CLI argument", () => {
 test("the check summary line is parsed", () => {
   assert.deepStrictEqual(cli.parseSummary("✗ 1 error, 2 warnings"), { errors: 1, warnings: 2 });
   assert.strictEqual(cli.parseSummary("nothing"), undefined);
+  assert.strictEqual(cli.failureDetail(1, "✗ 1 error, 2 warnings"), "1 error(s), 2 warning(s)");
+  assert.strictEqual(cli.failureDetail(2, "bad flag"), "exit code 2");
+});
+
+test("the output channel shows a command with its spaced arguments quoted", () => {
+  const exe = String.raw`C:\Program Files\Veld\veld.exe`;
+  assert.strictEqual(cli.displayCommand(exe, ["generate", "--check"]), `$ "${exe}" generate --check`);
 });
 
 test("the problem matcher matches a real diagnostic", () => {

@@ -39,12 +39,6 @@ export const COMMAND_IDS: readonly string[] = [
   "veld.showOutput",
 ];
 
-/** The executable from the `veld.path` setting; blank means `veld` on PATH. */
-export function executable(configured: string | undefined): string {
-  const value = (configured ?? "").trim();
-  return value === "" ? "veld" : value;
-}
-
 /** The arguments for `veld export <format> -o <file> --force` (the save dialog already confirmed the overwrite). */
 export function exportArgs(format: string, file: string): string[] {
   // `export ir` always overwrites its file; `export openapi` needs `--force` for an existing one.
@@ -80,7 +74,13 @@ export function parseSummary(output: string): Summary | undefined {
   return { errors: Number(match[1]), warnings: Number(match[2]) };
 }
 
-/** Quotes one argument for a shell command line (used by the watch task). */
-export function shellQuote(arg: string): string {
-  return /^[A-Za-z0-9_@%+=:,./\\-]+$/.test(arg) ? arg : `"${arg.replace(/(["\\$`])/g, "\\$1")}"`;
+/** Why a command failed, for a message: its problem counts when it printed them, else its exit code. */
+export function failureDetail(code: number, output: string): string {
+  const summary = parseSummary(output);
+  return summary ? `${summary.errors} error(s), ${summary.warnings} warning(s)` : `exit code ${code}`;
+}
+
+/** A command as the output channel shows it. It is only read by people, never run. */
+export function displayCommand(exe: string, args: readonly string[]): string {
+  return `$ ${[exe, ...args].map((a) => (/\s/.test(a) || a === "" ? `"${a}"` : a)).join(" ")}`;
 }
