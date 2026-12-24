@@ -39,6 +39,8 @@ pub struct Workspace {
     pub root: Option<PathBuf>,
     /// Directories whose contracts are part of other projects, by their keys.
     taken: Vec<String>,
+    /// Directories that are taken for packages while the `veld.toml` does not tell them.
+    likely: Vec<PathBuf>,
     buffers: BTreeMap<String, Buffer>,
 }
 
@@ -313,6 +315,7 @@ impl Workspace {
         Self {
             root,
             taken: Vec::new(),
+            likely: Vec::new(),
             buffers: BTreeMap::new(),
         }
     }
@@ -321,6 +324,13 @@ impl Workspace {
     #[must_use]
     pub fn without(self, taken: Vec<String>) -> Self {
         Self { taken, ..self }
+    }
+
+    /// Takes each of these directories, the innermost first, for a package while the `veld.toml`
+    /// has a mistake and there is no earlier analysis that knows the packages.
+    #[must_use]
+    pub fn with_likely(self, likely: Vec<PathBuf>) -> Self {
+        Self { likely, ..self }
     }
 
     pub fn open(&mut self, path: &Path, text: String) {
@@ -364,7 +374,7 @@ impl Workspace {
         for b in self.buffers.values() {
             let is_veld = b.path.extension().is_some_and(|e| e == "veld");
             if is_veld && !used.contains(&path_key(&b.path)) {
-                builder.add_ad_hoc(&b.path, self.root.as_deref(), b.text.clone());
+                self.add_loose(&b.path, b.text.clone(), &mut builder);
             }
         }
         let (mut input, paths) = builder.finish(project.as_ref());
@@ -486,20 +496,36 @@ impl Workspace {
         unread
     }
 
-    /// No usable `veld.toml`: every `.veld` file under the root is one ad-hoc package. Says
-    /// whether these are all.
+    /// No usable `veld.toml`: every `.veld` file under the root is loose, and those in the
+    /// directories that it may name. Says whether these are all.
     fn add_loose_files(&self, b: &mut InputBuilder) -> bool {
-        let Some(root) = &self.root else { return true };
         let mut found = Vec::new();
-        let has_all = self.walk(root, 0, &mut found);
+        let mut has_all = true;
+        for dir in self.likely.iter().chain(&self.root) {
+            has_all &= self.walk(dir, 0, &mut found);
+        }
+        let mut seen = BTreeSet::new();
+        found.retain(|path| seen.insert(path_key(path)));
         for path in found {
             let text = match self.buffer_text(&path) {
                 Some(t) => t.to_string(),
                 None => fs::read_to_string(&path).unwrap_or_default(),
             };
-            b.add_ad_hoc(&path, Some(root), text);
+            self.add_loose(&path, text, b);
         }
         has_all
+    }
+
+    /// Adds a file to the package of the likely directory it is in, else to the ad-hoc package.
+    fn add_loose(&self, path: &Path, text: String, b: &mut InputBuilder) {
+        let is_around = |dir: &&PathBuf| relative_to(dir, path).is_some();
+        match self.likely.iter().find(is_around) {
+            Some(dir) => {
+                let package = format!("{AD_HOC_PACKAGE}:{}", dir_key(dir));
+                b.add_ad_hoc(&package, path, Some(dir), text);
+            }
+            None => b.add_ad_hoc(AD_HOC_PACKAGE, path, self.root.as_deref(), text),
+        }
     }
 
     /// Finds the loose files, and says whether there are no more than these. A directory below
@@ -608,7 +634,6 @@ fn relative_to(root: &Path, p: &Path) -> Option<String> {
 struct InputBuilder {
     packages: BTreeMap<String, Vec<SourceFile>>,
     paths: BTreeMap<(String, String), PathBuf>,
-    ad_hoc_used: BTreeSet<String>,
 }
 
 impl InputBuilder {
@@ -624,17 +649,17 @@ impl InputBuilder {
         self.paths.values().map(|p| path_key(p)).collect()
     }
 
-    /// Adds a file to the ad-hoc package, named by its path under `root` (or its file name).
-    fn add_ad_hoc(&mut self, path: &Path, root: Option<&Path>, text: String) {
+    /// Adds a file to a package that no config names. The file is named by its path under `root`
+    /// (or its file name).
+    fn add_ad_hoc(&mut self, package: &str, path: &Path, root: Option<&Path>, text: String) {
         let mut rel = root
             .and_then(|r| relative_to(r, path))
             .or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_else(|| "untitled.veld".to_string());
-        while self.ad_hoc_used.contains(&rel) {
+        while self.paths.contains_key(&(package.to_owned(), rel.clone())) {
             rel = format!("dup_{rel}");
         }
-        self.ad_hoc_used.insert(rel.clone());
-        self.add(AD_HOC_PACKAGE, rel, path.to_path_buf(), text);
+        self.add(package, rel, path.to_path_buf(), text);
     }
 
     fn finish(

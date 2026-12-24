@@ -7,6 +7,7 @@
 //! order: what it read before the mistake, in this window or by the file on the disk, what its
 //! strings name, what it left behind elsewhere (`traces`), and else that it is not known.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,13 @@ const MAX_DEPTH: usize = 6;
 
 /// Reads a file that may be open and unsaved. `None` leaves it to the disk.
 pub(crate) type Read<'a> = &'a dyn Fn(&Path) -> Option<String>;
+
+/// Directories by their keys.
+pub(crate) type Directories = BTreeMap<String, PathBuf>;
+
+fn by_key(dirs: impl IntoIterator<Item = PathBuf>) -> Directories {
+    dirs.into_iter().map(|dir| (dir_key(&dir), dir)).collect()
+}
 
 /// How sure it is that a project reads [`Place::reads`] and nothing else. Of several, the last one
 /// counts.
@@ -40,9 +48,8 @@ pub(crate) enum Certainty {
 /// to the same project, and loading it reads the files of all of them.
 pub(crate) struct Configs<'a> {
     read: Read<'a>,
-    /// The keys of the directories that a project reads, by its root file. `None` for one with a
-    /// mistake.
-    loaded: BTreeMap<PathBuf, Option<Vec<String>>>,
+    /// The directories that a project reads, by its root file. `None` for one with a mistake.
+    loaded: BTreeMap<PathBuf, Option<Directories>>,
 }
 
 impl<'a> Configs<'a> {
@@ -53,16 +60,15 @@ impl<'a> Configs<'a> {
         }
     }
 
-    /// The directory of the project of the `veld.toml` at `path` and the keys of the ones it
-    /// reads. `None` when there is a mistake in it.
-    pub fn project_of(&mut self, path: &Path) -> Option<(PathBuf, Vec<String>)> {
+    /// The directory of the project of the `veld.toml` at `path` and the ones it reads. `None`
+    /// when there is a mistake in it.
+    pub fn project_of(&mut self, path: &Path) -> Option<(PathBuf, Directories)> {
         let file = config::root_config(path, self.read).ok()?;
         let root = file.parent()?.to_path_buf();
         let read = self.read;
         let reads = self.loaded.entry(file).or_insert_with_key(|file| {
             let project = config::load_with(file, read).ok()?;
-            let reads = directories_read(&project);
-            Some(reads.iter().map(|dir| dir_key(dir)).collect())
+            Some(by_key(directories_read(&project)))
         });
         Some((root, reads.clone()?))
     }
@@ -95,8 +101,8 @@ pub(crate) struct Place {
     pub root: PathBuf,
     /// The key of `root`.
     pub key: String,
-    /// The keys of the directories it reads contracts and catalogs from. None for loose files.
-    pub reads: Vec<String>,
+    /// The directories it reads contracts and catalogs from. None for loose files.
+    pub reads: Directories,
     pub certainty: Certainty,
     /// The packages it had when it was last generated. Only for a guess.
     pub snapshot: Vec<Needed>,
@@ -106,7 +112,7 @@ impl Place {
     pub fn new(root: PathBuf, reads: impl IntoIterator<Item = PathBuf>) -> Self {
         Self {
             key: dir_key(&root),
-            reads: reads.into_iter().map(|dir| dir_key(&dir)).collect(),
+            reads: by_key(reads),
             root,
             certainty: Certainty::Stated,
             snapshot: Vec::new(),
@@ -143,13 +149,13 @@ impl Place {
     /// has a mistake, because then each file speaks for itself.
     pub fn join(&mut self, other: Self) {
         self.certainty = self.certainty.max(other.certainty);
-        self.add(&other.reads);
+        self.reads.extend(other.reads);
     }
 
     /// Adds what its config said before the mistake.
-    pub fn remember(&mut self, reads: &[String]) {
+    pub fn remember(&mut self, reads: Directories) {
         self.certainty = Certainty::Remembered;
-        self.add(reads);
+        self.reads.extend(reads);
     }
 
     /// Whether its config has a mistake.
@@ -161,15 +167,6 @@ impl Place {
     pub fn config_name(&self) -> String {
         let dir = self.root.file_name().unwrap_or_default();
         format!("{}/{CONFIG_FILE}", dir.to_string_lossy())
-    }
-
-    /// Adds directories, by their keys.
-    pub fn add(&mut self, reads: &[String]) {
-        if self.reads != reads {
-            self.reads.extend_from_slice(reads);
-            self.reads.sort();
-            self.reads.dedup();
-        }
     }
 }
 
@@ -192,12 +189,28 @@ pub(crate) fn is_within(path: &str, dir: &str) -> bool {
 /// with the loose ones (`traces`), and the problems of a file are still the ones of its readers.
 pub(crate) fn taken(place: &Place, others: &[&Place]) -> Vec<String> {
     let known = |p: &&&Place| p.certainty != Certainty::Guessed;
-    let reads = || others.iter().filter(known).flat_map(|p| &p.reads);
+    let reads = || others.iter().filter(known).flat_map(|p| p.reads.keys());
     if reads().any(|dir| is_within(&place.key, dir)) {
         return vec![place.key.clone()];
     }
     let roots = others.iter().map(|p| &p.key);
     roots.chain(reads()).cloned().collect()
+}
+
+/// The directories that are taken for the packages of a project with a mistake, the innermost
+/// first: those it is known, or may be meant, to read. One that is around the project says nothing
+/// about its packages, and what another project reads stays with that one.
+pub(crate) fn likely_packages(place: &Place, others: &[&Place]) -> Vec<PathBuf> {
+    if !place.is_broken() {
+        return Vec::new();
+    }
+    let known = others.iter().filter(|p| !p.is_broken());
+    let known: Vec<&String> = known.flat_map(|p| p.reads.keys()).collect();
+    let is_likely =
+        |key: &str| !is_within(&place.key, key) && !known.iter().any(|other| is_within(key, other));
+    let mut likely: Vec<_> = place.reads.iter().filter(|(k, _)| is_likely(k)).collect();
+    likely.sort_by_key(|(key, _)| Reverse(key.len()));
+    likely.into_iter().map(|(_, dir)| dir.clone()).collect()
 }
 
 /// The keys of a `veld.toml` with a string that is known to be something else than contracts. A
@@ -358,6 +371,25 @@ mod tests {
         ] {
             assert!(!may_read(text, "/w/shared"), "{text}");
         }
+    }
+
+    #[test]
+    fn the_likely_packages_of_a_guess_are_not_around_it_nor_known_elsewhere() {
+        let place =
+            |root: &str, reads: &[&str]| Place::new(root.into(), reads.iter().map(PathBuf::from));
+        let reads = ["/w/two", "/w", "/w/two/api", "/w/one/api/v1", "/w/one/x"];
+        let mut guess = place("/w/two", &reads);
+        let one = place("/w/one", &["/w/one/api"]);
+        assert!(likely_packages(&guess, &[&one]).is_empty());
+        guess.certainty = Certainty::Guessed;
+        let likely = ["/w/two/api", "/w/one/x"].map(PathBuf::from);
+        assert_eq!(likely_packages(&guess, &[&one]), likely);
+        // What another guess may read is not known to be its own.
+        let unsure = Place {
+            certainty: Certainty::Guessed,
+            ..one
+        };
+        assert_eq!(likely_packages(&guess, &[&unsure]).len(), 3);
     }
 
     #[test]

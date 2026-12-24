@@ -1,0 +1,94 @@
+//! What the editor still knows of a project whose `veld.toml` has a mistake: its names and their
+//! uses. The mistake may be older than the window, so that no healthy analysis was ever made.
+
+use super::*;
+
+const USER: &str = "use money.{Money}\nmodel A {\n  m: Money\n}\n";
+
+/// Where the use of `Money` in the file `user` leads, as the uses of the name everywhere.
+fn uses_from(p: &Projects, user: &Path) -> Vec<String> {
+    uses(&p.references(user, USE, true).unwrap_or_default())
+}
+
+#[test]
+fn the_contracts_of_a_project_that_was_never_healthy_are_understood() {
+    let workspace = "[workspace]\nname = \"w\"\nmembers = [\"app\"]\n";
+    let app = "[service]\nname = \"app\"\n";
+    let beside = "[service]\nname = \"new\"\ncontracts = \"../../notes\"\n";
+    let good = beside.replace("../../", "../");
+    let bad = good.replace("name", "nam");
+    // The `veld.toml` of the workspace around it, its own one, and an unsaved text of its own.
+    let cases: [(&str, &str, &str, Option<&str>, &str); 5] = [
+        ("saved mistake", "", &bad, None, "notes"),
+        ("unsaved mistake", "", &good, Some(&bad), "notes"),
+        (
+            "default directory",
+            "",
+            "[servic]\n",
+            None,
+            "w/new/contracts",
+        ),
+        ("not listed", workspace, app, None, "w/new/contracts"),
+        ("not listed, beside", workspace, beside, None, "notes"),
+    ];
+    for (case, around, own, unsaved, contracts) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        // Without a workspace the project is one directory higher.
+        let dir = if around.is_empty() { "w" } else { "w/new" };
+        let contracts = contracts.replace("w/new", dir);
+        let config = format!("{dir}/veld.toml");
+        write(
+            tmp.path(),
+            &[
+                ("w/app/veld.toml", app),
+                (&config, own),
+                (&format!("{contracts}/a.veld"), USER),
+                (&format!("{contracts}/money.veld"), MONEY),
+            ],
+        );
+        if !around.is_empty() {
+            write(tmp.path(), &[("w/veld.toml", around)]);
+        }
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        if let Some(text) = unsaved {
+            p.open(&tmp.path().join(&config), 1, text.to_owned());
+        }
+        p.refresh();
+        let user = tmp.path().join(&contracts).join("a.veld");
+        p.open(&user, 1, USER.to_owned());
+        p.refresh();
+        let last = contracts.rsplit('/').next().unwrap();
+        let expected = ["a.veld:1", "a.veld:3", "money.veld:1"].map(|f| format!("{last}/{f}"));
+        assert_eq!(uses_from(&p, &user), expected, "{case}");
+        assert_eq!(crate::symbols::find(&p, "").len(), 2, "{case}");
+    }
+}
+
+#[test]
+fn the_packages_of_a_project_that_was_never_healthy_are_not_mixed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = "[workspace]\nname =\nmembers = [\"one\", \"two\"]\n";
+    write(tmp.path(), &[("veld.toml", root)]);
+    for name in ["one", "two"] {
+        let config = format!("[service]\nname = \"{name}\"\ncontracts = \"api\"\n");
+        write(
+            &tmp.path().join(name),
+            &[
+                ("veld.toml", &config),
+                ("api/a.veld", USER),
+                ("api/money.veld", MONEY),
+            ],
+        );
+    }
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    for name in ["one", "two"] {
+        let user = tmp.path().join(name).join("api/a.veld");
+        let found = p.references(&user, USE, true).unwrap();
+        let of_it = |l: &&Location| {
+            let path = path_key(&uri_to_path(&l.uri).unwrap());
+            path.contains(&format!("/{name}/api/"))
+        };
+        assert_eq!((found.len(), found.iter().filter(of_it).count()), (3, 3));
+    }
+}

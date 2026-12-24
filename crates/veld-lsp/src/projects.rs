@@ -15,13 +15,12 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::slice;
 
 use lsp_types::{Diagnostic, Location, Position, Uri};
 use veld_compiler::FileId;
 use veld_project::config;
 
-use crate::places::{self, Certainty, Configs, Place, is_config, is_within};
+use crate::places::{self, Certainty, Configs, Directories, Place, is_config, is_within};
 use crate::traces::{self, Contracts};
 use crate::uri::{path_key, uri_to_path};
 use crate::workspace::{Analysis, Workspace};
@@ -55,7 +54,7 @@ pub struct Projects {
     /// without a mistake: in this window, or on the disk when the window was opened with an
     /// unsaved one. By the file and not by the project, because a mistake can move a config into
     /// another project or out of it.
-    known_reads: BTreeMap<String, Vec<String>>,
+    known_reads: BTreeMap<String, Directories>,
     /// A folder or a `veld.toml` came, went or changed: find the projects again.
     moved: bool,
 }
@@ -179,10 +178,9 @@ impl Projects {
             p.is_broken() || a.is_some_and(Analysis::has_broken_config)
         };
         let unsure = self.projects.iter().filter(unsure);
-        let mut broken: Vec<Place> = unsure.filter_map(|p| p.place.clone()).collect();
-        for place in &mut broken {
-            place.add(&self.traced(place));
-        }
+        let unsure = unsure.filter_map(|p| p.place.as_ref());
+        // Each with what it lost, by keys.
+        let broken: Vec<_> = unsure.map(|p| (p.clone(), self.traced(p))).collect();
         for p in &mut self.projects {
             let own = p.place.as_ref().filter(|p| !p.reads.is_empty());
             // What is in the directory of a project is its own: a broken config anywhere in a
@@ -191,15 +189,16 @@ impl Projects {
             let is_own = |file: &str, guess: &Place| {
                 own.is_some_and(|p| is_within(file, &p.key)) && !is_within(file, &guess.key)
             };
-            let may_read = |p: &&Place, file: &str| {
-                p.reads.iter().any(|dir| is_within(file, dir))
+            let may_read = |(p, lost): &&(Place, Vec<String>), file: &str| {
+                let mut dirs = p.reads.keys().chain(lost);
+                dirs.any(|dir| is_within(file, dir))
                     || (p.certainty == Certainty::Guessed && !is_own(file, p))
             };
             if let Some(a) = &mut p.analysis {
                 a.mark_shared(&shared);
                 a.mark_unsure(|file| {
                     let config = broken.iter().find(|p| may_read(p, file));
-                    config.map(Place::config_name)
+                    config.map(|(place, _)| place.config_name())
                 });
             }
         }
@@ -219,7 +218,7 @@ impl Projects {
                 has_all &= p.analysis.as_ref().is_some_and(|a| a.has_all);
             }
             for (key, file) in p.analysis.iter().flat_map(Analysis::contracts) {
-                if is_it || place.reads.iter().any(|dir| is_within(key, dir)) {
+                if is_it || place.reads.keys().any(|dir| is_within(key, dir)) {
                     own.insert(key, file);
                     continue;
                 }
@@ -331,11 +330,11 @@ impl Projects {
         let key = path_key(path);
         let mut reading = Vec::new();
         if !is_config(path) {
-            reading = self.around(&key, |p| &p.reads);
+            reading = self.around(&key, |p| p.reads.keys().collect());
             reading.sort_by_key(|i| self.projects.get(*i).is_some_and(Project::is_broken));
         }
         if reading.is_empty() {
-            reading = self.around(&key, |p| slice::from_ref(&p.key));
+            reading = self.around(&key, |p| vec![&p.key]);
             reading.truncate(1);
         }
         if reading.is_empty() {
@@ -346,9 +345,9 @@ impl Projects {
     }
 
     /// The projects with a directory that holds the file `key`, the innermost directory first.
-    fn around(&self, key: &str, dirs: impl Fn(&Place) -> &[String]) -> Vec<usize> {
+    fn around(&self, key: &str, dirs: impl Fn(&Place) -> Vec<&String>) -> Vec<usize> {
         let depth = |p: &Project| {
-            let around = dirs(p.place.as_ref()?).iter();
+            let around = dirs(p.place.as_ref()?).into_iter();
             around.filter(|d| is_within(key, d)).map(String::len).max()
         };
         let projects = self.projects.iter().enumerate();
@@ -362,22 +361,21 @@ impl Projects {
     /// Finds the projects and gives each open file to its own.
     fn find_projects(&mut self) {
         let places = self.places();
-        let taken: Vec<_> = (0..places.len())
-            .map(|i| {
-                let others = places.iter().enumerate().filter(|(j, _)| *j != i);
-                let others: Vec<&Place> = others.map(|(_, p)| p).collect();
-                places
-                    .get(i)
-                    .map_or(Vec::new(), |p| places::taken(p, &others))
-            })
-            .collect();
+        let workspaces = places.iter().enumerate().map(|(i, place)| {
+            let others = places.iter().enumerate().filter(|(j, _)| *j != i);
+            let others: Vec<&Place> = others.map(|(_, p)| p).collect();
+            Workspace::new(Some(place.root.clone()))
+                .without(places::taken(place, &others))
+                .with_likely(places::likely_packages(place, &others))
+        });
+        let workspaces: Vec<_> = workspaces.collect();
         let mut before = std::mem::take(&mut self.projects);
-        for (place, taken) in places.into_iter().zip(taken) {
+        for (place, ws) in places.into_iter().zip(workspaces) {
             let same = |p: &Project| p.place.as_ref().is_some_and(|p| p.key == place.key);
             // Its last analysis supplies what is not known while there are errors.
             let known = before.iter().position(same).map(|i| before.swap_remove(i));
             self.projects.push(Project {
-                ws: Workspace::new(Some(place.root.clone())).without(taken),
+                ws,
                 place: Some(place),
                 analysis: known.and_then(|p| p.analysis),
                 dirty: true,
@@ -456,11 +454,10 @@ impl Projects {
                 // and the file on the disk is what the project is without the edit.
                 let known = self.known_reads.remove(&key);
                 let on_disk = saved.project_of(&path).map(|(_, reads)| reads);
-                let before = known.into_iter().chain(on_disk);
-                if let Some(mut reads) = before.reduce(|a, b| [a, b].concat()) {
-                    reads.sort();
-                    reads.dedup();
-                    place.remember(&reads);
+                if known.is_some() || on_disk.is_some() {
+                    let all = known.into_iter().chain(on_disk).flatten();
+                    let reads: Directories = all.collect();
+                    place.remember(reads.clone());
                     // Saving the mistake does not make it unknown again.
                     self.known_reads.insert(key, reads);
                 }

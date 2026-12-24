@@ -1,8 +1,9 @@
 use super::*;
 use crate::nav::RenameError;
-use std::fs;
+use std::{fs, slice};
 
 mod damage;
+mod language;
 
 const LIBRARY: &str = "[service]\nname = \"s\"\ncontracts = \".\"\n";
 
