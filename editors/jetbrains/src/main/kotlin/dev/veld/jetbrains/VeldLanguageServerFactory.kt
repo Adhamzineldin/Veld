@@ -1,7 +1,9 @@
 package dev.veld.jetbrains
 
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.ProjectManager
 import com.redhat.devtools.lsp4ij.LanguageServerFactory
+import com.redhat.devtools.lsp4ij.LanguageServerManager
 import com.redhat.devtools.lsp4ij.server.CannotStartProcessException
 import com.redhat.devtools.lsp4ij.server.ProcessStreamConnectionProvider
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider
@@ -10,6 +12,20 @@ import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider
 class VeldLanguageServerFactory : LanguageServerFactory {
     override fun createConnectionProvider(project: Project): StreamConnectionProvider =
         VeldConnectionProvider(project, VeldSettings.getInstance().executablePath)
+
+    companion object {
+        /** The id of the server in plugin.xml. */
+        const val SERVER_ID = "veld"
+
+        /** Starts the server of every open project again, for a changed setting. */
+        fun restartAll() {
+            for (project in ProjectManager.getInstance().openProjects) {
+                val servers = LanguageServerManager.getInstance(project)
+                servers.stop(SERVER_ID)
+                servers.start(SERVER_ID)
+            }
+        }
+    }
 }
 
 class VeldConnectionProvider(

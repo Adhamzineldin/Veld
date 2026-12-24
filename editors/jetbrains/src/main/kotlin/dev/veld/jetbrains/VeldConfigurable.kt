@@ -7,7 +7,7 @@ import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.bindText
 import com.intellij.ui.dsl.builder.panel
 
-/** Settings | Tools | Veld. A change applies the next time the language server starts. */
+/** Settings | Tools | Veld. A change restarts the language server. */
 class VeldConfigurable : BoundSearchableConfigurable("Veld", "dev.veld.jetbrains.settings") {
     override fun createPanel(): DialogPanel {
         val settings = VeldSettings.getInstance()
@@ -16,8 +16,15 @@ class VeldConfigurable : BoundSearchableConfigurable("Veld", "dev.veld.jetbrains
                 textFieldWithBrowseButton(FileChooserDescriptorFactory.createSingleFileDescriptor().withTitle("Select the veld Executable"))
                     .align(AlignX.FILL)
                     .bindText(settings::executablePath)
-                    .comment("Leave empty to find <code>veld</code> on PATH. An npm installation works too. Restart the language server after a change.")
+                    .comment("Leave empty to find <code>veld</code> on PATH. An npm installation works too.")
             }
         }
+    }
+
+    override fun apply() {
+        val settings = VeldSettings.getInstance()
+        val before = settings.executablePath
+        super.apply()
+        if (settings.executablePath != before) VeldLanguageServerFactory.restartAll()
     }
 }

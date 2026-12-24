@@ -17,4 +17,9 @@ class VeldPluginTest : BasePlatformTestCase() {
         assertInstanceOf(error, CannotStartProcessException::class.java)
         assertTrue(error!!.message, error.message!!.contains("does not exist"))
     }
+
+    fun testTheFactoryIsRegisteredUnderTheIdThatRestartsUse() {
+        val xml = VeldPluginTest::class.java.getResource("/META-INF/plugin.xml")!!.readText()
+        assertTrue(xml.contains("<server id=\"${VeldLanguageServerFactory.SERVER_ID}\""))
+    }
 }
