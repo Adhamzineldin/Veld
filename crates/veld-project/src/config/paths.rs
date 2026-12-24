@@ -7,7 +7,8 @@ use super::error::ConfigError;
 pub const CONFIG_FILE: &str = "veld.toml";
 
 /// Collapses `.` and `..` lexically (no filesystem access, no symlink resolution).
-pub(crate) fn normalize(path: &Path) -> PathBuf {
+#[must_use]
+pub fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {

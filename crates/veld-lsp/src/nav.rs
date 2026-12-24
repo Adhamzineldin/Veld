@@ -90,7 +90,8 @@ pub enum RenameError {
         "`{name}` cannot be renamed: it is used in {file}, which several projects or packages read"
     )]
     Shared { name: String, file: String },
-    #[error("fix the syntax error at {0} first: until then a rename cannot be checked")]
+    /// The mistake and where it is.
+    #[error("fix {0} first: until then a rename cannot be checked")]
     Unchecked(String),
     #[error("renaming to `{new}` would break the contract: {why}")]
     WouldBreak { new: String, why: String },
@@ -140,6 +141,10 @@ struct Plan<'a> {
 /// through here: a client may send `rename` without preparing it.
 fn plan(a: &Analysis, file: FileId, offset: u32) -> Result<Plan<'_>, RenameError> {
     let ix = &a.index;
+    // Without its config a project is a part of itself, and which files are missing is unknown.
+    if a.has_broken_config() {
+        return Err(RenameError::Unchecked("the mistake in `veld.toml`".into()));
+    }
     let Named { target, span } = uses::at(ix, file, offset).ok_or(RenameError::NotRenamable)?;
     if let Target::Symbol(Symbol::Module(_) | Symbol::Package(_) | Symbol::Annotation(_)) = target {
         return Err(RenameError::NotRenamable);
@@ -181,7 +186,8 @@ fn plan(a: &Analysis, file: FileId, offset: u32) -> Result<Plan<'_>, RenameError
         });
     }
     if let Some(d) = rename_guard::syntax_error(ix) {
-        return Err(RenameError::Unchecked(place(a, d.primary)));
+        let at = place(a, d.primary);
+        return Err(RenameError::Unchecked(format!("the syntax error at {at}")));
     }
     Ok(Plan {
         target,

@@ -459,7 +459,7 @@ mod tests {
     #[test]
     fn nothing_is_renamed_while_a_file_does_not_parse() {
         let text = format!("{SHOP}model Broken {{\n  a int\n}}\n");
-        let unchecked = Err(RenameError::Unchecked("a.veld:12".into()));
+        let unchecked = Err(RenameError::Unchecked("the syntax error at a.veld:12".into()));
         assert_eq!(attempt(&text, "Item", "Thing"), unchecked);
     }
 

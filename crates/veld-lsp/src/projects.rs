@@ -153,12 +153,17 @@ impl Projects {
         changed
     }
 
-    /// Tells each analysis which of its files another project has as well.
+    /// Tells each analysis which of its files another project has as well. One whose config has a
+    /// mistake cannot read its files, but they are still its files.
     fn mark_shared(&mut self) {
+        let analysed = || self.projects.iter().filter_map(|p| p.analysis.as_ref());
+        let is_broken = |p: &&Project| p.analysis.as_ref().is_some_and(Analysis::has_broken_config);
+        let broken = self.projects.iter().filter(is_broken);
+        let unread: Vec<&String> = broken.flat_map(Project::reads).collect();
         let mut seen = BTreeSet::new();
         let mut shared = BTreeSet::new();
-        for a in self.projects.iter().filter_map(|p| p.analysis.as_ref()) {
-            for key in a.file_keys().filter(|k| !seen.insert((*k).clone())) {
+        for key in analysed().flat_map(Analysis::file_keys) {
+            if !seen.insert(key) || unread.iter().any(|dir| is_within(key, dir)) {
                 shared.insert(key.clone());
             }
         }
@@ -352,8 +357,9 @@ impl Projects {
         let mut places: Vec<Place> = Vec::new();
         for path in configs {
             let place = Place::of_config(&path, &read);
-            if !places.iter().any(|p| p.key == place.key) {
-                places.push(place);
+            match places.iter_mut().find(|p| p.key == place.key) {
+                Some(known) => known.join(place),
+                None => places.push(place),
             }
         }
         let mut folders = self.folders.clone();
@@ -365,6 +371,13 @@ impl Projects {
             }
         }
         places
+    }
+}
+
+impl Project {
+    /// The keys of the directories it reads.
+    fn reads(&self) -> &[String] {
+        self.place.as_ref().map_or(&[], |p| &p.reads)
     }
 }
 
@@ -603,6 +616,41 @@ mod tests {
                 "app/a.veld: E0205"
             ]
         );
+    }
+
+    #[test]
+    fn a_mistake_in_a_config_does_not_give_its_contracts_away() {
+        let tmp = tempfile::tempdir().unwrap();
+        with_shared_library(tmp.path(), "one");
+        let coins = "use money.{Money}\nmodel Coin {\n  m: Money\n}\n";
+        write(tmp.path(), &[("shared/coins.veld", coins)]);
+        let shared = tmp.path().join("shared/money.veld");
+        let member = tmp.path().join("one/app/veld.toml");
+        let mistake = LIBRARY.replace("name", "nam");
+        let unchecked = || Err(RenameError::Unchecked("the mistake in `veld.toml`".into()));
+        // Known since the start, or made while the window is open.
+        for folder in [tmp.path().to_path_buf(), tmp.path().join("one")] {
+            let mut p = Projects::new(vec![folder]);
+            p.open(&shared, 1, MONEY.to_owned());
+            p.open(&tmp.path().join("shared/coins.veld"), 1, coins.to_owned());
+            p.refresh();
+            assert_eq!(rename_money(&p, &shared), Ok(5));
+            p.open(&member, 1, mistake.clone());
+            p.refresh();
+            assert_eq!(problems(&p), ["one/veld.toml: E0701"]);
+            assert_eq!(rename_money(&p, &shared), unchecked());
+        }
+        // The project without a mistake does not speak for the other one.
+        with_shared_library(tmp.path(), "two");
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        p.open(&tmp.path().join("two/app/veld.toml"), 1, mistake);
+        p.open(&shared, 1, MONEY.to_owned());
+        p.refresh();
+        let refused = RenameError::Shared {
+            name: "Money".into(),
+            file: "coins.veld".into(),
+        };
+        assert_eq!(rename_money(&p, &shared), Err(refused));
     }
 
     #[test]
