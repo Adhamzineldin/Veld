@@ -16,7 +16,7 @@ class VeldConfigurable : BoundSearchableConfigurable("Veld", "dev.veld.jetbrains
                 textFieldWithBrowseButton(FileChooserDescriptorFactory.createSingleFileDescriptor().withTitle("Select the veld Executable"))
                     .align(AlignX.FILL)
                     .bindText(settings::executablePath)
-                    .comment("Leave empty to find <code>veld</code> on PATH. Restart the language server after a change.")
+                    .comment("Leave empty to find <code>veld</code> on PATH. An npm installation works too. Restart the language server after a change.")
             }
         }
     }

@@ -2,6 +2,7 @@ package dev.veld.jetbrains
 
 import com.intellij.openapi.project.Project
 import com.redhat.devtools.lsp4ij.LanguageServerFactory
+import com.redhat.devtools.lsp4ij.server.CannotStartProcessException
 import com.redhat.devtools.lsp4ij.server.ProcessStreamConnectionProvider
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider
 
@@ -14,16 +15,20 @@ class VeldLanguageServerFactory : LanguageServerFactory {
 class VeldConnectionProvider(
     private val project: Project?,
     private val configured: String,
-) : ProcessStreamConnectionProvider(VeldExecutable.commandLine(configured), project?.basePath) {
+) : ProcessStreamConnectionProvider() {
 
-    /** The command that will be run, for tests and diagnostics. */
-    val commandLine: List<String> get() = VeldExecutable.commandLine(configured)
-
+    /** The program is looked up at each start, so installing Veld and restarting the server is enough. */
     override fun start() {
-        if (VeldExecutable.locate(configured) == null) {
-            VeldNotifications.executableMissing(project, configured)
-            throw IllegalStateException("The veld executable was not found")
+        when (val found = VeldExecutable.find(configured, project?.basePath)) {
+            is VeldExecutable.Found -> {
+                commands = listOf(found.exe, "lsp")
+                workingDirectory = project?.basePath
+                super.start()
+            }
+            is VeldExecutable.Missing -> {
+                VeldNotifications.cannotStart(project, found.problem)
+                throw CannotStartProcessException(found.problem)
+            }
         }
-        super.start()
     }
 }
