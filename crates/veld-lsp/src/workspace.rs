@@ -163,6 +163,8 @@ pub struct Analysis {
     /// The `[lint]` levels, or the rule in them that does not exist. `None` without a project:
     /// loose files are not linted, as `veld check` needs a `veld.toml`.
     pub lint: Option<Result<LintConfig, UnknownRule>>,
+    /// The packages, from an earlier analysis while the `veld.toml` has a mistake.
+    project: Option<Project>,
     /// What was compiled, kept so that a rename can be tried before it is offered.
     input: CompileInput,
     prefixes: BTreeMap<String, String>,
@@ -335,10 +337,14 @@ impl Workspace {
         self.buffers.get(&path_key(path)).map(|b| b.text.as_str())
     }
 
-    /// Analyses the project. `prev` supplies signatures when this compilation has errors.
+    /// Analyses the project. `prev` supplies what this analysis cannot know: the signatures while
+    /// the contracts have errors, and the packages while the `veld.toml` has a mistake.
     #[must_use]
-    pub fn analyze(&self, prev: Option<&Sigs>) -> Analysis {
-        let (project, config_path, mut config_error) = self.load_project();
+    pub fn analyze(&self, prev: Option<&Analysis>) -> Analysis {
+        let (loaded, config_path, mut config_error) = self.load_project();
+        let is_loaded = loaded.is_some();
+        let before = prev.filter(|_| config_path.is_some());
+        let project = loaded.or_else(|| before?.project.clone());
         let mut builder = InputBuilder::default();
         match &project {
             Some(p) => self.add_project_files(p, &mut builder),
@@ -354,7 +360,9 @@ impl Workspace {
         let (mut input, paths) = builder.finish(project.as_ref());
         match project.as_ref().map(installed_packages) {
             Some(Ok(packages)) => input.packages.extend(packages),
-            Some(Err(e)) => config_error = Some(e.to_string()),
+            Some(Err(e)) => {
+                config_error.get_or_insert(e.to_string());
+            }
             None => {}
         }
         let prefixes = project.as_ref().map(Project::prefixes).unwrap_or_default();
@@ -366,7 +374,7 @@ impl Workspace {
         let index = index::index_prefixed(&input, &prefixes);
         let (sigs, stale) = match &index.ir {
             Some(ir) => (Sigs::from_ir(ir), false),
-            None => (prev.cloned().unwrap_or_default(), true),
+            None => (prev.map(|a| a.sigs.clone()).unwrap_or_default(), true),
         };
         let (files, by_key) = file_table(&index, &paths);
         let mut analysis = Analysis {
@@ -381,14 +389,17 @@ impl Workspace {
             config_error,
             consumes,
             catalogs,
-            lint: project.as_ref().map(|p| LintConfig::from_levels(&p.lint)),
+            lint: None,
+            project: None,
             input,
             prefixes,
         };
         analysis.mark_shared(&BTreeSet::new());
-        if let Some(p) = &project {
+        if let Some(p) = project.as_ref().filter(|_| is_loaded) {
+            analysis.lint = Some(LintConfig::from_levels(&p.lint));
             analysis.check_project(p);
         }
+        analysis.project = project;
         analysis
     }
 
@@ -726,7 +737,7 @@ mod tests {
             &tmp.path().join("iam/users.veld"),
             "model User { id: }\n".into(),
         );
-        let bad = ws.analyze(Some(&good.sigs));
+        let bad = ws.analyze(Some(&good));
         assert!(bad.sigs_stale);
         assert!(bad.sigs.decls.contains_key("iam:users.User"));
     }

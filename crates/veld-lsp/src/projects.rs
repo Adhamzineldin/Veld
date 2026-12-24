@@ -145,7 +145,7 @@ impl Projects {
                 continue;
             }
             p.dirty = false;
-            let prev = p.analysis.as_ref().map(|a| &a.sigs);
+            let prev = p.analysis.as_ref();
             if let Ok(a) = catch_unwind(AssertUnwindSafe(|| p.ws.analyze(prev))) {
                 p.analysis = Some(a);
                 changed = true;
@@ -345,7 +345,7 @@ impl Projects {
         let mut before = std::mem::take(&mut self.projects);
         for (place, taken) in places.into_iter().zip(taken) {
             let same = |p: &Project| p.place.as_ref().is_some_and(|p| p.key == place.key);
-            // Its last analysis supplies signatures while the contract has errors.
+            // Its last analysis supplies what is not known while there are errors.
             let known = before.iter().position(same).map(|i| before.swap_remove(i));
             self.projects.push(Project {
                 ws: Workspace::new(Some(place.root.clone())).without(taken),
@@ -971,6 +971,40 @@ mod tests {
         p.disk_changed(slice::from_ref(&library));
         p.refresh();
         assert_eq!(rename_money(&p, &money), unchecked_for_two());
+    }
+
+    #[test]
+    fn a_project_is_still_understood_while_its_config_has_a_mistake() {
+        let user = "use money.{Money}\nmodel A {\n  m: Money\n}\n";
+        for (dir, line) in [
+            ("two/contracts", ""),
+            ("notes", "contracts = \"../notes\"\n"),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let good = format!("[service]\nname = \"two\"\n{line}{QUIET}");
+            let files = [("a.veld", user), ("money.veld", MONEY)];
+            write(&tmp.path().join(dir), &files);
+            write(tmp.path(), &[("two/veld.toml", &good)]);
+            let config = tmp.path().join("two/veld.toml");
+            let file = tmp.path().join(dir).join("a.veld");
+            let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+            p.open(&file, 1, user.to_owned());
+            p.refresh();
+            let found =
+                |p: &Projects| uses(&p.references(&file, Position::new(2, 6), true).unwrap());
+            let before = found(&p);
+            assert_eq!(before.len(), 3);
+            // Twice: the second analysis with the mistake follows one that had it, too.
+            for version in 1..3 {
+                p.open(&config, version, format!("{good}[servic]\n"));
+                p.refresh();
+                assert_eq!(found(&p), before, "{dir}");
+                assert_eq!(problems(&p), ["two/veld.toml: E0701"]);
+                let money = tmp.path().join(dir).join("money.veld");
+                let refused = RenameError::Unchecked("the mistake in `veld.toml`".into());
+                assert_eq!(rename_money(&p, &money), Err(refused));
+            }
+        }
     }
 
     #[test]
