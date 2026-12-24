@@ -155,8 +155,12 @@ const tests = {
     await settings().update("path", path.join(root, "missing", "veld"), vscode.ConfigurationTarget.Global);
     await until("the server to stop", async () => (await hovers()).length === 0);
     assert.strictEqual(await call("veld.validate"), undefined);
+    // Neither a value of a wrong type nor a program that waits for ever keeps the next one away.
+    await settings().update("path", 5, vscode.ConfigurationTarget.Global);
+    const silent = process.platform === "win32" ? path.join(process.env.SystemRoot, "System32", "findstr.exe") : "/usr/bin/grep";
+    await settings().update("path", silent, vscode.ConfigurationTarget.Global);
     await settings().update("path", good, vscode.ConfigurationTarget.Global);
-    await until("the server to be back", async () => (await hovers()).length > 0);
+    await until("the server to be back", async () => (await hovers()).length > 0, 60_000);
     // Restarts in a row leave one server.
     await Promise.all([1, 2, 3].map(() => call("veld.restartServer")));
     await until("the server to be back", async () => (await hovers()).length > 0);

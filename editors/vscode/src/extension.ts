@@ -2,14 +2,17 @@
 // an output channel and a status-bar item, and keeps the server running.
 import * as path from "path";
 import * as vscode from "vscode";
-import { LanguageClient } from "vscode-languageclient/node";
+import { CloseAction, ErrorHandler, LanguageClient } from "vscode-languageclient/node";
 import { EXPORT_FORMATS, RUN_COMMANDS, VeldCommand, displayCommand, exportArgs, exportFileName, failureDetail } from "./cli";
 import { Found, NEEDS_V2, findVeld, isOutdated } from "./launch";
+import { Queue, within } from "./lifecycle";
 import { projectRoots } from "./project";
 import { Latest, Result, Runner } from "./runner";
 import { TASK_TYPE, TaskDefinition, projectTasks, veldTask, watchTask } from "./tasks";
 
 const VALIDATE = RUN_COMMANDS[0];
+/** The server answers before it reads a contract, so only a program that is not Veld takes longer. */
+const START_LIMIT_MS = 20_000;
 
 /** Everything that lives as long as the extension does. */
 class Extension implements vscode.Disposable {
@@ -23,7 +26,7 @@ class Extension implements vscode.Disposable {
   /** The check of a saved file, while it runs. */
   private savedCheck: Promise<unknown> | undefined;
   /** Starts and stops one after the other: a client cannot be stopped while it starts. */
-  private lifecycle: Promise<void> = Promise.resolve();
+  private readonly lifecycle = new Queue();
 
   constructor() {
     this.status.command = VALIDATE.id;
@@ -61,11 +64,10 @@ class Extension implements vscode.Disposable {
 
   /** Starts the server, or starts it again with the present settings. */
   restart(): Promise<void> {
-    this.lifecycle = this.lifecycle.then(async () => {
+    return this.lifecycle.run(async () => {
       await this.stopClient();
       await this.startClient();
     });
-    return this.lifecycle;
   }
 
   private async stopClient(): Promise<void> {
@@ -80,17 +82,25 @@ class Extension implements vscode.Disposable {
     if (!command) {
       return;
     }
+    let givenUp = false;
+    const errorHandler: ErrorHandler = {
+      error: (...args) => usual.error(...args),
+      closed: () => (givenUp ? { action: CloseAction.DoNotRestart, handled: true } : usual.closed()),
+    };
     const client = new LanguageClient(
       "veld",
       "Veld Language Server",
       { command, args: ["lsp"] },
       // The server asks for the files it wants to be told about.
-      { documentSelector: [{ scheme: "file", language: "veld" }] },
+      { documentSelector: [{ scheme: "file", language: "veld" }], errorHandler },
     );
+    const usual = client.createDefaultErrorHandler();
     this.client = client;
     try {
-      await client.start();
+      await within(client.start(), START_LIMIT_MS);
     } catch (err) {
+      givenUp = true;
+      await this.stopClient();
       const detail = err instanceof Error ? err.message : String(err);
       this.output.appendLine(`Could not start \`${command} lsp\`: ${detail}`);
       void this.offerSettings(`Could not start \`veld lsp\` (${detail}). Install Veld or set "veld.path".`);
@@ -301,8 +311,7 @@ class Extension implements vscode.Disposable {
 
   /** Ends the running command and the server. VS Code waits for this when it closes. */
   async stop(): Promise<void> {
-    this.lifecycle = this.lifecycle.then(() => this.stopClient());
-    await Promise.all([this.runner.dispose(), this.lifecycle]);
+    await Promise.all([this.runner.dispose(), this.lifecycle.run(() => this.stopClient())]);
   }
 
   dispose(): void {
