@@ -174,12 +174,15 @@ impl Projects {
         let broken: Vec<Place> = places.filter(|p| p.is_broken()).cloned().collect();
         for p in &mut self.projects {
             let own = p.place.as_ref().filter(|p| !p.reads.is_empty());
-            // A guess may read whatever is beside the others. What is in the directory of one is
-            // its own: a broken config anywhere in a large window must not stop every rename.
-            let is_beside = |file: &str| !own.is_some_and(|p| is_within(file, &p.key));
+            // What is in the directory of a project is its own: a broken config anywhere in a
+            // large window must not stop every rename. One around the project is not anywhere,
+            // it may be the workspace that lists it.
+            let is_own = |file: &str, guess: &Place| {
+                own.is_some_and(|p| is_within(file, &p.key) && !is_within(&p.key, &guess.key))
+            };
             let may_read = |p: &&Place, file: &str| {
                 p.reads.iter().any(|dir| is_within(file, dir))
-                    || (p.certainty == Certainty::Guessed && is_beside(file))
+                    || (p.certainty == Certainty::Guessed && !is_own(file, p))
             };
             if let Some(a) = &mut p.analysis {
                 a.mark_shared(&shared);
@@ -770,6 +773,42 @@ mod tests {
                 assert_eq!(rename_money(&p, &shared), unchecked());
             }
         }
+    }
+
+    #[test]
+    fn a_broken_workspace_may_list_the_projects_inside_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        // With a mistake in the name of its table it is no workspace, and each member that has a
+        // name is a project of its own. A pattern names no directory.
+        let workspace = "[workspac]\nname = \"w\"\nmembers = [\"libs/*\", \"apps/*\"]\n";
+        let library = "[library]\nname = \"lib\"\ncontracts = \".\"\n";
+        let user = "use lib:money.{Money}\nmodel B {\n  m: Money\n}\n";
+        write(
+            tmp.path(),
+            &[
+                ("w/veld.toml", workspace),
+                ("w/libs/lib/veld.toml", library),
+                ("w/libs/lib/money.veld", MONEY),
+                ("w/apps/app/veld.toml", LIBRARY),
+                ("w/apps/app/b.veld", user),
+                ("beside/veld.toml", LIBRARY),
+                ("beside/money.veld", MONEY),
+            ],
+        );
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        p.refresh();
+        let money = tmp.path().join("w/libs/lib/money.veld");
+        let unchecked = Err(RenameError::Unchecked(
+            "the mistake shown in `w/veld.toml`".into(),
+        ));
+        assert_eq!(rename_money(&p, &money), unchecked);
+        // A project that is not inside it goes on.
+        let beside = tmp.path().join("beside/money.veld");
+        assert_eq!(rename_money(&p, &beside), Ok(1));
+        let mended = workspace.replace("workspac", "workspace");
+        p.open(&tmp.path().join("w/veld.toml"), 1, mended);
+        p.refresh();
+        assert_eq!(rename_money(&p, &money), Ok(3));
     }
 
     /// `one` with its contracts, and the workspace `two` whose library reads them as well. The
