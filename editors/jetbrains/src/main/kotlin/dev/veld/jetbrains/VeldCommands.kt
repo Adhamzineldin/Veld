@@ -14,7 +14,7 @@ data class VeldCommand(
     val longRunning: Boolean = false,
 )
 
-/** The CLI names planned for Veld 2: `check` includes lint, `generate --check` is the CI staleness check. */
+/** The commands of the menu: `check` includes lint, `generate --check` is the CI staleness check. */
 object VeldCommands {
     val VALIDATE = VeldCommand("dev.veld.validate", "Validate Contracts", listOf("check"))
     val GENERATE = VeldCommand("dev.veld.generate", "Generate", listOf("generate"))

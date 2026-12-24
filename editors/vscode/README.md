@@ -79,7 +79,7 @@ extension to get completion, hover documentation and validation of `veld.toml` (
 
 | You see | Reason and remedy |
 |---|---|
-| "`veld` was not found on PATH" though the terminal finds it | The editor has the `PATH` it was started with. Restart it after an installation; on macOS an application started from the Dock does not read your shell profile. Or set the path in the settings. |
+| "`veld` was not found on PATH" though the terminal finds it | The editor has the `PATH` it was started with. Restart it after an installation, or set the path in the settings. |
 | A message that the program is Veld 1 | `veld --version` shows 0.x, usually from an old global npm installation. Install Veld 2, or set the path to it. |
 | A script that cannot be started (Windows) | A `.cmd` or `.bat` of your own is refused, because it would run through a shell. The one that npm writes for `@maayn/veld` works: the program behind it is started. |
 | No problems in a file | A file with a syntax error shows that error first. A file outside every `veld.toml` is checked by itself, without lint levels or packages. |

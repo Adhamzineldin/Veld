@@ -77,7 +77,7 @@ the language server.
 
 | You see | Reason and remedy |
 |---|---|
-| "`veld` was not found on PATH" though the terminal finds it | The editor has the `PATH` it was started with. Restart it after an installation; on macOS an application started from the Dock does not read your shell profile. Or set the path in the settings. |
+| "`veld` was not found on PATH" though the terminal finds it | The editor has the `PATH` it was started with. Restart it after an installation, or set the path in the settings. |
 | A message that the program is Veld 1 | `veld --version` shows 0.x, usually from an old global npm installation. Install Veld 2, or set the path to it. |
 | A script that cannot be started (Windows) | A `.cmd` or `.bat` of your own is refused, because it would run through a shell. The one that npm writes for `@maayn/veld` works: the program behind it is started. |
 | No problems in a file | A file with a syntax error shows that error first. A file outside every `veld.toml` is checked by itself, without lint levels or packages. |
@@ -109,4 +109,4 @@ has the release. The TextMate grammar is a generated copy: edit
    - introduce a type error: a diagnostic underline appears; hover shows its code and message;
    - Ctrl+Click on a type name jumps to its declaration; Alt+F7 finds references;
    - Ctrl+Space completes; Shift+F6 renames across files; Reformat Code (Ctrl+Alt+L) formats.
-4. Set Settings | Tools | Veld | Path to veld to a wrong path: an error notification "Veld language server not started" appears with an "Open settings" action.
+4. Set Settings | Tools | Veld | Path to veld to a wrong path: an error notification "Veld cannot be started" appears with an "Open settings" action.
