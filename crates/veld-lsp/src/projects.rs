@@ -348,11 +348,14 @@ impl Projects {
         let key = path_key(path);
         let mut reading = Vec::new();
         if !is_config(path) {
-            reading = self.around(&key, |p| p.reads.keys().collect());
+            reading = self.around(|p| {
+                let around = p.reads.keys().filter(|dir| is_within(&key, dir));
+                around.map(String::len).max()
+            });
             reading.sort_by_key(|i| self.projects.get(*i).is_some_and(Project::is_broken));
         }
         if reading.is_empty() {
-            reading = self.around(&key, |p| vec![&p.key]);
+            reading = self.around(|p| is_within(&key, &p.key).then_some(p.key.len()));
             reading.truncate(1);
         }
         if reading.is_empty() {
@@ -362,12 +365,10 @@ impl Projects {
         reading
     }
 
-    /// The projects with a directory that holds the file `key`, the innermost directory first.
-    fn around(&self, key: &str, dirs: impl Fn(&Place) -> Vec<&String>) -> Vec<usize> {
-        let depth = |p: &Project| {
-            let around = dirs(p.place.as_ref()?).into_iter();
-            around.filter(|d| is_within(key, d)).map(String::len).max()
-        };
+    /// The projects with a directory around a file, the innermost directory first: `depth` is the
+    /// length of its key. Asked for every file on every change, so it makes no list of them.
+    fn around(&self, depth: impl Fn(&Place) -> Option<usize>) -> Vec<usize> {
+        let depth = |p: &Project| depth(p.place.as_ref()?);
         let projects = self.projects.iter().enumerate();
         let mut found: Vec<_> = projects
             .filter_map(|(i, p)| Some((Reverse(depth(p)?), i)))
