@@ -35,6 +35,7 @@ The work of "Mohamed: Mobile Emitters, AI & MCP" in the final plan, as of 24 Dec
 | Compilation of both clients | Kotlin: no warning, API of Java 8. Swift: warnings are errors, Swift 6 language mode, on macOS, Linux and Windows |
 | Round trips of both clients | against the generated Node server, in the tests of phase 2 |
 | Kotlin on Android | the programs of the toolchain tests in emulators with Android 8.0 (API 26) and Android 15 (API 35): 14 of 14 on each. The caller written in Java runs on the JVM only |
+| Swift on iOS | the program of the toolchain tests, built for iOS 15, passes in the iOS simulator in CI. The simulator has the iOS version of the CI machine, not iOS 15 |
 | Oldest versions | Kotlin 2.0 with Java 8 and OkHttp 4: 15 of 15. Swift 5.9 on Linux, where Foundation has no WebSockets: they answer with a typed error there |
 | Rule vectors | of the 169 cases in `tests/rules/core`, Kotlin passes 166 and Swift 167. Two test an output mode only a server has. One more gives Kotlin a malformed value that its types cannot hold |
 | Offline | rules, policies, state moves and messages answer without a network |
