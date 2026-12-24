@@ -125,7 +125,9 @@ impl Projects {
 
     /// Files changed on the disk.
     pub fn disk_changed(&mut self, paths: &[PathBuf]) {
-        self.moved |= paths.iter().any(|p| is_config(p));
+        // The mistake of a config may be a directory that is made or deleted now.
+        let any_broken = self.projects.iter().any(Project::is_broken);
+        self.moved |= any_broken || paths.iter().any(|p| is_config(p));
         for p in self.projects.iter_mut().chain(&mut self.strays) {
             p.dirty = true;
         }

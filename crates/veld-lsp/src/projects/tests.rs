@@ -1361,3 +1361,28 @@ fn a_deleted_config_takes_its_packages_with_it() {
         Ok(1)
     );
 }
+
+#[test]
+fn a_directory_that_is_made_after_its_config_ends_the_mistake() {
+    let tmp = tempfile::tempdir().unwrap();
+    with_shared_library(tmp.path(), "one");
+    let config = "[service]\nname = \"new\"\ncontracts = \"api\"\n";
+    write(tmp.path(), &[("new/veld.toml", config)]);
+    let shared = tmp.path().join("shared/money.veld");
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    let of_configs = |p: &Projects| -> Vec<String> {
+        let all = problems(p).into_iter();
+        all.filter(|e| e.contains("veld.toml")).collect()
+    };
+    assert_eq!(of_configs(&p), ["new/veld.toml: E0700"]);
+    assert!(rename_money(&p, &shared).is_err());
+    write(
+        tmp.path(),
+        &[("new/api/a.veld", "model A {\n  n: int\n}\n")],
+    );
+    p.disk_changed(&[tmp.path().join("new/api/a.veld")]);
+    p.refresh();
+    assert_eq!(of_configs(&p), [""; 0]);
+    assert_eq!(rename_money(&p, &shared), Ok(3));
+}
