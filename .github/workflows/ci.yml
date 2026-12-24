@@ -192,10 +192,21 @@ jobs:
       - name: Install the pinned TypeScript toolchain
         run: npm ci --prefix tests/toolchain/ts
       - name: Test
-        run: cargo test -p veld-emit-kotlin
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p veld-emit-kotlin 2>&1 | tee kotlin.log
         env:
           VELD_OKHTTP: ${{ matrix.okhttp }}
           VELD_REQUIRE_TOOLCHAINS: "1"
+      - name: Say what failed
+        if: failure()
+        shell: bash
+        run: |
+          [ -f kotlin.log ] || exit 0
+          text=$(sed 's/\x1b\[[0-9;]*m//g' kotlin.log | sed -n '/^failures:/,$p' | head -c 12000)
+          text=${text//'%'/'%25'}; text=${text//$'\r'/}; text=${text//$'\n'/'%0A'}
+          echo "::error title=Kotlin with the ${{ matrix.versions }} versions::$text"
 
   android:
     name: generated Kotlin runs on Android (API ${{ matrix.api }})
