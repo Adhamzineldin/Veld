@@ -4,6 +4,7 @@ use std::{fs, slice};
 
 mod damage;
 mod language;
+mod sweep;
 
 const LIBRARY: &str = "[service]\nname = \"s\"\ncontracts = \".\"\n";
 
