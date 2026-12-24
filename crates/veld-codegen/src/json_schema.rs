@@ -2,7 +2,7 @@
 //! tools share it, so that both describe a value in the same words.
 
 use serde_json::{Map, Value, json};
-use veld_ir::{Constraints, DeclId, Literal, Scalar, StringFormat, Type};
+use veld_ir::{Constraints, DeclId, Literal, Scalar, Type};
 
 /// A JSON number that prints as an integer when it is one.
 fn num(f: f64) -> Value {
@@ -49,16 +49,6 @@ pub fn type_schema(ty: &Type, refer: &dyn Fn(DeclId) -> Value) -> Value {
             "required": ["items", "total", "page", "size"],
         }),
         Type::Decl(id) => refer(*id),
-    }
-}
-
-fn format_name(f: StringFormat) -> &'static str {
-    match f {
-        StringFormat::Email => "email",
-        StringFormat::Uri => "uri",
-        StringFormat::Hostname => "hostname",
-        StringFormat::Ipv4 => "ipv4",
-        StringFormat::Ipv6 => "ipv6",
     }
 }
 
@@ -114,7 +104,7 @@ fn scalar_constraints(m: &mut Map<String, Value>, s: Scalar, c: &Constraints) {
         put(m, "minLength", c.min_len.map(Value::from));
         put(m, "maxLength", c.max_len.map(Value::from));
         put(m, "pattern", c.pattern.clone().map(Value::from));
-        put(m, "format", c.format.map(|f| Value::from(format_name(f))));
+        put(m, "format", c.format.map(|f| Value::from(f.name())));
     }
 }
 
@@ -187,7 +177,7 @@ mod tests {
             min_len: Some(2),
             max_len: Some(9),
             pattern: Some("^a$".into()),
-            format: Some(StringFormat::Email),
+            format: Some(veld_ir::StringFormat::Email),
             ..Constraints::default()
         };
         apply_constraints(&mut s, &ty, &c);
