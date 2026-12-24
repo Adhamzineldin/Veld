@@ -1,6 +1,6 @@
 //! Contract types as Kotlin types, codecs, schemas and default values.
 
-use veld_ir::{Constraints, Field, Literal, Scalar, StringFormat, Type};
+use veld_ir::{Constraints, Field, Literal, Scalar, Type};
 
 use crate::names::kt_str;
 use crate::tree::FileCtx;
@@ -77,7 +77,7 @@ pub fn schema(fc: &mut FileCtx<'_, '_>, t: &Type, c: &Constraints) -> String {
         limits.push(format!("pattern = {}", kt_str(p)));
     }
     if let Some(f) = c.format {
-        limits.push(format!("format = \"{}\"", format_name(f)));
+        limits.push(format!("format = \"{}\"", f.name()));
     }
     if limits.is_empty() {
         base
@@ -100,16 +100,6 @@ fn plain_schema(fc: &mut FileCtx<'_, '_>, t: &Type) -> String {
 /// A length of a string, a list or a map: none is longer than an `Int` counts.
 fn length(n: u64) -> i32 {
     i32::try_from(n).unwrap_or(i32::MAX)
-}
-
-fn format_name(f: StringFormat) -> &'static str {
-    match f {
-        StringFormat::Email => "email",
-        StringFormat::Uri => "uri",
-        StringFormat::Hostname => "hostname",
-        StringFormat::Ipv4 => "ipv4",
-        StringFormat::Ipv6 => "ipv6",
-    }
 }
 
 /// A `Double` literal.
