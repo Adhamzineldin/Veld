@@ -87,7 +87,7 @@ pub enum RenameError {
     #[error("`{name}` cannot be renamed: the translation at {at} names it, change that key first")]
     Translated { name: String, at: String },
     #[error(
-        "`{name}` cannot be renamed: it is used in {file}, which another project of this window reads too"
+        "`{name}` cannot be renamed: it is used in {file}, which several projects or packages read"
     )]
     Shared { name: String, file: String },
     #[error("fix the syntax error at {0} first: until then a rename cannot be checked")]
@@ -166,7 +166,8 @@ fn plan(a: &Analysis, file: FileId, offset: u32) -> Result<Plan<'_>, RenameError
             at: place(a, s),
         });
     }
-    // This analysis does not see the uses that the other project has.
+    // This analysis does not see the uses that the other project has, and a copy of the file in
+    // another package would keep its old text when the rename is tried.
     if let Some(s) = edits.iter().find(|s| a.is_shared(s.file)) {
         return Err(RenameError::Shared {
             name: name.to_owned(),

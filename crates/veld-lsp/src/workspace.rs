@@ -140,8 +140,9 @@ pub struct Analysis {
     pub index: Index,
     /// Indexed by `FileId.0`.
     pub files: Vec<FileMeta>,
-    by_key: BTreeMap<String, FileId>,
-    /// The files that another project of the window has as well.
+    /// The files by the key of their path. Packages that read one directory have a copy each.
+    by_key: BTreeMap<String, Vec<FileId>>,
+    /// The files that another package, or another project of the window, has as well.
     shared: BTreeSet<FileId>,
     pub sigs: Sigs,
     /// True when `sigs` come from an earlier, successful compilation.
@@ -234,7 +235,7 @@ impl Analysis {
 
     #[must_use]
     pub fn file_for(&self, path: &Path) -> Option<FileId> {
-        self.by_key.get(&path_key(path)).copied()
+        self.by_key.get(&path_key(path))?.last().copied()
     }
 
     /// The keys (`path_key`) of the files that have a path.
@@ -242,13 +243,20 @@ impl Analysis {
         self.by_key.keys()
     }
 
-    /// Keeps which of the files, by their keys, are in several projects.
+    /// Keeps which of the files are in several packages, or in several projects: `keys`.
     pub fn mark_shared(&mut self, keys: &BTreeSet<String>) {
-        let files = self.by_key.iter().filter(|(key, _)| keys.contains(*key));
-        self.shared = files.map(|(_, id)| *id).collect();
+        let files = self.by_key.iter();
+        let shared = files.filter(|(key, ids)| ids.len() > 1 || keys.contains(*key));
+        self.shared = shared.flat_map(|(_, ids)| ids).copied().collect();
     }
 
-    /// Whether another project of the window has this file as well.
+    /// The copies of a file that is in several packages or projects. None of any other file.
+    pub fn shared_copies(&self, path: &Path) -> impl Iterator<Item = FileId> {
+        let copies = self.by_key.get(&path_key(path)).into_iter().flatten();
+        copies.copied().filter(|id| self.is_shared(*id))
+    }
+
+    /// Whether another package, or another project of the window, has this file as well.
     #[must_use]
     pub fn is_shared(&self, id: FileId) -> bool {
         self.shared.contains(&id)
@@ -349,6 +357,7 @@ impl Workspace {
             input,
             prefixes,
         };
+        analysis.mark_shared(&BTreeSet::new());
         if let Some(p) = &project {
             analysis.check_project(p);
         }
@@ -428,12 +437,12 @@ impl Workspace {
 fn file_table(
     index: &Index,
     paths: &BTreeMap<(String, String), PathBuf>,
-) -> (Vec<FileMeta>, BTreeMap<String, FileId>) {
-    let mut by_key = BTreeMap::new();
+) -> (Vec<FileMeta>, BTreeMap<String, Vec<FileId>>) {
+    let mut by_key: BTreeMap<String, Vec<FileId>> = BTreeMap::new();
     let files = index.files.iter().map(|f| {
         let path = paths.get(&(f.package.clone(), f.rel_path.clone())).cloned();
         if let Some(p) = &path {
-            by_key.insert(path_key(p), f.id);
+            by_key.entry(path_key(p)).or_default().push(f.id);
         }
         FileMeta {
             uri: path.as_deref().and_then(path_to_uri),

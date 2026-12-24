@@ -17,14 +17,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::slice;
 
-use lsp_types::{Diagnostic, Uri};
+use lsp_types::{Diagnostic, Location, Position, Uri};
 use veld_compiler::FileId;
 use veld_project::config;
 
-use crate::diag;
 use crate::places::{self, Place, is_config, is_within};
 use crate::uri::{path_key, uri_to_path};
 use crate::workspace::{Analysis, Workspace};
+use crate::{diag, nav};
 
 #[derive(Debug)]
 struct Document {
@@ -172,6 +172,34 @@ impl Projects {
     pub fn locate(&self, path: &Path) -> Option<(&Analysis, FileId)> {
         let a = self.projects.get(self.owner(path)?)?.analysis.as_ref()?;
         Some((a, a.file_for(path)?))
+    }
+
+    /// Every use of the name at `at`, in all projects that know it: where the name is declared in
+    /// a file of several projects or packages, each of them has uses of its own. `None` for a file
+    /// that is not known.
+    #[must_use]
+    pub fn references(&self, path: &Path, at: Position, with_def: bool) -> Option<Vec<Location>> {
+        let (a, file) = self.locate(path)?;
+        let offset = |a: &Analysis, file, at| {
+            let offset = a.lines(file).map_or(0, |l| l.offset(at));
+            u32::try_from(offset).unwrap_or(u32::MAX)
+        };
+        let mut found = nav::references(a, file, offset(a, file, at), with_def);
+        let def = nav::definition(a, file, offset(a, file, at));
+        let Some((def, declared_in)) =
+            def.and_then(|d| Some((d.range.start, uri_to_path(&d.uri)?)))
+        else {
+            return Some(found);
+        };
+        let analyses = self.projects.iter().filter_map(|p| p.analysis.as_ref());
+        for (a, file) in analyses.flat_map(|a| a.shared_copies(&declared_in).map(move |f| (a, f))) {
+            for use_ in nav::references(a, file, offset(a, file, def), with_def) {
+                if !found.contains(&use_) {
+                    found.push(use_);
+                }
+            }
+        }
+        Some(found)
     }
 
     /// The analyses with a test for the files each one speaks for.
@@ -343,7 +371,7 @@ impl Projects {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nav::{self, RenameError};
+    use crate::nav::RenameError;
     use std::fs;
 
     const LIBRARY: &str = "[service]\nname = \"s\"\ncontracts = \".\"\n";
@@ -575,6 +603,95 @@ mod tests {
                 "app/a.veld: E0205"
             ]
         );
+    }
+
+    #[test]
+    fn a_directory_of_two_packages_is_not_renamed_in_and_all_uses_are_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let library = "[library]\ncontracts = \"../shared\"\n";
+        let user = |lib: &str, model: &str| {
+            format!("use {lib}:money.{{Money}}\nmodel {model} {{\n  m: Money\n}}\n")
+        };
+        let workspace =
+            format!("[workspace]\nname = \"w\"\nmembers = [\"app\", \"l1\", \"l2\"]\n{QUIET}");
+        write(
+            tmp.path(),
+            &[
+                ("veld.toml", &workspace),
+                ("l1/veld.toml", library),
+                ("l2/veld.toml", library),
+                ("shared/money.veld", MONEY),
+                ("app/veld.toml", LIBRARY),
+                ("app/a.veld", &user("l1", "A")),
+                ("app/b.veld", &user("l2", "B")),
+            ],
+        );
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        p.refresh();
+        assert_eq!(problems(&p), [""; 0]);
+        let shared = tmp.path().join("shared/money.veld");
+        let refused = RenameError::Shared {
+            name: "Money".into(),
+            file: "money.veld".into(),
+        };
+        assert_eq!(rename_money(&p, &shared), Err(refused));
+        let everywhere = [
+            "app/a.veld:1",
+            "app/a.veld:3",
+            "app/b.veld:1",
+            "app/b.veld:3",
+        ];
+        let from = |file: &str, line, character| {
+            let at = Position::new(line, character);
+            uses(&p.references(&tmp.path().join(file), at, false).unwrap())
+        };
+        assert_eq!(from("shared/money.veld", 0, 7), everywhere);
+        assert_eq!(from("app/a.veld", 2, 6), everywhere);
+        // The field of one file is nobody else's.
+        assert_eq!(from("app/a.veld", 2, 2), [""; 0]);
+    }
+
+    #[test]
+    fn the_uses_in_every_project_are_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        with_shared_library(tmp.path(), "one");
+        with_shared_library(tmp.path(), "two");
+        write(
+            tmp.path(),
+            &[("two/app/more.veld", "use common:money.{Money}\n")],
+        );
+        let mut p = Projects::new(["one", "two"].map(|f| tmp.path().join(f)).to_vec());
+        p.refresh();
+        let at = Position::new(2, 6);
+        let found = p.references(&tmp.path().join("one/app/a.veld"), at, true);
+        // Both projects have an `app/a.veld`, and the declaration is there once.
+        assert_eq!(
+            uses(&found.unwrap()),
+            [
+                "app/a.veld:1",
+                "app/a.veld:1",
+                "app/a.veld:3",
+                "app/a.veld:3",
+                "app/more.veld:1",
+                "shared/money.veld:1",
+            ]
+        );
+        assert!(
+            p.references(&tmp.path().join("no.veld"), at, true)
+                .is_none()
+        );
+    }
+
+    /// Places as `dir/file:line`, sorted.
+    fn uses(found: &[Location]) -> Vec<String> {
+        let place = |l: &Location| {
+            let path = path_key(&uri_to_path(&l.uri).unwrap());
+            let parts: Vec<&str> = path.rsplitn(3, '/').collect();
+            format!("{}/{}:{}", parts[1], parts[0], l.range.start.line + 1)
+        };
+        let mut all: Vec<String> = found.iter().map(place).collect();
+        all.sort();
+        all
     }
 
     #[test]

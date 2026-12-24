@@ -418,17 +418,12 @@ impl<'c> Server<'c> {
     fn references(&self, req: Request) -> Reply {
         let p: lsp_types::ReferenceParams = params(req.params)?;
         let uri = &p.text_document_position.text_document.uri;
-        let Some((a, file)) = self.locate(uri) else {
-            return Ok(serde_json::Value::Null);
-        };
-        let pos = p.text_document_position.position;
-        let offset = a.lines(file).map_or(0, |l| l.offset(pos));
-        json(nav::references(
-            a,
-            file,
-            to_u32(offset),
-            p.context.include_declaration,
-        ))
+        let at = p.text_document_position.position;
+        let found = uri_to_path(uri).and_then(|path| {
+            let with_def = p.context.include_declaration;
+            self.projects.references(&path, at, with_def)
+        });
+        json(found)
     }
 
     fn code_actions(&self, req: Request) -> Reply {
