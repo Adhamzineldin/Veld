@@ -65,7 +65,7 @@ impl Android {
     pub fn run(&self, class: &str, args: &[&str]) -> String {
         let args: Vec<String> = args.iter().map(|a| self.argument(a)).collect();
         let command = format!(
-            "CLASSPATH={HOME}/programs.jar app_process -Xmx256m {HOME} {class} {}",
+            "CLASSPATH={HOME}/programs.jar app_process -Xmx256m {HOME} veldtest.OnAndroid {class} {}",
             args.join(" ")
         );
         std::panic::catch_unwind(|| self.shell(&command)).unwrap_or_else(|_| {
