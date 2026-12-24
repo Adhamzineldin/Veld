@@ -21,6 +21,18 @@ const MAX_DEPTH: usize = 6;
 /// Reads a file that may be open and unsaved. `None` leaves it to the disk.
 pub(crate) type Read<'a> = &'a dyn Fn(&Path) -> Option<String>;
 
+/// How sure it is that a project reads [`Place::reads`] and nothing else. Of several, the last one
+/// counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Certainty {
+    /// Its config says so.
+    Stated,
+    /// Its config has a mistake. These are what it read before the mistake and what its text names.
+    Remembered,
+    /// Its config has a mistake and nothing says what it read before, so it may read more.
+    Guessed,
+}
+
 /// The directory of a project or of loose files.
 #[derive(Debug, Clone)]
 pub(crate) struct Place {
@@ -29,10 +41,7 @@ pub(crate) struct Place {
     pub key: String,
     /// The keys of the directories it reads contracts and catalogs from. None for loose files.
     pub reads: Vec<String>,
-    /// Its config has a mistake, so `reads` is what it may read.
-    pub is_broken: bool,
-    /// It is broken and never worked in this window, so it may read more than `reads`.
-    pub is_guess: bool,
+    pub certainty: Certainty,
 }
 
 impl Place {
@@ -41,8 +50,7 @@ impl Place {
             key: dir_key(&root),
             reads: reads.into_iter().map(|dir| dir_key(&dir)).collect(),
             root,
-            is_broken: false,
-            is_guess: false,
+            certainty: Certainty::Stated,
         }
     }
 
@@ -61,8 +69,7 @@ impl Place {
         let unlisted = config::load_with(&around.join(CONFIG_FILE), read).is_ok();
         let root = if unlisted { dir.to_path_buf() } else { around };
         Self {
-            is_broken: true,
-            is_guess: true,
+            certainty: Certainty::Guessed,
             ..Self::new(root, directories_named(path, read))
         }
     }
@@ -70,9 +77,13 @@ impl Place {
     /// Adds what another `veld.toml` of the same project reads. They differ only when the project
     /// has a mistake, because then each file speaks for itself.
     pub fn join(&mut self, other: Self) {
-        self.is_broken |= other.is_broken;
-        self.is_guess |= other.is_guess;
+        self.certainty = self.certainty.max(other.certainty);
         self.add(&other.reads);
+    }
+
+    /// Whether its config has a mistake.
+    pub fn is_broken(&self) -> bool {
+        self.certainty != Certainty::Stated
     }
 
     /// Its `veld.toml` for a message, with the directory it is in: a window may have several.

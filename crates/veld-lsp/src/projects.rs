@@ -21,7 +21,7 @@ use lsp_types::{Diagnostic, Location, Position, Uri};
 use veld_compiler::FileId;
 use veld_project::config;
 
-use crate::places::{self, Place, is_config, is_within};
+use crate::places::{self, Certainty, Place, is_config, is_within};
 use crate::uri::{path_key, uri_to_path};
 use crate::workspace::{Analysis, Workspace};
 use crate::{diag, nav};
@@ -170,14 +170,15 @@ impl Projects {
             }
         }
         let places = self.projects.iter().filter_map(|p| p.place.as_ref());
-        let broken: Vec<Place> = places.filter(|p| p.is_broken).cloned().collect();
+        let broken: Vec<Place> = places.filter(|p| p.is_broken()).cloned().collect();
         for p in &mut self.projects {
             let own = p.place.as_ref().filter(|p| !p.reads.is_empty());
             // A guess may read whatever is beside the others. What is in the directory of one is
             // its own: a broken config anywhere in a large window must not stop every rename.
             let is_beside = |file: &str| !own.is_some_and(|p| is_within(file, &p.key));
             let may_read = |p: &&Place, file: &str| {
-                p.reads.iter().any(|dir| is_within(file, dir)) || (p.is_guess && is_beside(file))
+                p.reads.iter().any(|dir| is_within(file, dir))
+                    || (p.certainty == Certainty::Guessed && is_beside(file))
             };
             if let Some(a) = &mut p.analysis {
                 a.mark_shared(&shared);
@@ -389,12 +390,12 @@ impl Projects {
             }
         }
         for place in &mut places {
-            if !place.is_guess {
+            if place.certainty != Certainty::Guessed {
                 let reads = place.reads.clone();
                 self.known_reads.insert(place.key.clone(), reads);
             } else if let Some(reads) = self.known_reads.get(&place.key) {
                 place.add(reads);
-                place.is_guess = false;
+                place.certainty = Certainty::Remembered;
             }
         }
         let mut folders = self.folders.clone();
@@ -411,7 +412,7 @@ impl Projects {
 
 impl Project {
     fn is_broken(&self) -> bool {
-        self.place.as_ref().is_some_and(|p| p.is_broken)
+        self.place.as_ref().is_some_and(Place::is_broken)
     }
 }
 
