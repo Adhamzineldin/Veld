@@ -19,6 +19,7 @@ pub(super) fn compile(app: &App<'_>, sources: &[SourceFile]) -> Result<Compiled,
     let (stdout, stderr) = run_tool(&mut command, tool)?;
     let mut errors = parse(&format!("{stdout}\n{stderr}"));
     for e in &mut errors {
+        e.file = e.file.take().map(|f| below(&app.dir, f));
         e.missing = missing(app, e, sources);
     }
     // A build that fails without one compiler error (a dependency it cannot fetch) checked nothing.
@@ -92,8 +93,8 @@ fn argument_file(files: &[PathBuf]) -> String {
         .collect()
 }
 
-/// `File.java:12: error: message` (javac; Gradle repeats it, indented, in its summary) and `[ERROR] File.java:[12,8] message` (Maven,
-/// which prints each error twice).
+/// `File.java:12: error: message` (javac; Gradle repeats it, indented, in its summary) and
+/// `[ERROR] File.java:[12,8] message` (Maven, which prints each error twice).
 fn parse(text: &str) -> Vec<CompileError> {
     let mut out: Vec<CompileError> = Vec::new();
     for line in text.lines() {
@@ -141,6 +142,22 @@ fn error(file: &str, line: &str, col: &str, message: &str) -> Option<CompileErro
         message: message.trim().to_string(),
         ..CompileError::default()
     })
+}
+
+/// `file` as a path below `dir`. A build tool follows links and writes out short Windows names
+/// (`C:\Users\RUNNER~1`), so the same file can start in another way than the application does.
+fn below(dir: &Path, file: PathBuf) -> PathBuf {
+    if file.starts_with(dir) {
+        return file;
+    }
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let (Some(real_dir), Some(real_file)) = (real(dir), real(&dir.join(&file))) else {
+        return file;
+    };
+    match real_file.strip_prefix(&real_dir) {
+        Ok(rest) => dir.join(rest),
+        Err(_) => file,
+    }
 }
 
 /// The first line that says why a build stopped.
