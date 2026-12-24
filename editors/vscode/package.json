@@ -29,7 +29,7 @@
   "activationEvents": [
     "onLanguage:veld",
     "workspaceContains:**/*.veld",
-    "workspaceContains:veld.toml",
+    "workspaceContains:**/veld.toml",
     "onCommand:veld.validate"
   ],
   "main": "./out/extension.js",

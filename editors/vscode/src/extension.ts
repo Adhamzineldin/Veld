@@ -17,10 +17,6 @@ class Extension implements vscode.Disposable {
   private readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
   private readonly runner = new Runner();
   private readonly savedChecks = new Latest<string>((dir) => this.checkSaved(dir));
-  private readonly watchers = [
-    vscode.workspace.createFileSystemWatcher("**/*.veld"),
-    vscode.workspace.createFileSystemWatcher("**/veld.toml"),
-  ];
   private client: LanguageClient | undefined;
   /** A command the user asked for is running, or about to. */
   private commanded = false;
@@ -86,10 +82,8 @@ class Extension implements vscode.Disposable {
       "veld",
       "Veld Language Server",
       { command, args: ["lsp"] },
-      {
-        documentSelector: [{ scheme: "file", language: "veld" }],
-        synchronize: { fileEvents: this.watchers },
-      },
+      // The server asks for the files it wants to be told about.
+      { documentSelector: [{ scheme: "file", language: "veld" }] },
     );
     this.client = client;
     try {
@@ -312,7 +306,7 @@ class Extension implements vscode.Disposable {
 
   dispose(): void {
     this.runner.dispose();
-    vscode.Disposable.from(this.output, this.status, ...this.watchers).dispose();
+    vscode.Disposable.from(this.output, this.status).dispose();
   }
 }
 
