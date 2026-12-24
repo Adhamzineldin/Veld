@@ -77,6 +77,16 @@ impl Needed {
         }
     }
 
+    /// Whether the project has all of it. A module of another package counts only where a config
+    /// says that a package is: an old copy in a directory that is no longer read is no proof. One
+    /// of the same package is found beside its importer.
+    fn is_found(&self, own: &Contracts<'_>, sure: &Contracts<'_>) -> bool {
+        match self.by {
+            By::Same(_) => self.is_in(own),
+            By::Snapshot | By::Other(_) => self.is_in(sure),
+        }
+    }
+
     /// Whether all of it is in one directory of `contracts`.
     fn is_in(&self, contracts: &Contracts<'_>) -> bool {
         let has = |dir: &str, end: &str, names| {
@@ -158,21 +168,23 @@ fn called(file: &ast::File) -> impl Iterator<Item = &String> {
 
 /// What a project needs and has not itself, found in the contracts `others`: the keys of the
 /// directories that have what its contracts `own` import and the packages of its `snapshot`, and
-/// the keys of the files that have a service its sagas call.
+/// the keys of the files that have a service its sagas call. `sure` are those of its contracts
+/// that it is known to read.
 pub(crate) fn lost(
     snapshot: &[Needed],
     own: &Contracts<'_>,
+    sure: &Contracts<'_>,
     others: &Contracts<'_>,
 ) -> BTreeSet<String> {
     let imported = own.iter().flat_map(|(key, file)| imported(key, file));
     let needed = imported.chain(snapshot.iter().cloned());
-    let needed = needed.filter(|n| !n.is_in(own));
+    let needed = needed.filter(|n| !n.is_found(own, sure));
     let mut found: BTreeSet<&str> = needed.flat_map(|n| n.directories(others)).collect();
 
     let mut services: BTreeSet<String> = own.values().flat_map(|f| called(f)).cloned().collect();
     services.retain(|name| {
         let name = BTreeSet::from([name.clone()]);
-        !own.values().any(|f| declares(f, &name))
+        !sure.values().any(|f| declares(f, &name))
     });
     let has_service = others.iter().filter(|(_, f)| declares(f, &services));
     found.extend(has_service.map(|(key, _)| *key));
@@ -189,6 +201,7 @@ mod tests {
     const USER: &str = "use lib:pay.money.{Money}\nmodel B {\n  m: Money\n}\n";
 
     /// The lost directories of a project with the contracts `own`, beside the contracts `others`.
+    /// It is known to read all but those in a directory `old`.
     fn found(snapshot: &[Needed], own: &[(&str, &str)], others: &[(&str, &str)]) -> Vec<String> {
         let parsed = |files: &[(&str, &str)]| -> Vec<(String, ast::File)> {
             let parse = |text: &str| parser::parse(text, FileId(0)).file;
@@ -202,7 +215,10 @@ mod tests {
             let files: &[(String, ast::File)] = files;
             files.iter().map(|(k, f)| (k.as_str(), f)).collect()
         };
-        let lost = lost(snapshot, &by_key(&own), &by_key(&others));
+        let sure = by_key(&own)
+            .into_iter()
+            .filter(|(key, _)| !key.contains("/old/"));
+        let lost = lost(snapshot, &by_key(&own), &sure.collect(), &by_key(&others));
         lost.into_iter().collect()
     }
 
@@ -257,6 +273,9 @@ mod tests {
         let user = ("/w/two/app/b.veld", USER);
         let library = [user, ("/w/two/lib/pay/money.veld", MONEY)];
         assert_eq!(found(&[], &library, &one), [""; 0]);
+        // An old copy where no config says that a package is.
+        let old = [user, ("/w/two/old/pay/money.veld", MONEY)];
+        assert_eq!(found(&[], &old, &one), ["/w/one"]);
         // The one beside the import is in the same package, and the import names another.
         let same = [user, ("/w/two/app/pay/money.veld", MONEY)];
         assert_eq!(found(&[], &same, &one), ["/w/one"]);

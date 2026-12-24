@@ -446,11 +446,25 @@ fn contracts_that_a_broken_config_lost_are_found_by_their_imports() {
     p.open(&user, 1, "model B {\n  m: int\n}\n".into());
     p.refresh();
     assert_eq!(rename_money(&p, &money), Ok(1));
-    // It has one of its own.
+    // One in the default directory may be an old copy: the library does not say where it is.
     p.open(&user, 2, fs::read_to_string(&user).unwrap());
+    let copy = tmp.path().join("two/lib/contracts/money.veld");
     write(tmp.path(), &[("two/lib/contracts/money.veld", MONEY)]);
-    p.disk_changed(&[tmp.path().join("two/lib/contracts/money.veld")]);
+    p.disk_changed(&[copy]);
     p.refresh();
+    assert_eq!(rename_money(&p, &money), unchecked_for_two());
+    // It is the one when the library is fine and the mistake is in another file.
+    let fine = "[library]\nname = \"lib\"\n";
+    let mistake = LIBRARY.replace("name", "nam");
+    let configs = [("lib", fine), ("app", &mistake)];
+    let configs = configs.map(|(member, text)| {
+        let config = tmp.path().join(format!("two/{member}/veld.toml"));
+        fs::write(&config, text).unwrap();
+        config
+    });
+    p.disk_changed(&configs);
+    p.refresh();
+    assert_eq!(problems(&p), ["two/veld.toml: E0701"]);
     assert_eq!(rename_money(&p, &money), Ok(1));
 }
 

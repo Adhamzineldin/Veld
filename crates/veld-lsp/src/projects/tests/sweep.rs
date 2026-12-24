@@ -47,6 +47,33 @@ fn windows() -> Vec<(&'static str, Files)> {
             ],
         ),
         window(
+            "the library has an old copy in the default directory",
+            &[
+                ("one/veld.toml", one),
+                ("one/shared/money.veld", MONEY),
+                ("two/veld.toml", two),
+                ("two/lib/veld.toml", lib),
+                ("two/lib/contracts/money.veld", MONEY),
+                ("two/app/veld.toml", app),
+                ("two/app/a.veld", a),
+            ],
+        ),
+        window(
+            "a service reads a contract that the project around it does not",
+            &[
+                (
+                    "one/veld.toml",
+                    "[service]\nname = \"one\"\ncontracts = \"api\"\n",
+                ),
+                ("one/api/money.veld", MONEY),
+                ("one/o.veld", &uses_money("api.money", "O")),
+                (
+                    "two/veld.toml",
+                    "[service]\nname = \"two\"\ncontracts = \"../one\"\n",
+                ),
+            ],
+        ),
+        window(
             "the contracts of a service are beside it",
             &[
                 (

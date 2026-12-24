@@ -103,6 +103,9 @@ pub(crate) struct Place {
     pub key: String,
     /// The directories it reads contracts and catalogs from. None for loose files.
     pub reads: Directories,
+    /// The keys of those that a config without a mistake names. The others of a guess may be a
+    /// mistake as well, whatever is in them.
+    pub stated: Vec<String>,
     pub certainty: Certainty,
     /// The packages it had when it was last generated. Only for a guess.
     pub snapshot: Vec<Needed>,
@@ -114,6 +117,7 @@ impl Place {
             key: dir_key(&root),
             reads: by_key(reads),
             root,
+            stated: Vec::new(),
             certainty: Certainty::Stated,
             snapshot: Vec::new(),
         }
@@ -133,15 +137,19 @@ impl Place {
         // that is fine does not know the member, and the error is about the file itself.
         let unlisted = configs.project_of(&around.join(CONFIG_FILE)).is_some();
         let root = if unlisted { dir.to_path_buf() } else { around };
-        if let Some(reads) = unlisted.then(|| configs.read_alone(path)).flatten() {
+        let stated = configs.read_alone(path);
+        if let Some(reads) = stated.clone().filter(|_| unlisted) {
             return Self {
                 certainty: Certainty::Remembered,
                 ..Self::new(root, reads)
             };
         }
+        let named = directories_named(path, configs.read);
+        let stated = stated.unwrap_or_default();
         Self {
+            stated: stated.iter().map(|dir| dir_key(dir)).collect(),
             certainty: Certainty::Guessed,
-            ..Self::new(root, directories_named(path, configs.read))
+            ..Self::new(root, named.into_iter().chain(stated))
         }
     }
 
@@ -150,12 +158,26 @@ impl Place {
     pub fn join(&mut self, other: Self) {
         self.certainty = self.certainty.max(other.certainty);
         self.reads.extend(other.reads);
+        self.stated.extend(other.stated);
     }
 
     /// Adds what its config said before the mistake.
     pub fn remember(&mut self, reads: Directories) {
         self.certainty = Certainty::Remembered;
         self.reads.extend(reads);
+    }
+
+    /// Whether the file with this key is in one of the directories it reads.
+    pub fn may_read(&self, file: &str) -> bool {
+        self.reads.keys().any(|dir| is_within(file, dir))
+    }
+
+    /// Whether it is known to read the file with this key.
+    pub fn surely_reads(&self, file: &str) -> bool {
+        if self.certainty == Certainty::Guessed {
+            return self.stated.iter().any(|dir| is_within(file, dir));
+        }
+        self.may_read(file)
     }
 
     /// Whether its config has a mistake.

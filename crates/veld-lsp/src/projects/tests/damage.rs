@@ -194,3 +194,28 @@ fn a_project_with_more_contracts_than_are_read_may_need_any_other() {
         }
     }
 }
+
+#[test]
+fn the_members_of_a_workspace_with_a_mistyped_header_still_belong_to_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    with_library_inside_another(tmp.path());
+    let two = tmp.path().join("two");
+    let good = fs::read_to_string(two.join("veld.toml")).unwrap();
+    let library = fs::read_to_string(two.join("lib/veld.toml")).unwrap();
+    // Each member is a project of its own now, and the one with the library names a directory
+    // that does not exist.
+    let header = good.replace("workspace", "worksace");
+    let directory = library.replace("one", "oen");
+    write(
+        &two,
+        &[("veld.toml", &header), ("lib/veld.toml", &directory)],
+    );
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    let money = tmp.path().join("one/money.veld");
+    let mend = [
+        ("two/veld.toml", good.as_str()),
+        ("two/lib/veld.toml", library.as_str()),
+    ];
+    assert_refused(&p, tmp.path(), &money, &mend);
+}
