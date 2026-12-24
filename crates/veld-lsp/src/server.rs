@@ -8,16 +8,20 @@ use lsp_types::notification::{
     DidChangeTextDocument, DidChangeWatchedFiles, DidChangeWorkspaceFolders, DidCloseTextDocument,
     DidOpenTextDocument, DidSaveTextDocument, Exit, Notification as _, PublishDiagnostics,
 };
+use lsp_types::request::{RegisterCapability, Request as _};
 use lsp_types::{
-    CodeActionKind, CodeActionOptions, CodeActionProviderCapability, CompletionOptions,
-    DidChangeTextDocumentParams, DidChangeWatchedFilesParams, DidChangeWorkspaceFoldersParams,
+    CodeActionKind, CodeActionOptions, CodeActionOrCommand, CodeActionProviderCapability,
+    CompletionOptions, DidChangeTextDocumentParams, DidChangeWatchedFilesParams,
+    DidChangeWatchedFilesRegistrationOptions, DidChangeWorkspaceFoldersParams,
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
-    DocumentSymbolResponse, GotoDefinitionResponse, Hover, HoverContents, HoverProviderCapability,
-    InitializeParams, MarkupContent, MarkupKind, OneOf, PrepareRenameResponse,
-    PublishDiagnosticsParams, RenameOptions, SemanticTokens, SemanticTokensFullOptions,
-    SemanticTokensOptions, SemanticTokensResult, SemanticTokensServerCapabilities,
-    ServerCapabilities, TextDocumentPositionParams, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextDocumentSyncOptions, Uri, WorkspaceFolder,
+    DocumentChanges, DocumentSymbolResponse, FileSystemWatcher, GlobPattern,
+    GotoDefinitionResponse, Hover, HoverContents, HoverProviderCapability, InitializeParams,
+    MarkupContent, MarkupKind, OneOf, OptionalVersionedTextDocumentIdentifier,
+    PrepareRenameResponse, PublishDiagnosticsParams, Registration, RegistrationParams,
+    RenameOptions, SemanticTokens, SemanticTokensFullOptions, SemanticTokensOptions,
+    SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, TextDocumentEdit,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, Uri, WorkspaceEdit, WorkspaceFolder,
     WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities, WorkspaceSymbolParams,
 };
 use serde::de::DeserializeOwned;
@@ -116,6 +120,7 @@ pub fn serve(connection: &Connection) -> Result<(), ServerError> {
     });
     connection.initialize_finish(id, result)?;
     let mut server = Server::new(connection, &init);
+    server.watch_files(&init);
     server.run()
 }
 
@@ -136,16 +141,52 @@ struct Server<'c> {
     projects: Projects,
     pending_publish: bool,
     published: BTreeSet<Uri>,
+    /// The client takes edits that name the version of the text they are for.
+    versioned_edits: bool,
 }
 
 impl<'c> Server<'c> {
     fn new(conn: &'c Connection, init: &InitializeParams) -> Self {
+        let workspace = init.capabilities.workspace.as_ref();
+        let edits = workspace.and_then(|w| w.workspace_edit.as_ref());
         Self {
             conn,
             projects: Projects::new(folders(init)),
             pending_publish: false,
             published: BTreeSet::new(),
+            versioned_edits: edits.and_then(|e| e.document_changes) == Some(true),
         }
+    }
+
+    /// Asks the client to report changes on the disk of what a project is made of: contracts,
+    /// `veld.toml`, message catalogs and the lock of the installed packages.
+    fn watch_files(&self, init: &InitializeParams) {
+        let workspace = init.capabilities.workspace.as_ref();
+        let watched = workspace.and_then(|w| w.did_change_watched_files.as_ref());
+        if watched.and_then(|w| w.dynamic_registration) != Some(true) {
+            return;
+        }
+        let watcher = |glob: &str| FileSystemWatcher {
+            glob_pattern: GlobPattern::String(glob.to_owned()),
+            kind: None,
+        };
+        let options = DidChangeWatchedFilesRegistrationOptions {
+            watchers: ["**/*.veld", "**/*.toml", "**/veld.lock"]
+                .map(watcher)
+                .into(),
+        };
+        let registration = Registration {
+            id: "veld-files".to_owned(),
+            method: DidChangeWatchedFiles::METHOD.to_owned(),
+            register_options: serde_json::to_value(options).ok(),
+        };
+        let _ = self.conn.sender.send(Message::Request(Request::new(
+            "veld-files".to_owned().into(),
+            RegisterCapability::METHOD.to_owned(),
+            RegistrationParams {
+                registrations: vec![registration],
+            },
+        )));
     }
 
     fn run(&mut self) -> Result<(), ServerError> {
@@ -403,7 +444,37 @@ impl<'c> Server<'c> {
         if !wanted {
             return json(Vec::<lsp_types::CodeActionOrCommand>::new());
         }
-        json(actions::quick_fixes(a, file, p.range))
+        let mut actions = actions::quick_fixes(a, file, p.range);
+        for action in &mut actions {
+            if let CodeActionOrCommand::CodeAction(c) = action {
+                c.edit = c.edit.take().map(|e| self.for_client(e));
+            }
+        }
+        json(actions)
+    }
+
+    /// Names the version of each open file in an edit, for a client that takes it: the editor
+    /// then refuses an edit for a text that has changed since.
+    fn for_client(&self, edit: WorkspaceEdit) -> WorkspaceEdit {
+        let changes = match edit.changes {
+            Some(changes) if self.versioned_edits => changes,
+            changes => return WorkspaceEdit { changes, ..edit },
+        };
+        let mut files: Vec<TextDocumentEdit> = changes
+            .into_iter()
+            .map(|(uri, edits)| TextDocumentEdit {
+                text_document: OptionalVersionedTextDocumentIdentifier {
+                    version: uri_to_path(&uri).and_then(|p| self.projects.version(&p)),
+                    uri,
+                },
+                edits: edits.into_iter().map(OneOf::Left).collect(),
+            })
+            .collect();
+        files.sort_by(|a, b| a.text_document.uri.cmp(&b.text_document.uri));
+        WorkspaceEdit {
+            document_changes: Some(DocumentChanges::Edits(files)),
+            ..WorkspaceEdit::default()
+        }
     }
 
     fn workspace_symbols(&self, req: Request) -> Reply {
@@ -454,7 +525,7 @@ impl<'c> Server<'c> {
             .lines(file)
             .map_or(0, |l| l.offset(p.text_document_position.position));
         match nav::rename(a, file, to_u32(offset), &p.new_name) {
-            Ok(edit) => json(edit),
+            Ok(edit) => json(self.for_client(edit)),
             Err(e) => Err((REQUEST_FAILED, e.to_string())),
         }
     }

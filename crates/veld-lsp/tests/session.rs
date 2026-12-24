@@ -709,3 +709,50 @@ fn workspace_symbols_find_members_and_put_the_nearest_first() {
     assert!(all.iter().all(|s| s["containerName"].is_null()));
     c.shutdown();
 }
+
+#[test]
+fn edits_name_the_version_they_are_for_when_the_client_takes_it() {
+    let tmp = project();
+    let capabilities = json!({"workspace": {
+        "workspaceEdit": {"documentChanges": true},
+        "didChangeWatchedFiles": {"dynamicRegistration": true},
+    }});
+    let mut c = Client::start_with(&[tmp.path()], capabilities);
+    // The server asks to be told about files that change on the disk.
+    let Message::Request(asked) = c.recv() else {
+        panic!("a registration");
+    };
+    assert_eq!(asked.method, "client/registerCapability");
+    let watched = asked.params["registrations"][0]["registerOptions"].to_string();
+    assert!(watched.contains("**/*.veld"), "{watched}");
+
+    let (users, orders) = (
+        uri(&tmp.path().join("iam/users.veld")),
+        uri(&tmp.path().join("app/orders.veld")),
+    );
+    c.open(&orders, ORDERS);
+    c.change(&orders, 7, ORDERS);
+    let line = USERS
+        .lines()
+        .position(|l| l.contains("model User"))
+        .unwrap();
+    let column = USERS.lines().nth(line).unwrap().find("User").unwrap();
+    let edit = c.request(
+        "textDocument/rename",
+        json!({"textDocument": {"uri": users}, "newName": "Person",
+               "position": {"line": line, "character": column}}),
+    );
+    assert!(edit["changes"].is_null());
+    let files = edit["documentChanges"].as_array().unwrap().iter();
+    let versions: Vec<_> = files
+        .map(|f| {
+            (
+                f["textDocument"]["uri"].clone(),
+                f["textDocument"]["version"].clone(),
+            )
+        })
+        .collect();
+    let expected = [(json!(orders), json!(7)), (json!(users), Value::Null)];
+    assert_eq!(versions, expected);
+    c.shutdown();
+}
