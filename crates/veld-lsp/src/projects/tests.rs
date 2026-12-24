@@ -1218,3 +1218,31 @@ fn a_deleted_config_does_not_speak_for_the_next_one_at_its_place() {
     anew.refresh();
     assert_eq!(rename_money(&p, &shared), rename_money(&anew, &shared));
 }
+
+#[test]
+fn an_unlisted_member_does_not_stop_the_other_projects() {
+    // All of these are fine members once they are listed.
+    for text in [
+        "[service]\n",
+        "[service]\nname = \"new\"\nconsumes = [\"app\"]\n",
+        "[app]\nname = \"web\"\nuses = [\"app\"]\n",
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        with_shared_library(tmp.path(), "one");
+        write(
+            tmp.path(),
+            &[
+                (
+                    "w/veld.toml",
+                    "[workspace]\nname = \"w\"\nmembers = [\"app\"]\n",
+                ),
+                ("w/app/veld.toml", "[service]\nname = \"app\"\n"),
+                ("w/new/veld.toml", text),
+            ],
+        );
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        p.refresh();
+        let shared = tmp.path().join("shared/money.veld");
+        assert_eq!(rename_money(&p, &shared), Ok(3), "{text}");
+    }
+}

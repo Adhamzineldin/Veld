@@ -67,12 +67,25 @@ impl<'a> Configs<'a> {
         Some((root, reads.clone()?))
     }
 
-    /// The directories that the file at `path` reads as a project of its own, for one that the
-    /// workspace around it does not list. It reads the same ones as soon as it is listed.
+    /// The directories that the file at `path` reads, for a member that the workspace around it does
+    /// not list. Only its own text is asked: it may leave out its name, as a member may, and name
+    /// others of the workspace.
     fn read_alone(&self, path: &Path) -> Option<Vec<PathBuf>> {
         let text = (self.read)(path).or_else(|| fs::read_to_string(path).ok())?;
-        let project = config::resolve(path.parent()?, &text, &[]).ok()?;
-        Some(directories_read(&project))
+        let file = config::FileConfig::parse(&text).ok()?;
+        let dir = path.parent()?;
+        let or_default = |name: Option<String>, default: &str| {
+            config::normalize(&dir.join(name.as_deref().unwrap_or(default)))
+        };
+        let service = file.service.map(|s| {
+            let messages = or_default(s.messages, "messages");
+            vec![or_default(s.contracts, "contracts"), messages]
+        });
+        let library = file
+            .library
+            .map(|l| vec![or_default(l.contracts, "contracts")]);
+        // An app has no contracts.
+        service.or(library).or(file.app.map(|_| Vec::new()))
     }
 }
 
