@@ -50,7 +50,8 @@ pub struct Projects {
     /// Every `veld.toml` that was found, and those of them found only around an open file.
     configs: BTreeSet<String>,
     visited: BTreeSet<String>,
-    /// The directories each project, by its key, read when its config was last without a mistake.
+    /// The directories each project, by its key, read when its config was last without a mistake:
+    /// in this window, or on the disk when the window was opened with an unsaved one.
     known_reads: BTreeMap<String, Vec<String>>,
     /// A folder or a `veld.toml` came, went or changed: find the projects again.
     moved: bool,
@@ -393,9 +394,14 @@ impl Projects {
             if place.certainty != Certainty::Guessed {
                 let reads = place.reads.clone();
                 self.known_reads.insert(place.key.clone(), reads);
-            } else if let Some(reads) = self.known_reads.get(&place.key) {
-                place.add(reads);
+                continue;
+            }
+            let known = self.known_reads.get(&place.key).cloned();
+            if let Some(reads) = known.or_else(|| places::saved_reads(&place.root)) {
+                place.add(&reads);
                 place.certainty = Certainty::Remembered;
+                // Saving the mistake does not make it unknown again.
+                self.known_reads.insert(place.key.clone(), reads);
             }
         }
         let mut folders = self.folders.clone();
@@ -764,6 +770,50 @@ mod tests {
                 assert_eq!(rename_money(&p, &shared), unchecked());
             }
         }
+    }
+
+    /// `one` with its contracts, and the workspace `two` whose library reads them as well. The
+    /// app of `two` imports `Money` from there.
+    fn with_library_inside_another(root: &Path) {
+        let workspace =
+            format!("[workspace]\nname = \"two\"\nmembers = [\"app\", \"lib\"]\n{QUIET}");
+        let user = "use lib:money.{Money}\nmodel B {\n  m: Money\n}\n";
+        write(
+            root,
+            &[
+                ("one/veld.toml", &format!("{LIBRARY}{QUIET}")),
+                ("one/a.veld", "model Alone {\n  n: int\n}\n"),
+                ("one/money.veld", MONEY),
+                ("two/veld.toml", &workspace),
+                (
+                    "two/lib/veld.toml",
+                    "[library]\ncontracts = \"../../one\"\n",
+                ),
+                ("two/app/veld.toml", LIBRARY),
+                ("two/app/b.veld", user),
+            ],
+        );
+    }
+
+    #[test]
+    fn an_unsaved_mistake_does_not_hide_what_the_saved_config_says() {
+        let tmp = tempfile::tempdir().unwrap();
+        with_library_inside_another(tmp.path());
+        let money = tmp.path().join("one/money.veld");
+        let library = tmp.path().join("two/lib/veld.toml");
+        // The editor restores an unsaved text before the first look at the projects.
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        let mistake = "[library]\nname =\n";
+        p.open(&library, 1, mistake.to_owned());
+        p.refresh();
+        let unchecked = Err(RenameError::Unchecked(
+            "the mistake shown in `two/veld.toml`".into(),
+        ));
+        assert_eq!(rename_money(&p, &money), unchecked);
+        fs::write(&library, mistake).unwrap();
+        p.disk_changed(slice::from_ref(&library));
+        p.refresh();
+        assert_eq!(rename_money(&p, &money), unchecked);
     }
 
     #[test]

@@ -4,13 +4,14 @@
 //!
 //! A `veld.toml` with a mistake does not say what its project reads. The files are still its files,
 //! and a rename in them that does not see the project breaks it, so the rest is known in this
-//! order: what it read before the mistake, what its strings name, and else that it is not known.
+//! order: what it read before the mistake, in this window or by the file on the disk, what its
+//! strings name, and else that it is not known.
 
 use std::fs;
 use std::iter;
 use std::path::{Path, PathBuf};
 
-use veld_project::config::{self, CONFIG_FILE};
+use veld_project::config::{self, CONFIG_FILE, Project};
 
 use crate::uri::dir_key;
 use crate::workspace::is_searched;
@@ -57,10 +58,8 @@ impl Place {
     /// The project a `veld.toml` belongs to.
     pub fn of_config(path: &Path, read: Read<'_>) -> Self {
         if let Ok(project) = config::load_with(path, read) {
-            let messages = project.packages.iter().filter_map(|p| p.messages.as_ref());
-            let messages: Vec<PathBuf> = messages.map(|m| m.dir.clone()).collect();
-            let contracts = project.packages.iter().map(|p| p.root.clone());
-            return Self::new(project.root, contracts.chain(messages));
+            let reads = directories_read(&project);
+            return Self::new(project.root, reads);
         }
         let dir = path.parent().unwrap_or(path);
         let around = workspace_around(dir, read);
@@ -100,6 +99,22 @@ impl Place {
             self.reads.dedup();
         }
     }
+}
+
+/// The directories of the contracts and the catalogs of a project.
+fn directories_read(project: &Project) -> Vec<PathBuf> {
+    let messages = project.packages.iter().filter_map(|p| p.messages.as_ref());
+    let messages = messages.map(|m| m.dir.clone());
+    let contracts = project.packages.iter().map(|p| p.root.clone());
+    contracts.chain(messages).collect()
+}
+
+/// The keys of the directories that the project in `root` reads by the files on the disk. `None`
+/// when they have a mistake as well.
+pub(crate) fn saved_reads(root: &Path) -> Option<Vec<String>> {
+    let project = config::load(&root.join(CONFIG_FILE)).ok()?;
+    let reads = directories_read(&project);
+    Some(reads.iter().map(|dir| dir_key(dir)).collect())
 }
 
 /// Whether the path with the key `path` is the directory with the key `dir`, or below it.
