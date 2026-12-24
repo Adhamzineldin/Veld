@@ -131,11 +131,11 @@ impl Projects {
     /// Analyses again what changed, and says whether anything did. A panic inside the compiler
     /// must not take the editor session down: the previous analysis stays in place.
     pub fn refresh(&mut self) -> bool {
-        if self.moved {
-            self.moved = false;
+        // Also when no project is left: the problems of the last one have to go.
+        let mut changed = std::mem::take(&mut self.moved);
+        if changed {
             self.find_projects();
         }
-        let mut changed = false;
         for p in &mut self.projects {
             if !p.dirty && p.analysis.is_some() {
                 continue;
@@ -575,6 +575,26 @@ mod tests {
                 "app/a.veld: E0205"
             ]
         );
+    }
+
+    #[test]
+    fn the_problems_of_the_last_project_leave_with_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let broken = "model X {\n  a: Nope\n}\n";
+        write(
+            tmp.path(),
+            &[("p/veld.toml", LIBRARY), ("p/x.veld", broken)],
+        );
+        let mut p = Projects::new(Vec::new());
+        for file in ["p/x.veld", "loose.veld"].map(|f| tmp.path().join(f)) {
+            p.open(&file, 1, broken.to_owned());
+            assert!(p.refresh());
+            assert_eq!(problems(&p).len(), 1);
+            p.close(&file);
+            assert!(p.refresh(), "there is something to publish");
+            assert_eq!(problems(&p), [""; 0]);
+            assert!(!p.refresh());
+        }
     }
 
     #[test]
