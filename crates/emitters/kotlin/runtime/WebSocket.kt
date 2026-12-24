@@ -17,7 +17,7 @@ public interface SocketConnection {
     /** Sends a text frame; `false` when the socket cannot take it any more. */
     public fun send(text: String): Boolean
 
-    /** Closes the socket and returns at once. */
+    /** Closes the socket, or gives it up when it is still opening, and returns at once. */
     public fun close(code: Int, reason: String)
 }
 
@@ -159,20 +159,24 @@ public class VeldChannel<I : Any, O : Any> internal constructor(
 
     private fun connect() {
         val opening = Socket()
+        synchronized(this) {
+            if (closed) return
+            socket = opening
+        }
+        opening.limit()
         try {
             val transport = options.transport as? WebSocketTransport
                 ?: throw VeldTransportError("${ep.route}: the transport of this client has no WebSocket")
             val url = core.webSocketUrl(ep, values)
             synchronized(this) {
-                if (closed) return
-                socket = opening
+                // Making the URL asks the caller for a token, which may take longer than there is time.
+                if (socket !== opening) return
                 opening.start(transport.connect(url, opening))
             }
         } catch (e: RuntimeException) {
-            end(Arrival.Failed(e))
+            if (synchronized(this) { socket === opening }) end(Arrival.Failed(e))
         } catch (e: Exception) {
             // The caller's `bearer` or `apiKey` could not answer: the same as no connection.
-            synchronized(this) { socket = opening }
             opening.onFailure(e)
         }
     }
@@ -189,6 +193,10 @@ public class VeldChannel<I : Any, O : Any> internal constructor(
             this.connection = connection
             if (closed) return connection.close(NORMAL, "client closed")
             flush()
+        }
+
+        /** Starts the time there is to open. */
+        fun limit() {
             Workers.timer.schedule(::expire, options.timeoutMillis ?: ClientCore.DEFAULT_TIMEOUT, TimeUnit.MILLISECONDS)
         }
 

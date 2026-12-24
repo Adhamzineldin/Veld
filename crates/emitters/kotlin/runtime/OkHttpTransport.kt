@@ -62,18 +62,28 @@ public class OkHttpTransport @JvmOverloads constructor(
     // #if ws
 
     override fun connect(url: String, listener: SocketListener): SocketConnection {
-        val socket = base.newWebSocket(Request.Builder().url(url).build(), Relay(listener))
+        // The channel gives up a socket that does not open in time, so no other limit counts here.
+        val client = base.newBuilder().connectTimeout(0, TimeUnit.MILLISECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
+        val relay = Relay(listener)
+        val socket = client.newWebSocket(Request.Builder().url(url).build(), relay)
         return object : SocketConnection {
             override fun send(text: String): Boolean = socket.send(text)
 
             override fun close(code: Int, reason: String) {
-                socket.close(code, reason)
+                // Before the server has answered there is nobody to say goodbye to: `close` would wait.
+                if (relay.isOpen) socket.close(code, reason) else socket.cancel()
             }
         }
     }
 
     private class Relay(private val listener: SocketListener) : WebSocketListener() {
-        override fun onOpen(webSocket: WebSocket, response: Response): Unit = listener.onOpen()
+        @Volatile
+        var isOpen = false
+
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            isOpen = true
+            listener.onOpen()
+        }
 
         override fun onMessage(webSocket: WebSocket, text: String): Unit = listener.onText(text)
 

@@ -48,6 +48,9 @@ public class VeldStream<T : Any> internal constructor(
     private var response: TransportResponse? = null
     private var reader: InputStreamReader? = null
     private var failures = 0
+
+    /** What [hasNext] promised, which [next] gives even when the stream was closed in between. */
+    private var promised: SseMessage? = null
     private var unlinkAttempt: (() -> Unit)? = null
 
     @Volatile
@@ -60,12 +63,19 @@ public class VeldStream<T : Any> internal constructor(
 
     /** Waits for the next item; `false` when the server ended the stream or it was closed. */
     override fun hasNext(): Boolean = reading {
+        if (cancel.isCancelled) promised = null
+        promised = promised ?: await()
+        promised != null
+    }
+
+    /** The next event, or `null` at the end of the stream. */
+    private fun await(): SseMessage? {
         while (ready.isEmpty() || cancel.isCancelled) {
             if (cancel.isCancelled) finish()
-            if (ended) return@reading false
+            if (ended) return null
             advance()
         }
-        true
+        return ready.removeFirst()
     }
 
     /** Runs [work] as the one reader of the connection, and closes it when it is given up meanwhile. */
@@ -97,9 +107,16 @@ public class VeldStream<T : Any> internal constructor(
         }
     }
 
-    override fun next(): T = reading {
-        if (!hasNext()) throw NoSuchElementException("the stream has ended")
-        val message = ready.removeFirst()
+    override fun next(): T = reading { take() ?: throw NoSuchElementException("the stream has ended") }
+
+    /** The next item, or `null` at the end: in one turn, so that a `close()` cannot come in between. */
+    private fun take(): T? {
+        val message = promised ?: await() ?: return null
+        promised = null
+        return item(message)
+    }
+
+    private fun item(message: SseMessage): T {
         message.id?.let {
             lastEventId = it
             stream.onEventId?.invoke(it)
@@ -116,7 +133,7 @@ public class VeldStream<T : Any> internal constructor(
         }
         failures = 0
         val answer = checkNotNull(ep.answer) { "a stream has an item type" }
-        try {
+        return try {
             Wire.decode(answer.schema, body, answer.codec::read) { "${ep.route}: an event does not match the contract" }
         } catch (e: VeldTransportError) {
             finish()
@@ -134,7 +151,7 @@ public class VeldStream<T : Any> internal constructor(
     private suspend fun nextOrNull(): T? {
         val pending = Pending<T?>()
         try {
-            options.executor.execute { pending.complete(runCatching { if (hasNext()) next() else null }) }
+            options.executor.execute { pending.complete(runCatching { reading { take() } }) }
         } catch (e: RejectedExecutionException) {
             pending.complete(Result.failure(VeldTransportError("${ep.route}: the executor refused the call", e)))
         }

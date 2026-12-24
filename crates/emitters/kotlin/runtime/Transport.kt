@@ -9,8 +9,8 @@ import java.net.ProtocolException
 import java.net.URI
 import java.time.Duration
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
-import java.util.concurrent.Future
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 
@@ -148,21 +148,31 @@ private class JdkHttp private constructor(private val sslContext: SSLContext?) {
 
     private fun exchange(request: TransportRequest): TransportResponse {
         val handler = type("HttpResponse\$BodyHandlers").getMethod("ofInputStream").invoke(null)
-        val pending = type("HttpClient")
+        val sent = type("HttpClient")
             .getMethod("sendAsync", type("HttpRequest"), type("HttpResponse\$BodyHandler"))
-            .invoke(client, build(request), handler) as Future<*>
-        val forget = request.onCancel { pending.cancel(true) }
+            .invoke(client, build(request), handler) as CompletableFuture<*>
+        // Java 16 gives the request up with its future. Before, the answer still comes: close it then.
+        val pending = sent.thenApply { it }
+        val giveUp = {
+            sent.whenComplete { late, _ -> if (late != null) body(late).close() }
+            pending.cancel(true)
+            Unit
+        }
+        val forget = request.onCancel(giveUp)
         val response = try {
             pending.get()
         } catch (e: ExecutionException) {
             throw e.cause as? IOException ?: IOException("the request failed", e.cause)
         } catch (e: CancellationException) {
             throw IOException("the request was cancelled", e)
+        } catch (e: InterruptedException) {
+            giveUp()
+            throw e
         } finally {
             forget()
         }
         val api = type("HttpResponse")
-        val body = api.getMethod("body").invoke(response) as InputStream
+        val body = body(response)
         return TransportResponse(
             status = api.getMethod("statusCode").invoke(response) as Int,
             headers = headers(api.getMethod("headers").invoke(response)),
@@ -170,6 +180,8 @@ private class JdkHttp private constructor(private val sslContext: SSLContext?) {
             onClose = request.onCancel(body::close),
         )
     }
+
+    private fun body(response: Any): InputStream = type("HttpResponse").getMethod("body").invoke(response) as InputStream
 
     private fun build(request: TransportRequest): Any {
         val api = type("HttpRequest\$Builder")
