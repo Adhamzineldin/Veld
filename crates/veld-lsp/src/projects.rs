@@ -189,6 +189,7 @@ impl Projects {
             let offset = a.lines(file).map_or(0, |l| l.offset(at));
             u32::try_from(offset).unwrap_or(u32::MAX)
         };
+        let is_module = nav::is_module(a, file, offset(a, file, at));
         let mut found = nav::references(a, file, offset(a, file, at), with_def);
         let def = nav::definition(a, file, offset(a, file, at));
         let Some((def, declared_in)) =
@@ -198,7 +199,12 @@ impl Projects {
         };
         let analyses = self.projects.iter().filter_map(|p| p.analysis.as_ref());
         for (a, file) in analyses.flat_map(|a| a.shared_copies(&declared_in).map(move |f| (a, f))) {
-            for use_ in nav::references(a, file, offset(a, file, def), with_def) {
+            let uses = if is_module {
+                nav::references_to_module(a, file, with_def)
+            } else {
+                nav::references(a, file, offset(a, file, def), with_def)
+            };
+            for use_ in uses {
                 if !found.contains(&use_) {
                     found.push(use_);
                 }
@@ -727,6 +733,13 @@ mod tests {
         assert!(
             p.references(&tmp.path().join("no.veld"), at, true)
                 .is_none()
+        );
+        // A module has no name in its file.
+        let module = Position::new(0, 12);
+        let found = p.references(&tmp.path().join("one/app/a.veld"), module, false);
+        assert_eq!(
+            uses(&found.unwrap()),
+            ["app/a.veld:1", "app/a.veld:1", "app/more.veld:1"]
         );
     }
 

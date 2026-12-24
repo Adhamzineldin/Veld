@@ -58,8 +58,23 @@ pub fn references(a: &Analysis, file: FileId, offset: u32, with_def: bool) -> Ve
     let Some(named) = uses::at(&a.index, file, offset) else {
         return Vec::new();
     };
-    let def = uses::definition(&a.index, &named.target);
-    uses::of(&a.index, &named.target)
+    uses_of(a, &named.target, with_def)
+}
+
+/// The imports of a module, which is a file and has no name in it to ask for.
+pub fn references_to_module(a: &Analysis, file: FileId, with_def: bool) -> Vec<Location> {
+    uses_of(a, &Target::Symbol(Symbol::Module(file)), with_def)
+}
+
+/// Whether the name at `offset` is the one of a module.
+pub fn is_module(a: &Analysis, file: FileId, offset: u32) -> bool {
+    let named = uses::at(&a.index, file, offset);
+    named.is_some_and(|n| matches!(n.target, Target::Symbol(Symbol::Module(_))))
+}
+
+fn uses_of(a: &Analysis, target: &Target, with_def: bool) -> Vec<Location> {
+    let def = uses::definition(&a.index, target);
+    uses::of(&a.index, target)
         .into_iter()
         .filter(|s| with_def || Some(*s) != def)
         .filter_map(|s| location(a, s))
