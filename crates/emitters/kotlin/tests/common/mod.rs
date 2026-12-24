@@ -12,6 +12,7 @@ use veld_compiler::{CompileInput, PackageInput, SourceFile, compile};
 use veld_emit_kotlin::Kotlin;
 use veld_ir::{Ir, PackageKind, ServiceId};
 
+pub mod android;
 pub mod fixtures;
 pub mod kotlin;
 pub mod node;

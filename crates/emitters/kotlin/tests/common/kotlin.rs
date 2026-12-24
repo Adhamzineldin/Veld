@@ -19,6 +19,7 @@ use std::time::Duration;
 use veld_ir::DeclKind;
 use veld_test_support::run_limited;
 
+use super::android::Android;
 use super::fixtures::{Fixture, VECTORS, fixtures};
 use super::repo_root;
 
@@ -136,8 +137,12 @@ pub fn kotlin(test: &str) -> Option<&'static Kotlin> {
 
 impl Kotlin {
     /// Runs the `main` of a test program and returns what it printed; it must succeed. The JVM is
-    /// `VELD_KOTLIN_JAVA`, else the one on PATH.
+    /// `VELD_KOTLIN_JAVA`, else the one on PATH; with `VELD_ANDROID` it is that device.
     pub fn run(&self, class: &str, args: &[&str]) -> String {
+        let jars: Vec<&str> = self.classpath.split(SEPARATOR).collect();
+        if let Some(device) = Android::with(&jars) {
+            return device.run(class, args);
+        }
         let java = std::env::var("VELD_KOTLIN_JAVA").unwrap_or_else(|_| "java".into());
         Self::java(&java, &self.classpath, class, args)
     }

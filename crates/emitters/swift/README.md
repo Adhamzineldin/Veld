@@ -30,4 +30,5 @@ cargo test -p veld-emit-swift
 `tests/toolchain.rs` builds the generated packages with the real compiler and runs
 `tests/toolchain/swift/Checks` against the Node servers of `tests/toolchain/ts` (`npm ci` there
 first). The compiler is `VELD_SWIFT`, or `swift` on `PATH`. Without it those tests are skipped with a
-message; with `VELD_REQUIRE_TOOLCHAINS=1` they fail.
+message; with `VELD_REQUIRE_TOOLCHAINS=1` they fail. On a Mac, `VELD_IOS_SIMULATOR=booted` builds the
+program for iOS 15 and runs it in the simulator that is started.

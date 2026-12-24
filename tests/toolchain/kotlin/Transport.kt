@@ -36,8 +36,9 @@ import kotlin.concurrent.thread
 object Transport {
     private const val ITEM = """{"id":"a","n":1,"colour":"red"}"""
 
-    /** `HttpURLConnection` of a JVM knows no PATCH, and only Java 11 has another client to send it. */
-    private val sendsPatch = "okhttp" in javaClass.name || System.getProperty("java.specification.version").toDouble() >= 11
+    /** `HttpURLConnection` of a JVM knows no PATCH, that of Android does, and Java 11 has another client. */
+    private val sendsPatch = "okhttp" in javaClass.name || System.getProperty("java.vm.name") == "Dalvik" ||
+        System.getProperty("java.specification.version").toDouble() >= 11
 
     private fun client(url: String) = ProbeClient(ClientOptions(url, bearer = { "good" }))
 

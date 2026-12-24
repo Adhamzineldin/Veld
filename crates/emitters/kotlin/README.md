@@ -34,9 +34,10 @@ the repository each (strict, warnings as errors), and once over the programs in
 are used again until a source changes. A generated file
 that fails to compile is in `.work/generated_a` or `_b`.
 
-Two variables choose the other end of what the client supports, which CI does in a second job:
+Variables choose where the programs run and how old it is, which CI does in jobs of their own:
 
 | Variable | Meaning |
 |---|---|
 | `VELD_OKHTTP=4` | the oldest OkHttp instead of the newest; its jars are in `.work/okhttp4` |
 | `VELD_KOTLIN_JAVA` | the `java` that runs the programs, such as one of Java 8. The compiler keeps using the one on PATH |
+| `VELD_ANDROID`, `VELD_ANDROID_SDK` | the serial number of a device or emulator (`emulator-5554`) and the folder of the Android SDK: the programs run there instead, started by `app_process`. Leave out `a_java_program_calls_the_client`, which compiles while it runs |

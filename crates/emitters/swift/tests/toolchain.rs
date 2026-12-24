@@ -127,6 +127,22 @@ fn is_before_swift_6() -> bool {
     text.contains("Swift version 5.")
 }
 
+/// `VELD_IOS_SIMULATOR` is a booted simulator (`booted` or its id): the program is built for iOS 15
+/// and runs there, with the Foundation and the network code of iOS.
+fn simulator() -> Option<String> {
+    std::env::var("VELD_IOS_SIMULATOR").ok()
+}
+
+/// The options that build for the simulator.
+fn for_simulator() -> Vec<String> {
+    let mut xcrun = std::process::Command::new("xcrun");
+    xcrun.args(["--sdk", "iphonesimulator", "--show-sdk-path"]);
+    let sdk = run_ok(&mut xcrun, "xcrun", Duration::from_secs(60));
+    let arch = std::env::consts::ARCH.replace("aarch64", "arm64");
+    let triple = format!("{arch}-apple-ios15.0-simulator");
+    vec!["--triple".into(), triple, "--sdk".into(), sdk.trim().into()]
+}
+
 /// Builds everything once per process and returns the program.
 fn build() -> PathBuf {
     let work = work_dir();
@@ -152,12 +168,18 @@ fn build() -> PathBuf {
     if !is_before_swift_6() {
         swift.args(["-Xswiftc", "-warnings-as-errors"]);
     }
+    let out = if simulator().is_some() {
+        swift.args(for_simulator());
+        work.join("build-ios")
+    } else {
+        work.join("build")
+    };
     run_ok(
         swift
             .arg("--package-path")
             .arg(work.join("Checks"))
             .arg("--scratch-path")
-            .arg(work.join("build")),
+            .arg(&out),
         "swift build",
         Duration::from_secs(1500),
     );
@@ -166,7 +188,7 @@ fn build() -> PathBuf {
     } else {
         "Checks"
     };
-    work.join("build/debug").join(exe)
+    out.join("debug").join(exe)
 }
 
 /// The program, or `None` (after a note) without a Swift compiler. A build that failed is not tried
@@ -192,14 +214,26 @@ fn checks() -> Option<PathBuf> {
     }
 }
 
+/// The command that starts the program where it was built for.
+fn program(exe: &std::path::Path) -> std::process::Command {
+    let Some(device) = simulator() else {
+        return std::process::Command::new(exe);
+    };
+    let mut simctl = std::process::Command::new("xcrun");
+    simctl.args(["simctl", "spawn", &device]).arg(exe);
+    simctl
+}
+
 /// Runs one group of checks, which must print `<name> ok`.
 fn run_checks(name: &str, args: &[&str]) {
     let Some(exe) = checks() else {
         return;
     };
-    let mut cmd = std::process::Command::new(exe);
-    cmd.arg(name).args(args);
-    let out = run_ok(&mut cmd, name, Duration::from_secs(120));
+    let out = run_ok(
+        program(&exe).arg(name).args(args),
+        name,
+        Duration::from_secs(120),
+    );
     assert!(out.contains(&format!("{name} ok")), "{out}");
     print!("{out}");
 }
@@ -353,7 +387,7 @@ fn rule_vectors() {
     for stem in vectors_ir().1 {
         let path = repo_root().join(format!("tests/rules/core/{stem}.json"));
         let cases = load_cases(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let mut cmd = std::process::Command::new(&exe);
+        let mut cmd = program(&exe);
         cmd.args(["vectors", &stem]).arg(&path);
         let out = run_ok(&mut cmd, &stem, Duration::from_secs(60));
         let lines: Vec<Line> = out

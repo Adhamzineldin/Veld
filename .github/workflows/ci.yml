@@ -187,6 +187,56 @@ jobs:
           VELD_OKHTTP: ${{ matrix.okhttp }}
           VELD_REQUIRE_TOOLCHAINS: "1"
 
+  android:
+    name: generated Kotlin runs on Android (API ${{ matrix.api }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Android that spec/targets/kotlin.md promises, and a new one.
+        include:
+          - { api: 26, target: default }
+          - { api: 35, target: google_apis }
+    env:
+      KOTLIN_VERSION: "2.5.0"
+      KOTLIN_SHA256: eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27
+      VELD_REQUIRE_TOOLCHAINS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install the pinned Kotlin compiler
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/kotlinc.zip" "https://github.com/JetBrains/kotlin/releases/download/v$KOTLIN_VERSION/kotlin-compiler-$KOTLIN_VERSION.zip"
+          echo "$KOTLIN_SHA256  $RUNNER_TEMP/kotlinc.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/kotlinc.zip" -d "$RUNNER_TEMP/kotlin"
+          echo "VELD_KOTLINC=$RUNNER_TEMP/kotlin/kotlinc" >> "$GITHUB_ENV"
+      - name: Install the pinned TypeScript toolchain
+        run: npm ci --prefix tests/toolchain/ts
+      - name: Compile before the emulator needs the memory
+        run: cargo test -p veld-emit-kotlin --test toolchain every_contract_compiles_without_a_warning
+      - name: Let the emulator use the processor
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test in the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          # The program in Java is compiled by the JDK while it runs, which Android cannot do.
+          script: VELD_ANDROID=emulator-5554 VELD_ANDROID_SDK="$ANDROID_HOME" cargo test -p veld-emit-kotlin --test toolchain -- --test-threads=2 --skip a_java_program_calls_the_client
+
   swift:
     name: generated Swift builds and runs (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
@@ -233,6 +283,20 @@ jobs:
               --scratch-path "$RUNNER_TEMP/ios/$package" --triple arm64-apple-ios15.0 \
               --sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -Xswiftc -warnings-as-errors 2>&1 | tee -a swift.log
           done
+      # The same programs with the Foundation and the network code of iOS.
+      - name: Run in the iOS simulator
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -o pipefail
+          device=$(xcrun simctl list devices available -j |
+            jq -r '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl list devices booted | tee -a swift.log
+          VELD_IOS_SIMULATOR="$device" cargo test -p veld-emit-swift --test toolchain 2>&1 | tee -a swift.log
+        env:
+          VELD_REQUIRE_TOOLCHAINS: "1"
       # The compiler differs per platform: the errors belong on the page of the run.
       - name: Say what failed
         if: failure()
