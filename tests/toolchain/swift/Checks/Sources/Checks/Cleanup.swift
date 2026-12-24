@@ -170,6 +170,16 @@ private func checkOpening() async throws {
     let socket = try await expectError(VeldTransportError.self, "a WebSocket") {
         for try await _ in try client.chat(.init(room: "a")).messages {}
     }
-    try expectEqual(socket.message, "WS /live/chat/{room}: could not connect")
+    try expectEqual(socket.message, "WS /live/chat/{room} timed out after 100 ms")
     try expectEqual(transport.cancelled.get(), 2, "both attempts are given up")
+
+    // A token that never comes counts as well.
+    let vault = VaultClient(
+        ClientOptions(
+            baseURL: "http://x", bearer: { try await Task.sleep(nanoseconds: 60_000_000_000); return "" },
+            timeout: 0.1, transport: FakeSockets()))
+    let token = try await expectError(VeldTransportError.self, "a WebSocket without a token") {
+        for try await _ in try vault.echo().messages {}
+    }
+    try expect(token.message.hasSuffix("timed out after 100 ms"), token.message)
 }

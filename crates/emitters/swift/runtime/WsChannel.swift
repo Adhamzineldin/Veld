@@ -100,6 +100,8 @@ private final class SocketLink: Sendable {
 
     private struct State {
         var socket: (any VeldSocket)?
+        /// Counts the sockets, to tell a new one from the one before it.
+        var generation = 0
         var outbox: ArraySlice<String> = []
         var isSending = false
         var isClosed = false
@@ -160,12 +162,12 @@ private final class SocketLink: Sendable {
     /// for the next connection.
     private func flush() async {
         while true {
-            let next: (any VeldSocket, String)? = state.withLock { state in
+            let next: (any VeldSocket, Int, String)? = state.withLock { state in
                 guard !state.isSending, let socket = state.socket, let text = state.outbox.first else { return nil }
                 state.isSending = true
-                return (socket, text)
+                return (socket, state.generation, text)
             }
-            guard let (socket, text) = next else { return }
+            guard let (socket, generation, text) = next else { return }
             let isSent: Bool
             do {
                 try await socket.send(text)
@@ -177,8 +179,8 @@ private final class SocketLink: Sendable {
                 state.isSending = false
                 if isSent {
                     state.outbox = state.outbox.dropFirst()
-                } else {
-                    // The reader hears that the connection broke and opens the next one.
+                } else if state.generation == generation {
+                    // The reader hears that the connection broke and opens the next one, unless it has.
                     state.socket = nil
                 }
             }
@@ -194,7 +196,10 @@ private final class SocketLink: Sendable {
                 let socket = try await core.openSocket(endpoint, request)
                 let opened = Date()
                 let isClosed = state.withLock { state in
-                    if !state.isClosed { state.socket = socket }
+                    if !state.isClosed {
+                        state.socket = socket
+                        state.generation += 1
+                    }
                     return state.isClosed
                 }
                 if isClosed { return socket.close() }

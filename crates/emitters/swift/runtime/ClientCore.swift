@@ -251,9 +251,22 @@ final class ClientCore: Sendable {
         throw failure(endpoint, response.info.status, json)
     }
 
-    /// Opens a WebSocket. A browser cannot set headers on one, so the server reads the credentials
-    /// and the header parameters from the query.
+    /// Opens a WebSocket. Asking the app for a token is part of the time that has.
     func openSocket(_ endpoint: Endpoint, _ request: RequestParts) async throws -> any VeldSocket {
+        try await withLimit(openLimit, endpoint) {
+            let request = try await self.socketRequest(endpoint, request)
+            do {
+                return try await self.options.transport.connect(request)
+            } catch {
+                try Task.checkCancellation()
+                throw VeldTransportError("\(endpoint.name): could not connect", cause: error, isConnectionFailure: true)
+            }
+        }
+    }
+
+    /// A browser cannot set headers on a WebSocket, so the server reads the credentials and the
+    /// header parameters from the query.
+    private func socketRequest(_ endpoint: Endpoint, _ request: RequestParts) async throws -> VeldRequest {
         var pairs = queryPairs(request)
         for part in request.parts {
             if case .header(let name) = part.place { pairs.append((name, Self.text(part.value))) }
@@ -267,15 +280,9 @@ final class ClientCore: Sendable {
                 "\(endpoint.name): basic auth cannot be sent on a WebSocket; use bearer or an API key")
         }
         let headers = try await options.headers?() ?? [:]
-        let request = VeldRequest(
+        return VeldRequest(
             method: "GET", url: try url(endpoint, request, query: pairs, webSocket: true), headers: headers,
             idleTimeout: Self.streamIdleTimeout)
-        do {
-            return try await withLimit(openLimit, endpoint) { try await self.options.transport.connect(request) }
-        } catch {
-            try Task.checkCancellation()
-            throw VeldTransportError("\(endpoint.name): could not connect", cause: error, isConnectionFailure: true)
-        }
     }
 
     // MARK: Building a request
