@@ -1,6 +1,10 @@
 //! Where the projects of a window are: which project a `veld.toml` belongs to, and the
 //! directories that project reads. Paths are compared by their keys (`path_key`), which are made
 //! once: a window can have thousands of files and each one is looked up on every change.
+//!
+//! A `veld.toml` with a mistake does not say what its project reads. The files are still its files,
+//! and a rename in them that does not see the project breaks it, so the rest is known in this
+//! order: what it read before the mistake, what its strings name, and else that it is not known.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,6 +28,8 @@ pub(crate) struct Place {
     pub key: String,
     /// The keys of the directories it reads contracts and catalogs from. None for loose files.
     pub reads: Vec<String>,
+    /// Its config has a mistake, so it may read more than `reads`.
+    pub is_guess: bool,
 }
 
 impl Place {
@@ -32,6 +38,7 @@ impl Place {
             key: dir_key(&root),
             reads: reads.into_iter().map(|dir| dir_key(&dir)).collect(),
             root,
+            is_guess: false,
         }
     }
 
@@ -49,14 +56,23 @@ impl Place {
         // that is fine does not know the member, and the error is about the file itself.
         let unlisted = config::load_with(&around.join(CONFIG_FILE), read).is_ok();
         let root = if unlisted { dir.to_path_buf() } else { around };
-        Self::new(root, contracts_named(path, read))
+        Self {
+            is_guess: true,
+            ..Self::new(root, directories_named(path, read))
+        }
     }
 
     /// Adds what another `veld.toml` of the same project reads. They differ only when the project
     /// has a mistake, because then each file speaks for itself.
     pub fn join(&mut self, other: Self) {
-        if self.reads != other.reads {
-            self.reads.extend(other.reads);
+        self.is_guess |= other.is_guess;
+        self.add(&other.reads);
+    }
+
+    /// Adds directories, by their keys.
+    pub fn add(&mut self, reads: &[String]) {
+        if self.reads != reads {
+            self.reads.extend_from_slice(reads);
             self.reads.sort();
             self.reads.dedup();
         }
@@ -79,18 +95,22 @@ pub(crate) fn taken(place: &Place, others: &[&Place]) -> Vec<String> {
     roots.chain(reads()).cloned().collect()
 }
 
-/// The contracts directory that the text of a config with a mistake names. The text need not be
-/// TOML, because this is also asked while somebody types in it: without an answer, contracts
-/// beside the project would belong to nobody, or to another project alone, until it is mended.
-/// The default directory needs no answer, it is inside of the project.
-fn contracts_named(path: &Path, read: Read<'_>) -> Option<PathBuf> {
-    let text = read(path).or_else(|| fs::read_to_string(path).ok())?;
-    let value = text.lines().find_map(|line| {
-        let rest = line.trim_start().strip_prefix("contracts")?;
-        rest.trim_start().strip_prefix('=')
-    })?;
-    let value = value.split('#').next()?.trim().trim_matches(['"', '\'']);
-    Some(config::normalize(&path.parent()?.join(value)))
+/// The directories that the text of a config with a mistake may name: its strings, whatever they
+/// stand for. The text need not be TOML, because this is also asked while somebody types in it, and
+/// the mistake may be in the key `contracts` itself. A string that is something else names a
+/// directory that does not exist. The directories around the config are left out, because a `"/"`
+/// would claim everything.
+fn directories_named(path: &Path, read: Read<'_>) -> Vec<PathBuf> {
+    let Some(dir) = path.parent() else {
+        return Vec::new();
+    };
+    let text = read(path).or_else(|| fs::read_to_string(path).ok());
+    let text = text.unwrap_or_default();
+    let strings = text.lines().flat_map(|l| l.split(['"', '\'']).skip(1));
+    strings
+        .map(|s| config::normalize(&dir.join(s)))
+        .filter(|named| !dir.starts_with(named))
+        .collect()
 }
 
 /// The workspace a config with a mistake is shown in: the nearest `[workspace]` around it, else
@@ -141,22 +161,34 @@ fn search(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 mod tests {
     use super::*;
 
-    /// The contracts directory of a config with this text, below its parent directory.
-    fn named(text: &str) -> Option<String> {
+    /// Whether a config in `/w/app` with this text may read `/w/shared`, and nothing around it.
+    fn names_shared(text: &str) -> bool {
         let read = |_: &Path| Some(text.to_owned());
-        let dir = contracts_named(Path::new("/w/app/veld.toml"), &read)?;
-        Some(dir_key(&dir))
+        let found = directories_named(Path::new("/w/app/veld.toml"), &read);
+        assert!(!found.iter().any(|d| Path::new("/w/app").starts_with(d)));
+        found.iter().any(|d| dir_key(d) == "/w/shared")
     }
 
     #[test]
-    fn the_contracts_of_a_config_with_a_mistake_are_known() {
-        let shared = Some("/w/shared".to_owned());
-        assert_eq!(named("[servic]\ncontracts = \"../shared\"\n"), shared);
-        assert_eq!(named("contracts='../shared' # ours\n"), shared);
-        // While it is typed.
-        assert_eq!(named("[service\n  contracts = \"../shared\n"), shared);
-        assert_eq!(named("contracts = \n"), Some("/w/app".to_owned()));
-        assert_eq!(named("[service]\ncontracts-dir = \"x\"\nname = 1\n"), None);
+    fn the_directories_of_a_config_with_a_mistake_are_known() {
+        for text in [
+            "[servic]\ncontracts = \"../shared\"\n",
+            "contracts='../shared' # ours\n",
+            // The mistake is in the line itself.
+            "[service]\ncontract = \"../shared\"\n",
+            "[service]\ncontracts = [\"../shared\"]\n",
+            "service = { nam = \"it's\", \"contracts\" = \"../shared\" }\n",
+            // While it is typed.
+            "[service\n  contracts = \"../shared\n",
+        ] {
+            assert!(names_shared(text), "{text}");
+        }
+        for text in [
+            "contracts = \n",
+            "[server]\nbase-url = \"/\"\nout = \"..\"\n",
+        ] {
+            assert!(!names_shared(text), "{text}");
+        }
     }
 
     #[test]

@@ -50,6 +50,8 @@ pub struct Projects {
     /// Every `veld.toml` that was found, and those of them found only around an open file.
     configs: BTreeSet<String>,
     visited: BTreeSet<String>,
+    /// The directories each project, by its key, read when its config was last without a mistake.
+    known_reads: BTreeMap<String, Vec<String>>,
     /// A folder or a `veld.toml` came, went or changed: find the projects again.
     moved: bool,
 }
@@ -167,8 +169,16 @@ impl Projects {
                 shared.insert(key.clone());
             }
         }
-        for a in self.projects.iter_mut().filter_map(|p| p.analysis.as_mut()) {
-            a.mark_shared(&shared);
+        // Such a project may also read what is beside the others. What is in the directory of one
+        // is its own: a broken config anywhere in a large window must not stop every rename.
+        let is_guess = |p: &Project| p.place.as_ref().is_some_and(|p| p.is_guess);
+        let guessed = self.projects.iter().any(is_guess);
+        for p in &mut self.projects {
+            let own = p.place.as_ref().filter(|p| !p.reads.is_empty());
+            if let Some(a) = &mut p.analysis {
+                a.mark_shared(&shared);
+                a.mark_unsure(|file| guessed && !own.is_some_and(|p| is_within(file, &p.key)));
+            }
         }
     }
 
@@ -366,6 +376,15 @@ impl Projects {
             match places.iter_mut().find(|p| p.key == place.key) {
                 Some(known) => known.join(place),
                 None => places.push(place),
+            }
+        }
+        for place in &mut places {
+            if !place.is_guess {
+                let reads = place.reads.clone();
+                self.known_reads.insert(place.key.clone(), reads);
+            } else if let Some(reads) = self.known_reads.get(&place.key) {
+                place.add(reads);
+                place.is_guess = false;
             }
         }
         let mut folders = self.folders.clone();
@@ -657,6 +676,60 @@ mod tests {
             file: "coins.veld".into(),
         };
         assert_eq!(rename_money(&p, &shared), Err(refused));
+    }
+
+    #[test]
+    fn what_a_project_read_before_a_mistake_is_remembered() {
+        let tmp = tempfile::tempdir().unwrap();
+        with_shared_library(tmp.path(), "one");
+        let shared = tmp.path().join("shared/money.veld");
+        let library = tmp.path().join("one/lib/veld.toml");
+        let text = fs::read_to_string(&library).unwrap();
+        let unchecked = || Err(RenameError::Unchecked("the mistake in `veld.toml`".into()));
+        // `None`: the file is deleted. The config of the library is not in the second folder.
+        let elsewhere = text.replace("contracts = \"../../shared\"", "contract = 1");
+        for change in [Some(elsewhere), None] {
+            for folder in [tmp.path().to_path_buf(), tmp.path().join("one/app")] {
+                fs::write(&library, &text).unwrap();
+                let mut p = Projects::new(vec![folder]);
+                p.open(&shared, 1, MONEY.to_owned());
+                p.refresh();
+                assert_eq!(rename_money(&p, &shared), Ok(3));
+                match &change {
+                    Some(text) => fs::write(&library, text).unwrap(),
+                    None => fs::remove_file(&library).unwrap(),
+                }
+                p.disk_changed(slice::from_ref(&library));
+                p.refresh();
+                assert_eq!(problems(&p).len(), 1, "{:?}", problems(&p));
+                assert_eq!(rename_money(&p, &shared), unchecked());
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_beside_a_project_is_renamed_while_another_may_read_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        with_shared_library(tmp.path(), "one");
+        let own = "model Own {\n  n: int\n}\n";
+        // Since the start, and its text does not say what it reads.
+        let files = [
+            ("two/veld.toml", "[service]\nname =\n"),
+            ("one/app/b.veld", own),
+        ];
+        write(tmp.path(), &files);
+        let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+        let two = tmp.path().join("two/veld.toml");
+        p.refresh();
+        let shared = tmp.path().join("shared/money.veld");
+        let mistake = "the mistake in the `veld.toml` of another project";
+        let unchecked = Err(RenameError::Unchecked(mistake.into()));
+        assert_eq!(rename_money(&p, &shared), unchecked);
+        // What is in its own directory is.
+        assert_eq!(rename_money(&p, &tmp.path().join("one/app/b.veld")), Ok(1));
+        p.open(&two, 1, LIBRARY.to_owned());
+        p.refresh();
+        assert_eq!(rename_money(&p, &shared), Ok(3));
     }
 
     #[test]

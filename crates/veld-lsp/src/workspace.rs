@@ -144,6 +144,8 @@ pub struct Analysis {
     by_key: BTreeMap<String, Vec<FileId>>,
     /// The files that another package, or another project of the window, has as well.
     shared: BTreeSet<FileId>,
+    /// The files that a project of the window may have as well, whose config has a mistake.
+    unsure: BTreeSet<FileId>,
     pub sigs: Sigs,
     /// True when `sigs` come from an earlier, successful compilation.
     pub sigs_stale: bool,
@@ -250,6 +252,17 @@ impl Analysis {
         self.shared = shared.flat_map(|(_, ids)| ids).copied().collect();
     }
 
+    /// Keeps which of the files, by their keys, another project may have, if that is not known.
+    pub fn mark_unsure(&mut self, may_have: impl Fn(&str) -> bool) {
+        let files = self.by_key.iter().filter(|(key, _)| may_have(key));
+        self.unsure = files.flat_map(|(_, ids)| ids).copied().collect();
+    }
+
+    #[must_use]
+    pub fn is_unsure(&self, id: FileId) -> bool {
+        self.unsure.contains(&id)
+    }
+
     /// The copies of a file that is in several packages or projects. None of any other file.
     pub fn shared_copies(&self, path: &Path) -> impl Iterator<Item = FileId> {
         let copies = self.by_key.get(&path_key(path)).into_iter().flatten();
@@ -347,6 +360,7 @@ impl Workspace {
             files,
             by_key,
             shared: BTreeSet::new(),
+            unsure: BTreeSet::new(),
             sigs,
             sigs_stale: stale,
             config_path,

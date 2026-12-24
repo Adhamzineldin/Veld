@@ -194,6 +194,10 @@ fn plan(a: &Analysis, file: FileId, offset: u32) -> Result<Plan<'_>, RenameError
             file: ix.file(s.file).map_or("", |f| &f.rel_path).to_owned(),
         });
     }
+    if edits.iter().any(|s| a.is_unsure(s.file)) {
+        let mistake = "the mistake in the `veld.toml` of another project";
+        return Err(RenameError::Unchecked(mistake.into()));
+    }
     if let Some(at) = rename_guard::translated_at(a, &target, name) {
         return Err(RenameError::Translated {
             name: name.to_owned(),
