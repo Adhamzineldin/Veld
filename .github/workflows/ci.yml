@@ -71,10 +71,20 @@ jobs:
       # Linux with both installed, so the macOS and Windows runners leave it to that job.
       - name: Test (the toolchain tests must run, not skip)
         # The Kotlin and Swift generators have jobs of their own, with their compilers.
-        run: cargo test --workspace --exclude veld-emit-kotlin --exclude veld-emit-swift ${{ runner.os != 'Linux' && '-- --skip _against_the_real_registry' || '' }}
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --exclude veld-emit-kotlin --exclude veld-emit-swift ${{ runner.os != 'Linux' && '-- --skip _against_the_real_registry' || '' }} 2>&1 | tee test.log
         env:
           VELD_REQUIRE_TOOLCHAINS: "1"
           VELD_REQUIRE_SOLVER: ${{ runner.os == 'Linux' && '1' || '' }}
+      # The errors belong in the summary of the run, which anyone can read.
+      - name: Say what failed
+        if: failure()
+        shell: bash
+        run: |
+          [ -f test.log ] || exit 0
+          grep -aE "FAILED|panicked at|^  left:|^ right:|^error" test.log | cut -c1-300 | head -n 20 | sed 's/^/::error::/'
 
   java17:
     name: generated Java runs on a JDK 17 JVM
