@@ -50,7 +50,7 @@ Restores the v1 features that 2.0.0-beta.1 dropped and the owner kept (see [`doc
 - **The JetBrains plugin starts an npm-installed Veld on Windows** the way the VS Code extension does, and says why when it cannot. A changed executable path restarts the server. The plugin no longer carries its own Kotlin library, which could clash with the one of the IDE. It is tested in IntelliJ IDEA 2024.3 and 2026.1.
 - **The editors show what `veld check` shows**: lint findings with the levels of `[lint]`, examples that cannot be completed (`E0953`), imports of packages that are not a direct dependency (`E0206`) and problems of message catalogs, while you type. Names from installed registry packages resolve.
 - **Every folder and project of an editor window is served by itself.** The language server read only the first folder, and ignored a `veld.toml` below it. Now each `veld.toml` that is not a member of another is its own project, found above and below the folders; folders can come and go. Problems show before a file is opened, and changes on the disk are seen in every editor.
-- A quick fix that is a guess is never marked as preferred, so no editor applies it unasked. Fixes and renames name the version of the text they are for.
+- A quick fix that is a guess is never marked as preferred, so no editor applies it unasked. Fixes and renames name the version of the text they are for. An unknown request is answered with the standard error `-32601`.
 - The "Use it:" block printed after `generate` aligns its columns for any target name length.
 
 ### Decisions

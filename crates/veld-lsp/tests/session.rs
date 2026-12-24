@@ -711,6 +711,21 @@ fn workspace_symbols_find_members_and_put_the_nearest_first() {
 }
 
 #[test]
+fn unknown_requests_and_bad_parameters_have_their_own_errors() {
+    let tmp = project();
+    let mut c = Client::start(tmp.path());
+    let error = |r: lsp_server::Response| r.error.unwrap().code;
+    let unknown = c.request_raw("textDocument/documentColor", json!({}));
+    assert_eq!(error(unknown), -32601);
+    let bad = c.request_raw("textDocument/hover", json!({"position": 1}));
+    assert_eq!(error(bad), -32602);
+    // The session goes on.
+    let orders = uri(&tmp.path().join("app/orders.veld"));
+    assert!(!c.at("textDocument/hover", &orders, 3, 10).is_null());
+    c.shutdown();
+}
+
+#[test]
 fn edits_name_the_version_they_are_for_when_the_client_takes_it() {
     let tmp = project();
     let capabilities = json!({"workspace": {

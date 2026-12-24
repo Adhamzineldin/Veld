@@ -44,6 +44,7 @@ pub enum ServerError {
 }
 
 const INVALID_PARAMS: i32 = -32602;
+const METHOD_NOT_FOUND: i32 = -32601;
 const REQUEST_FAILED: i32 = -32803;
 
 /// What this server offers.
@@ -351,7 +352,7 @@ impl<'c> Server<'c> {
             "textDocument/rename" => self.rename(req),
             "textDocument/codeAction" => self.code_actions(req),
             "workspace/symbol" => self.workspace_symbols(req),
-            other => Err((REQUEST_FAILED, format!("unsupported request `{other}`"))),
+            other => Err((METHOD_NOT_FOUND, format!("unsupported request `{other}`"))),
         };
         let response = match reply {
             Ok(value) => Response::new_ok(id, value),
