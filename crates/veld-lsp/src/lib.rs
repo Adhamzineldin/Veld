@@ -25,6 +25,7 @@ pub mod nav;
 pub mod outline;
 #[cfg(test)]
 mod platform_tests;
+mod project_checks;
 pub mod query;
 mod rename_guard;
 pub mod rfind;

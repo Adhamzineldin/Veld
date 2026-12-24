@@ -153,3 +153,34 @@ fn an_example_that_cannot_be_completed_is_an_error() {
     let (_tmp, root) = project(&[("veld.toml", toml), ("contracts/a.veld", contract)]);
     assert_parity(&root, &["E0953"]);
 }
+
+#[test]
+fn problems_of_message_catalogs_are_shown_in_them() {
+    let contract = "/// A range.\nmodel Range {\n  low: int\n  high: int\n  rule ordered: high > low message \"high must be above low\"\n}\n\n/// The shop.\n@auth(none)\nservice Shop at \"/s\" {\n  /// Takes a range.\n  post \"/\" take(body: Range)\n}\n";
+    let toml = "[service]\nname = \"shop\"\n";
+    let (_tmp, root) = project(&[
+        ("veld.toml", toml),
+        ("contracts/a.veld", contract),
+        ("messages/ar.toml", "# \u{645}\n\"Range.orderd\" = \"x\"\n"),
+    ]);
+    assert_parity(&root, &["W1301", "W1302"]);
+    fs::write(root.join("messages/fr.toml"), "a = 1\n").unwrap();
+    assert_parity(&root, &["E1301", "W1301", "W1302"]);
+}
+
+#[test]
+fn the_examples_of_the_repository_agree() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    for name in [
+        "bookings",
+        "hello",
+        "library-package",
+        "microservices",
+        "rust-catalog",
+    ] {
+        let root = fs::canonicalize(examples.join(name)).unwrap();
+        // Without the `\\?\` that Windows adds, which an editor's URI cannot have.
+        let root = PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\"));
+        assert_eq!(shown(&root), checked(&root), "{name}");
+    }
+}

@@ -75,7 +75,9 @@ pub enum RenameError {
     BadName(String),
     #[error("`{0}` is a built-in type name")]
     BuiltIn(String),
-    #[error("`{0}` is declared in the prelude and cannot be renamed")]
+    #[error(
+        "`{0}` is declared outside this project (in the prelude or a dependency) and cannot be renamed"
+    )]
     Prelude(String),
     #[error("`{0}` already exists here")]
     Taken(String),

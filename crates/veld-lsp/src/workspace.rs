@@ -10,8 +10,10 @@ use veld_compiler::index::{self, Index};
 use veld_compiler::{CompileInput, FileId, PackageInput, SourceFile};
 use veld_ir::PackageKind;
 use veld_project::config::{self, Project};
+use veld_project::packages::PackagesError;
 use veld_tools::lint::{LintConfig, UnknownRule};
 
+use crate::project_checks;
 use crate::text::LineIndex;
 use crate::uri::{path_key, path_to_uri};
 
@@ -183,6 +185,38 @@ impl Analysis {
         found.any(veld_compiler::Diagnostic::is_error)
     }
 
+    /// Adds what [`project_checks`] finds. Catalogs become files with a place, so that their
+    /// problems are shown in them, but they are not contracts: no request finds one by its path.
+    fn check_project(&mut self, project: &Project) {
+        let checked = match project_checks::run(project, &self.input, &self.prefixes) {
+            Ok(Some(checked)) => checked,
+            Ok(None) => return,
+            Err(message) => {
+                self.config_error.get_or_insert(message);
+                return;
+            }
+        };
+        let sources = checked.output.sources;
+        let catalogs = (self.files.len()..).map_while(|i| {
+            let id = FileId(u32::try_from(i).ok()?);
+            Some((checked.paths.get(sources.path(id)?)?, sources.text(id)?))
+        });
+        let catalogs: Vec<FileMeta> = catalogs
+            .map(|(path, text)| FileMeta {
+                uri: path_to_uri(path),
+                path: Some(path.clone()),
+                lines: LineIndex::new(text),
+            })
+            .collect();
+        self.files.extend(catalogs);
+        for d in checked.output.diagnostics {
+            if !self.index.diagnostics.contains(&d) {
+                self.index.diagnostics.push(d);
+            }
+        }
+        self.index.sources = sources;
+    }
+
     #[must_use]
     pub fn meta(&self, id: FileId) -> Option<&FileMeta> {
         self.files.get(id.0 as usize)
@@ -235,7 +269,7 @@ impl Workspace {
     /// Analyses the project. `prev` supplies signatures when this compilation has errors.
     #[must_use]
     pub fn analyze(&self, prev: Option<&Sigs>) -> Analysis {
-        let (project, config_path, config_error) = self.load_project();
+        let (project, config_path, mut config_error) = self.load_project();
         let mut builder = InputBuilder::default();
         match &project {
             Some(p) => self.add_project_files(p, &mut builder),
@@ -248,7 +282,12 @@ impl Workspace {
                 builder.add_ad_hoc(&b.path, self.root.as_deref(), b.text.clone());
             }
         }
-        let (input, paths) = builder.finish(project.as_ref());
+        let (mut input, paths) = builder.finish(project.as_ref());
+        match project.as_ref().map(installed_packages) {
+            Some(Ok(packages)) => input.packages.extend(packages),
+            Some(Err(e)) => config_error = Some(e.to_string()),
+            None => {}
+        }
         let prefixes = project.as_ref().map(Project::prefixes).unwrap_or_default();
         let consumes = input.consumes.clone();
         let packages = project.iter().flat_map(|p| &p.packages);
@@ -277,7 +316,7 @@ impl Workspace {
                 }
             })
             .collect();
-        Analysis {
+        let mut analysis = Analysis {
             index,
             files,
             by_key,
@@ -290,7 +329,11 @@ impl Workspace {
             lint: project.as_ref().map(|p| LintConfig::from_levels(&p.lint)),
             input,
             prefixes,
+        };
+        if let Some(p) = &project {
+            analysis.check_project(p);
         }
+        analysis
     }
 
     fn load_project(&self) -> (Option<Project>, Option<PathBuf>, Option<String>) {
@@ -340,6 +383,26 @@ impl Workspace {
             b.add_ad_hoc(&path, Some(root), text);
         }
     }
+}
+
+/// The registry packages of `[dependencies]` that are installed. They have no path, so the
+/// editor resolves names in them and never offers to change them.
+fn installed_packages(project: &Project) -> Result<Vec<PackageInput>, PackagesError> {
+    if project.dependencies.is_empty() {
+        return Ok(Vec::new());
+    }
+    let installed = project.registry_packages()?.into_iter();
+    let input = installed.map(|p| PackageInput {
+        name: p.name,
+        kind: PackageKind::Registry,
+        files: p
+            .sources
+            .into_iter()
+            .map(|(path, text)| SourceFile { path, text })
+            .collect(),
+        base_url: None,
+    });
+    Ok(input.collect())
 }
 
 fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
