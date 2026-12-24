@@ -62,6 +62,13 @@ pub fn describe(a: &Analysis, f: &Found) -> Option<String> {
         What::Flow { decl, flow } => crate::hover_platform::flow_hover(a, *decl, *flow),
         What::Flag(name) => Some(crate::hover_platform::flag_hover(a, name)),
         What::Service(s) => crate::hover::service_hover(ix, *s),
+        // `hover_events` describes a channel from the IR.
+        What::Channel { .. } => None,
+        What::Handler { service } => Some(format!(
+            "```veld\n{}\n```\nThe handler of an event: a function that the application of `{}` implements.",
+            src(ix, f.span),
+            ix.services.get(*service)?.name
+        )),
         What::Lambda(l) => Some(format!(
             "```veld\n{}: {}\n```\nThe variable of the lambda: it stands for each element of the list in turn.",
             l.name,

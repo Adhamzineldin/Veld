@@ -132,6 +132,8 @@ fn symbol_of(what: &What) -> Option<Symbol> {
         | What::Principal { .. }
         | What::Example { .. }
         | What::Lambda(_)
+        | What::Channel { .. }
+        | What::Handler { .. }
         | What::Flow { .. }
         | What::Flag(_) => None,
     }

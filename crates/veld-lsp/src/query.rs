@@ -86,7 +86,7 @@ pub fn symbol_at(ix: &Index, file: FileId, offset: u32) -> Option<Hit> {
     })
 }
 
-fn variant_index(ix: &Index, decl: usize, name: &str) -> Option<usize> {
+pub(crate) fn variant_index(ix: &Index, decl: usize, name: &str) -> Option<usize> {
     let d = ix.decls.get(decl)?;
     match &ix.decl_ast(d)?.kind {
         DeclKind::Enum(e) => e.variants.iter().position(|v| v.name.name == name),

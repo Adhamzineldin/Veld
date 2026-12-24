@@ -527,7 +527,13 @@ fn rules_tokens(a: &Analysis, file: FileId, out: &mut Vec<Raw>) {
     use crate::rfind::What;
     use crate::scope::LocalKind;
     let ix = &a.index;
+    let text = ix.sources.text(file).unwrap_or("");
     for f in crate::rfind::collect(a, file, None) {
+        // A name that an example quotes stays the colour of its string.
+        let before = text.get(..f.span.start as usize);
+        if before.is_some_and(|t| t.ends_with('"')) {
+            continue;
+        }
         let decl = if f.def == Some(f.span) {
             M_DECLARATION
         } else {
@@ -537,7 +543,8 @@ fn rules_tokens(a: &Analysis, file: FileId, out: &mut Vec<Raw>) {
             What::Keyword(_) | What::Flow { .. } => (T_KEYWORD, 0),
             // A flag name is a string: the grammar colours it.
             What::Flag(_) => continue,
-            What::Service(_) => (T_TYPE, 0),
+            What::Service(_) | What::Channel { .. } => (T_TYPE, decl),
+            What::Handler { .. } => (T_FUNCTION, decl),
             What::Rule { .. } | What::Require { .. } | What::Ensure { .. } => {
                 let is_word = matches!(src(ix, f.span), "rule" | "require" | "ensure");
                 if is_word {

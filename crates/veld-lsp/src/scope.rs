@@ -382,6 +382,18 @@ pub fn rule_scope(ix: &Index, decl: usize) -> Scope {
     }
 }
 
+/// The caller, under the name of the `principal` line or `user`. Its definition is that name, or
+/// the type when the line gives none.
+fn principal_local(ix: &Index, file: FileId, p: &ast::PrincipalDecl) -> Local {
+    let named = p.name.as_ref();
+    Local {
+        name: named.map_or("user", |n| n.name.as_str()).to_owned(),
+        kind: LocalKind::Principal { file },
+        val: Val::new(resolve_type(ix, file, &p.ty)),
+        def: Some(named.map_or(p.ty.span, |n| n.span)),
+    }
+}
+
 /// The scope of `@visible(when: e)` on a field of declaration `decl` (`spec/platform.md` section
 /// 2): the fields, the caller under the name of the principal of the package, and `now`.
 #[must_use]
@@ -389,16 +401,7 @@ pub fn visible_scope(ix: &Index, decl: usize) -> Scope {
     let mut scope = rule_scope(ix, decl);
     let Some(file) = scope.file else { return scope };
     if let Some((pf, p)) = principal_of(ix, file) {
-        scope.locals.push(Local {
-            name: p
-                .name
-                .as_ref()
-                .map_or("user", |n| n.name.as_str())
-                .to_owned(),
-            kind: LocalKind::Principal { file: pf },
-            val: Val::new(resolve_type(ix, pf, &p.ty)),
-            def: Some(p.ty.span),
-        });
+        scope.locals.push(principal_local(ix, pf, p));
     }
     scope.locals.push(local_now());
     scope
@@ -608,16 +611,7 @@ pub fn endpoint_scope(ix: &Index, service: usize, endpoint: usize, phase: Phase)
     if !is_public(ix, service, ep)
         && let Some((pf, p)) = principal_of(ix, file)
     {
-        scope.locals.push(Local {
-            name: p
-                .name
-                .as_ref()
-                .map_or("user", |n| n.name.as_str())
-                .to_owned(),
-            kind: LocalKind::Principal { file: pf },
-            val: Val::new(resolve_type(ix, pf, &p.ty)),
-            def: Some(p.ty.span),
-        });
+        scope.locals.push(principal_local(ix, pf, p));
     }
     scope.locals.push(local_now());
     if phase == Phase::Ensure
