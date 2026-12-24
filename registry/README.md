@@ -479,3 +479,14 @@ VELD_PG_BIN=/usr/lib/postgresql/17/bin cargo test -p veld --test registry_e2e
 
 With neither, the tests skip with a message; with `VELD_REQUIRE_TOOLCHAINS=1` they fail instead.
 The admin role needs `CREATEDB`.
+
+### Against a running registry
+
+One of these tests also runs against a registry that is already there, such as staging. It needs no `go` and no PostgreSQL:
+
+```bash
+VELD_STAGING_URL=https://registry.example.com VELD_STAGING_ORG=team VELD_STAGING_TOKEN=vtk_... \
+  cargo test -p veld --test registry_e2e publishing
+```
+
+It logs in, publishes `@team/veldit_money` and `@team/veldit_billing`, which depends on it, and asks `veld impact` who depends on the first. Each run publishes a new version and yanks it at the end. The token needs the scopes `read` and `write` and belongs to a member of the organisation. The name of the organisation must be one that a contract can write after `use @`: no `-`.

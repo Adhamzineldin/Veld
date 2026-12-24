@@ -10,6 +10,8 @@
 //! * else the server binaries (`VELD_PG_BIN`, else the default install path): a throwaway cluster.
 //!
 //! With neither, the test is skipped with a message, unless `VELD_REQUIRE_TOOLCHAINS=1`.
+//!
+//! One test also runs against a registry that is already there (`VELD_STAGING_URL`, see `registry/README.md`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
@@ -772,4 +774,160 @@ fn transitive_dependencies_against_the_real_registry() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains("checksum mismatch"));
+}
+
+/// Where [`publishing_depending_and_impact_against_the_real_registry`] runs.
+struct Target {
+    base: String,
+    token: String,
+    org: String,
+    /// The local registry and its directory; none for a running one.
+    _stack: Option<Stack>,
+}
+
+/// The running registry of `VELD_STAGING_URL`, with `VELD_STAGING_TOKEN` (scopes `read` and
+/// `write`) and `VELD_STAGING_ORG`; else a registry of this test's own.
+fn target() -> Option<Target> {
+    let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    if let Some(url) = var("VELD_STAGING_URL") {
+        let need = |name| var(name).unwrap_or_else(|| panic!("VELD_STAGING_URL needs {name}"));
+        return Some(Target {
+            base: url.trim_end_matches('/').to_string(),
+            token: need("VELD_STAGING_TOKEN"),
+            org: need("VELD_STAGING_ORG"),
+            _stack: None,
+        });
+    }
+    let stack = start_stack()?;
+    Some(Target {
+        base: stack.base.clone(),
+        token: stack.token.clone(),
+        org: "acme".to_string(),
+        _stack: Some(stack),
+    })
+}
+
+/// A published version, withdrawn at the end also when the test fails: nobody resolves to it later.
+struct Published {
+    url: String,
+    token: String,
+}
+
+impl Drop for Published {
+    fn drop(&mut self) {
+        let done = ureq::post(&format!("{}/yank", self.url))
+            .set("Authorization", &format!("Bearer {}", self.token))
+            .set("Content-Type", "application/json")
+            .send_bytes(br#"{"reason":"integration test"}"#);
+        if let Err(e) = done {
+            eprintln!("could not yank {}: {e}", self.url);
+        }
+    }
+}
+
+/// Two packages, one of which depends on the other, and what `veld impact` says before the first
+/// one changes. It creates nothing else, so it can run against a registry that others use.
+#[test]
+fn publishing_depending_and_impact_against_the_real_registry() {
+    let Some(target) = target() else {
+        return;
+    };
+    let (base, org) = (&target.base, &target.org);
+    let work = tempdir().unwrap();
+    let home = work.path().join("home");
+    let (money, billing) = (work.path().join("money"), work.path().join("billing"));
+    let veld_in = |dir: &Path| {
+        let mut cmd = veld(dir);
+        cmd.env("VELD_HOME", &home).env_remove("VELD_REGISTRY");
+        cmd
+    };
+    // A version is published once, so each run has its own.
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let version = format!("1.0.{seconds}");
+    let config = |name: &str| {
+        format!(
+            "[library]\nname = \"{name}\"\ncontracts = \"{name}\"\npackage = \"@{org}/veldit_{name}\"\nversion = \"{version}\"\ndescription = \"Written by the integration test of Veld\"\n\n[registry]\nurl = \"{base}\"\n"
+        )
+    };
+    let publish = |dir: &Path, name: &str| {
+        veld_in(dir)
+            .arg("publish")
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(format!(
+                "published @{org}/veldit_{name}@{version}"
+            )));
+        Published {
+            url: format!("{base}/api/v1/packages/{org}/veldit_{name}/{version}"),
+            token: target.token.clone(),
+        }
+    };
+
+    write(&money, "veld.toml", &config("money"));
+    write(&money, "money/money.veld", MONEY);
+    veld_in(&money)
+        .args(["login", "--registry", base])
+        .write_stdin(format!("{}\n", target.token))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(&target.token).not());
+    let _money = publish(&money, "money");
+
+    write(&billing, "veld.toml", &config("billing"));
+    let invoices = BILLING_INVOICES.replace("@acme/money", &format!("@{org}/veldit_money"));
+    write(&billing, "billing/invoices.veld", &invoices);
+    let wanted = format!("@{org}/veldit_money@^{version}");
+    veld_in(&billing)
+        .args(["add", &wanted])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(format!(
+            "@{org}/veldit_money@{version}"
+        )));
+    veld_in(&billing).arg("check").assert().success();
+    let _billing = publish(&billing, "billing");
+
+    // The first package loses a field: the registry says who depends on it.
+    git(&money, &["init", "-q"]);
+    git(&money, &["add", "-A"]);
+    git(&money, &["commit", "-q", "-m", "published"]);
+    write(
+        &money,
+        "money/money.veld",
+        &MONEY.replace("  currency: string\n", ""),
+    );
+    let out = veld_in(&money)
+        .args(["impact", "--against", "HEAD", "--format", "json"])
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["result"]["breaking"], true, "{doc:#}");
+    assert_eq!(
+        doc["result"]["registry"],
+        json!({
+            "consulted": true,
+            "asked": [format!("@{org}/veldit_money")],
+            "reason": null,
+            "dependents": [{
+                "on": format!("@{org}/veldit_money"),
+                "package": format!("@{org}/veldit_billing"),
+                "version": version,
+                "range": format!("^{version}"),
+            }],
+        }),
+        "{doc:#}"
+    );
+}
+
+/// Runs `git` as a user of the test's own.
+fn git(dir: &Path, args: &[&str]) {
+    let mut cmd = Command::new("git");
+    cmd.args(["-c", "user.name=veld", "-c", "user.email=veld@example.com"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(dir);
+    run_ok(&mut cmd, "git");
 }
