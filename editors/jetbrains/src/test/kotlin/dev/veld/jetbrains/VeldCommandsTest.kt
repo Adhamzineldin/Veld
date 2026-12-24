@@ -7,6 +7,7 @@ import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.execution.ui.RunContentManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Key
+import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.testFramework.replaceService
 import org.junit.Test
@@ -70,6 +71,23 @@ class VeldCommandsTest : VeldProjectTestCase() {
         assertEquals(edited, generated.readText())
     }
 
+    @Test
+    fun `the stop button ends a command with the processes it started`() {
+        // One that does not listen to Ctrl+C.
+        val wait = if (SystemInfo.isWindows) "ping -n 120 127.0.0.1" else "trap '' INT && sleep 120"
+        File(root, "veld.toml").appendText("\n[hooks]\npost-generate = \"echo waiting && $wait\"\n")
+        open("shop.veld")
+        for (command in listOf(VeldCommands.GENERATE, VeldCommands.WATCH)) {
+            val run = start(command)
+            waitUntil("${command.title} did not start: ${run.text}") { "waiting" in run.text }
+            val processes = run.processes()
+            assertTrue("the hook does not run: ${run.text}", processes.size > 1)
+            run.handler.destroyProcess()
+            waitUntil("${command.title} did not stop") { run.handler.isProcessTerminated }
+            waitUntil("${command.title} left a process") { processes.none { it.isAlive } }
+        }
+    }
+
     private fun start(command: VeldCommand): Run {
         val before = shown.size
         fixture.performEditorAction(command.actionId)
@@ -98,6 +116,11 @@ class VeldCommandsTest : VeldProjectTestCase() {
 
         override fun onTextAvailable(event: ProcessEvent, outputType: Key<*>) {
             output.append(event.text)
+        }
+
+        fun processes(): List<ProcessHandle> {
+            val process = handler.process.toHandle()
+            return listOf(process) + process.descendants().toList()
         }
 
         fun expect(exitCode: Int, part: String) {

@@ -3,7 +3,7 @@ package dev.veld.jetbrains
 import com.intellij.execution.ExecutionException
 import com.intellij.execution.RunContentExecutor
 import com.intellij.execution.configurations.GeneralCommandLine
-import com.intellij.execution.process.KillableProcessHandler
+import com.intellij.execution.process.OSProcessHandler
 import com.intellij.execution.process.ProcessEvent
 import com.intellij.execution.process.ProcessListener
 import com.intellij.ide.SaveAndSyncHandler
@@ -34,7 +34,9 @@ object VeldRunner {
         val workDir = VeldProjectDir.find(context?.let { File(it.path) }, project.basePath?.let { File(it) })
         val command = commandLine(exe, args, workDir)
         try {
-            val handler = KillableProcessHandler(command)
+            // Stop ends the whole process tree at once. A `KillableProcessHandler` only asks
+            // (Ctrl+C), and the console never ends when a hook, or Windows, does not pass that on.
+            val handler = OSProcessHandler(command)
             handler.addProcessListener(ShowWrittenFiles)
             RunContentExecutor(project, handler)
                 .withTitle("Veld: $title")
