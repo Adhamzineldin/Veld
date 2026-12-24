@@ -155,29 +155,36 @@ impl Projects {
         changed
     }
 
-    /// Tells each analysis which of its files another project has as well. One whose config has a
-    /// mistake cannot read its files, but they are still its files.
+    /// Tells each analysis which of its files another project has as well, or may have because its
+    /// config has a mistake.
     fn mark_shared(&mut self) {
-        let analysed = || self.projects.iter().filter_map(|p| p.analysis.as_ref());
-        let is_broken = |p: &&Project| p.analysis.as_ref().is_some_and(Analysis::has_broken_config);
-        let broken = self.projects.iter().filter(is_broken);
-        let unread: Vec<&String> = broken.flat_map(Project::reads).collect();
         let mut seen = BTreeSet::new();
         let mut shared = BTreeSet::new();
-        for key in analysed().flat_map(Analysis::file_keys) {
-            if !seen.insert(key) || unread.iter().any(|dir| is_within(key, dir)) {
-                shared.insert(key.clone());
+        // A broken project cannot say which of the open files are its own.
+        let healthy = self.projects.iter().filter(|p| !p.is_broken());
+        for a in healthy.filter_map(|p| p.analysis.as_ref()) {
+            for key in a.file_keys() {
+                if !seen.insert(key) {
+                    shared.insert(key.clone());
+                }
             }
         }
-        // Such a project may also read what is beside the others. What is in the directory of one
-        // is its own: a broken config anywhere in a large window must not stop every rename.
-        let is_guess = |p: &Project| p.place.as_ref().is_some_and(|p| p.is_guess);
-        let guessed = self.projects.iter().any(is_guess);
+        let places = self.projects.iter().filter_map(|p| p.place.as_ref());
+        let broken: Vec<Place> = places.filter(|p| p.is_broken).cloned().collect();
         for p in &mut self.projects {
             let own = p.place.as_ref().filter(|p| !p.reads.is_empty());
+            // A guess may read whatever is beside the others. What is in the directory of one is
+            // its own: a broken config anywhere in a large window must not stop every rename.
+            let is_beside = |file: &str| !own.is_some_and(|p| is_within(file, &p.key));
+            let may_read = |p: &&Place, file: &str| {
+                p.reads.iter().any(|dir| is_within(file, dir)) || (p.is_guess && is_beside(file))
+            };
             if let Some(a) = &mut p.analysis {
                 a.mark_shared(&shared);
-                a.mark_unsure(|file| guessed && !own.is_some_and(|p| is_within(file, &p.key)));
+                a.mark_unsure(|file| {
+                    let config = broken.iter().find(|p| may_read(p, file));
+                    config.map(Place::config_name)
+                });
             }
         }
     }
@@ -283,16 +290,19 @@ impl Projects {
         reading
     }
 
-    /// The projects with a directory that holds the file `key`, the innermost directory first.
+    /// The projects with a directory that holds the file `key`, the innermost directory first. Of
+    /// two that read the same one, the one without a mistake can answer for it.
     fn around(&self, key: &str, dirs: impl Fn(&Place) -> &[String]) -> Vec<usize> {
         let depth = |p: &Project| {
             let around = dirs(p.place.as_ref()?).iter();
             around.filter(|d| is_within(key, d)).map(String::len).max()
         };
         let projects = self.projects.iter().enumerate();
-        let mut found: Vec<_> = projects.filter_map(|(i, p)| Some((depth(p)?, i))).collect();
-        found.sort_by_key(|(depth, i)| (Reverse(*depth), *i));
-        found.into_iter().map(|(_, i)| i).collect()
+        let mut found: Vec<_> = projects
+            .filter_map(|(i, p)| Some((Reverse(depth(p)?), p.is_broken(), i)))
+            .collect();
+        found.sort_unstable();
+        found.into_iter().map(|(_, _, i)| i).collect()
     }
 
     /// Finds the projects and gives each open file to its own.
@@ -400,9 +410,8 @@ impl Projects {
 }
 
 impl Project {
-    /// The keys of the directories it reads.
-    fn reads(&self) -> &[String] {
-        self.place.as_ref().map_or(&[], |p| &p.reads)
+    fn is_broken(&self) -> bool {
+        self.place.as_ref().is_some_and(|p| p.is_broken)
     }
 }
 
@@ -671,11 +680,60 @@ mod tests {
         p.open(&tmp.path().join("two/app/veld.toml"), 1, mistake);
         p.open(&shared, 1, MONEY.to_owned());
         p.refresh();
-        let refused = RenameError::Shared {
-            name: "Money".into(),
-            file: "coins.veld".into(),
-        };
+        let refused = RenameError::Unchecked("the mistake shown in `two/veld.toml`".into());
         assert_eq!(rename_money(&p, &shared), Err(refused));
+        // Until then it answers for the shared files, also when it is found after the other one.
+        with_shared_library(tmp.path(), "three");
+        p.open(
+            &tmp.path().join("one/app/veld.toml"),
+            1,
+            "[servic]\n".into(),
+        );
+        p.disk_changed(&[tmp.path().join("three/veld.toml")]);
+        p.refresh();
+        let at = Position::new(0, 7);
+        let found = p.references(&shared, at, false).unwrap();
+        assert_eq!(
+            uses(&found),
+            [
+                "app/a.veld:1",
+                "app/a.veld:3",
+                "shared/coins.veld:1",
+                "shared/coins.veld:3"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_project_that_a_broken_config_mentions_still_answers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = "[workspace]\nname = \"w\"\nmembers = [\"app\"]\nexclude = [\"tools\"]\n";
+        let server = "[server]\nemitter = \"node\"\nout = \"../gen\"\napp = \"../tools\"\n";
+        let app = format!("{LIBRARY}{server}");
+        let user = "use money.{Money}\nmodel U {\n  m: Money\n}\n";
+        write(
+            tmp.path(),
+            &[
+                ("repo/veld.toml", root),
+                ("repo/app/veld.toml", &app),
+                ("repo/tools/veld.toml", LIBRARY),
+                ("repo/tools/money.veld", MONEY),
+                ("repo/tools/u.veld", user),
+            ],
+        );
+        let mut p = Projects::new(vec![tmp.path().join("repo")]);
+        let config = tmp.path().join("repo/app/veld.toml");
+        p.open(&config, 1, app.replace("name", "nam"));
+        p.refresh();
+        let money = tmp.path().join("repo/tools/money.veld");
+        let found = p.references(&money, Position::new(0, 7), false);
+        assert_eq!(uses(&found.unwrap()), ["tools/u.veld:1", "tools/u.veld:3"]);
+        // Whether the text means it as contracts is not known.
+        let refused = RenameError::Unchecked("the mistake shown in `repo/veld.toml`".into());
+        assert_eq!(rename_money(&p, &money), Err(refused));
+        p.open(&config, 2, app);
+        p.refresh();
+        assert_eq!(rename_money(&p, &money), Ok(3));
     }
 
     #[test]
@@ -722,8 +780,9 @@ mod tests {
         let two = tmp.path().join("two/veld.toml");
         p.refresh();
         let shared = tmp.path().join("shared/money.veld");
-        let mistake = "the mistake in the `veld.toml` of another project";
-        let unchecked = Err(RenameError::Unchecked(mistake.into()));
+        let unchecked = Err(RenameError::Unchecked(
+            "the mistake shown in `two/veld.toml`".into(),
+        ));
         assert_eq!(rename_money(&p, &shared), unchecked);
         // What is in its own directory is.
         assert_eq!(rename_money(&p, &tmp.path().join("one/app/b.veld")), Ok(1));

@@ -22,14 +22,16 @@ const MAX_DEPTH: usize = 6;
 pub(crate) type Read<'a> = &'a dyn Fn(&Path) -> Option<String>;
 
 /// The directory of a project or of loose files.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Place {
     pub root: PathBuf,
     /// The key of `root`.
     pub key: String,
     /// The keys of the directories it reads contracts and catalogs from. None for loose files.
     pub reads: Vec<String>,
-    /// Its config has a mistake, so it may read more than `reads`.
+    /// Its config has a mistake, so `reads` is what it may read.
+    pub is_broken: bool,
+    /// It is broken and never worked in this window, so it may read more than `reads`.
     pub is_guess: bool,
 }
 
@@ -39,6 +41,7 @@ impl Place {
             key: dir_key(&root),
             reads: reads.into_iter().map(|dir| dir_key(&dir)).collect(),
             root,
+            is_broken: false,
             is_guess: false,
         }
     }
@@ -58,6 +61,7 @@ impl Place {
         let unlisted = config::load_with(&around.join(CONFIG_FILE), read).is_ok();
         let root = if unlisted { dir.to_path_buf() } else { around };
         Self {
+            is_broken: true,
             is_guess: true,
             ..Self::new(root, directories_named(path, read))
         }
@@ -66,8 +70,15 @@ impl Place {
     /// Adds what another `veld.toml` of the same project reads. They differ only when the project
     /// has a mistake, because then each file speaks for itself.
     pub fn join(&mut self, other: Self) {
+        self.is_broken |= other.is_broken;
         self.is_guess |= other.is_guess;
         self.add(&other.reads);
+    }
+
+    /// Its `veld.toml` for a message, with the directory it is in: a window may have several.
+    pub fn config_name(&self) -> String {
+        let dir = self.root.file_name().unwrap_or_default();
+        format!("{}/{CONFIG_FILE}", dir.to_string_lossy())
     }
 
     /// Adds directories, by their keys.

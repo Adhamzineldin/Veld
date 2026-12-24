@@ -144,8 +144,9 @@ pub struct Analysis {
     by_key: BTreeMap<String, Vec<FileId>>,
     /// The files that another package, or another project of the window, has as well.
     shared: BTreeSet<FileId>,
-    /// The files that a project of the window may have as well, whose config has a mistake.
-    unsure: BTreeSet<FileId>,
+    /// The files that a project of the window may have as well, whose config has a mistake, and
+    /// that config.
+    unsure: BTreeMap<FileId, String>,
     pub sigs: Sigs,
     /// True when `sigs` come from an earlier, successful compilation.
     pub sigs_stale: bool,
@@ -252,15 +253,19 @@ impl Analysis {
         self.shared = shared.flat_map(|(_, ids)| ids).copied().collect();
     }
 
-    /// Keeps which of the files, by their keys, another project may have, if that is not known.
-    pub fn mark_unsure(&mut self, may_have: impl Fn(&str) -> bool) {
-        let files = self.by_key.iter().filter(|(key, _)| may_have(key));
-        self.unsure = files.flat_map(|(_, ids)| ids).copied().collect();
+    /// Keeps for each file, by its key, the config with a mistake whose project may read it.
+    pub fn mark_unsure(&mut self, config_of: impl Fn(&str) -> Option<String>) {
+        let files = self.by_key.iter();
+        let unsure = files.filter_map(|(key, ids)| Some((config_of(key)?, ids)));
+        self.unsure = unsure
+            .flat_map(|(config, ids)| ids.iter().map(move |id| (*id, config.clone())))
+            .collect();
     }
 
+    /// The config that has to be mended before it is known who reads this file.
     #[must_use]
-    pub fn is_unsure(&self, id: FileId) -> bool {
-        self.unsure.contains(&id)
+    pub fn unsure(&self, id: FileId) -> Option<&str> {
+        self.unsure.get(&id).map(String::as_str)
     }
 
     /// The copies of a file that is in several packages or projects. None of any other file.
@@ -360,7 +365,7 @@ impl Workspace {
             files,
             by_key,
             shared: BTreeSet::new(),
-            unsure: BTreeSet::new(),
+            unsure: BTreeMap::new(),
             sigs,
             sigs_stale: stale,
             config_path,
