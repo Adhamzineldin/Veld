@@ -3,7 +3,9 @@
 This file is the state of the work, so that it can continue after an interruption. It is updated and
 committed after every task. Git is the authority on commits; a result here names how it was obtained.
 
-- Branch: `magdy/ide-v2-finish`, based on `master` at `f6cd23a1`. Local only: nothing is pushed.
+- Branch: `magdy/ide-v2-finish`, based on `master` at `f6cd23a1`. The state `182c7fda` was pushed to
+  `origin` on 2026-12-24 at 12:16 from this computer. What came later is local. No pull request is
+  open and CI has not run for the branch.
 - Rules: no push, no pull request, no publishing, no change of the original checkout, no `--force`,
   no snapshot accepted without a human.
 
@@ -21,19 +23,16 @@ committed after every task. Git is the authority on commits; a result here names
 | 7 Projects, symbols, protocol | done | `7f77b7dc` |
 | 8 Lockfile and CI | done | `9169f6ca` `69b9d7ee` |
 | 9 Release packages | done | `3157bdad` |
-| 10 Clean install, demo, docs | in progress | `29426b44` `5aac5c08` `41432092` `0016806a` |
-| 11 Integration and review | pending: needs a push and the team | |
+| 10 Clean install, demo, docs | done | `29426b44` `5aac5c08` `41432092` `0016806a` `29c259a3`, the audit fixes below |
+| 11 Integration and review | prepared: texts and a clean trial merge; the rest needs the team | [pull requests](magdy-ide-pull-requests.md) |
 
 ## Now
 
-- [x] Run the Java, Rust, CLI and xtask suites again in a path without spaces, with the network on
-- [x] Install the npm package for real, from a local mirror, and start the server through it
-- [x] Test the language features inside IntelliJ, not only in VS Code (`29c259a3`)
-- [x] Final audit of the whole branch by a second reader, and its fixes (list below)
-- [ ] A second reader for the fixes of the audit (`34b02b2f..a487a596`)
-- [ ] Rebuild the candidate at the final commit; install both packages in real editors
-- [ ] Release smoke report and notes for the documentation owner
-- [ ] Pull request summaries and the final engineering report
+Nothing is left that can be done on this computer without the team. The next steps:
+
+- [ ] Push the commits after `182c7fda`, and open the pull requests
+- [ ] CI on Linux and macOS, and a dry run of `release.yml`
+- [ ] Reviews, merge, release, and an installation of the published packages
 
 ## Findings of the final audit
 
@@ -58,25 +57,36 @@ Found while fixing them, and fixed too:
 - JetBrains: a changed path turned the server off for good when no Veld file had been opened in the
   window yet (`91d5a96a`).
 
-A second look at the fixes (`34b02b2f..a487a596`) was stopped before it reported. Their own tests
-pass, but nobody else has read them yet.
+## Findings of the second reading
+
+The same reader looked at the fixes above (`34b02b2f..182c7fda`), then at the fixes of these findings.
+The twelve fixes hold for the cases they were made for. What was left:
+
+| # | Finding | State |
+|---|---|---|
+| 13 | While a `veld.toml` has a mistake, contracts outside its directory go to another project, and a rename breaks the first | fixed in `ffbc61bc`, and for a mistake in the line itself in `2bb35307` |
+| 14 | Two packages of one workspace that read one directory: a rename changes one of them | fixed in `ffbc61bc` |
+| 15 | VS Code: a file that is no program blocks every command until the window is reloaded | fixed in `e5bfa236` |
+| 16 | The problems of the last project stay when it leaves the window | fixed in `ffbc61bc` |
+| 17 | An error in any file turns the example check of a rename off without a word | fixed in `412c2abd` and `bb2e9d74` |
+| 18 | A change takes 735 ms to be reported in a workspace of 120 packages with 1200 files | fixed in `ffbc61bc`: 145 ms (debug build) |
+| 19 | References in a shared directory list the uses of one project | fixed in `ffbc61bc`, for names of modules in `2bb35307` |
+| 20 | A `veld.path` that is not a text is taken for an empty one | fixed in `e5bfa236` |
+| 21 | A folder whose URI ends with a slash is searched although a project reads it | fixed in `2bb35307` |
+| 22 | While one `veld.toml` has a mistake, a healthy project that it only mentions gets no hover and no definition | fixed in `d97a16fb` |
+| 23 | A workspace that was broken from the start: the default contracts of its members are not known to be its own | fixed in `d97a16fb` |
+| 24 | Four tests pass without the code they are about | fixed in `412c2abd` and `e5bfa236` |
+
+The reader saw each of these fixes except `d97a16fb`. That one was tested with the reader's own
+scripts, and nobody else has read it.
+
+Accepted: a `veld.toml` that is broken since the window was opened, whose text does not name its
+contracts at all, while they lie inside another project. A rename there is offered. Refusing it would
+stop every rename in a window with one broken `veld.toml` anywhere, such as a test fixture.
 
 ## Results
 
-| Check | Where | Result |
-|---|---|---|
-| Java generator | no space in the path | 372 passed, 0 failed |
-| Command line and `xtask` | no space in the path | 438 passed, 0 failed |
-| Rust generator | no space in the path | 283 passed, 1 failed: the broker test needs `cmake`, which is not installed here. With it: passed |
-| Broker adapters against live Kafka and RabbitMQ | | not run: no broker here. They compile against the real clients |
-| `--prove` (5 tests) | | skipped: no SMT solver here; CI installs Z3 on Linux |
-| Tests against a running registry (3) | | not run, as in CI on Windows |
-| JetBrains plugin | IntelliJ 2024.3.5 and 2026.1 | 26 of 26 in each, none skipped (at `a487a596`) |
-| VS Code extension | unit | 34 of 34 (at `a487a596`) |
-| VS Code extension, from source | 1.85.0 and 1.151.1 | 7 of 7 in each (at `a487a596`) |
-| Language server and the crates it uses | this folder | all pass; clippy, format and `codegen --check` are clean (at `a487a596`) |
-| VS Code package, installed | 1.85.0 and 1.151.1 | 7 of 7 in each (candidate of `0016806a`) |
-| npm package, installed from a mirror | path with a space and an accent | server starts through npm's `veld.cmd`, ends, no process left |
+@@RESULTS@@
 
 ## Interruption of 2026-12-24
 
