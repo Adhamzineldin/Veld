@@ -5,7 +5,7 @@ and demo) and for whoever releases. The state of the work is in [magdy-ide-track
 
 ## The candidate
 
-Built from `d97a16fb`, the last commit that changes code, with `distribution/package.sh`. The files are
+Built from `eacba014`, the last commit that changes code, with `distribution/package.sh`. The files are
 in `dist/` of the worktree on the computer it was built on. Git ignores that folder.
 
 | File | SHA-256 |
@@ -128,7 +128,7 @@ The texts, the order and what to look at are in [magdy-ide-pull-requests.md](mag
 
 ## What only the team can do
 
-- Push the last commits and open the requests; let CI run on Linux and macOS.
+- Push the branch and open the requests; let CI run on Linux and macOS.
 - Review, merge, tag, and publish to the marketplaces ([VS Code](../../editors/vscode/PUBLISHING.md),
   [JetBrains](../../editors/jetbrains/PUBLISHING.md)) with the accounts of the project.
 - Install the published packages once more on a clean computer.

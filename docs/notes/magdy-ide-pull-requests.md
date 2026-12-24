@@ -3,18 +3,18 @@
 Texts for the pull requests of `magdy/ide-v2-finish`, and what each reviewer should look at. No
 request is open yet. The commits are in this order on one branch, so there are two ways:
 
-- **One request** with the text of "All of it". The commits are small and can be read one by one.
+- **One request** with the text of "All of it". The commits can be read one by one.
 - **A stack of six.** Each branch ends at the last commit of its row and has the one before as its
   base. The requests are merged from the first to the last.
 
 | # | Last commit | Size | Reviewer |
 |---|---|---|---|
-| 1 | `2a009392` | 17 files, +2043 −166 | Adham |
-| 2 | `24aac06e` | 27 files, +1693 −317 | Adham |
-| 3 | `7f77b7dc` | 17 files, +1689 −100 | Adham, Mohamed |
-| 4 | `3157bdad` | 10 files, +2566 −275 (most of it is `package-lock.json`) | Adham |
-| 5 | `fd80e16c` | 15 files, +758 −439 | Shahd |
-| 6 | the end of the branch | 35 files, +1862 −269 | Adham |
+| 1 | `7464fa88` | 17 files, +2043 −166 | Adham |
+| 2 | `b9db2711` | 27 files, +1693 −317 | Adham |
+| 3 | `22263e5b` | 17 files, +1689 −100 | Adham, Mohamed |
+| 4 | `2904248d` | 10 files, +2566 −275 (most of it is `package-lock.json`) | Adham |
+| 5 | `eac0d40c` | 15 files, +758 −439 | Shahd |
+| 6 | the end of the branch | 37 files, about +2200 −300 with these documents | Adham |
 
 `master` is 15 commits ahead of the base (`bbe3e0ea`, 2026-12-24). A trial merge has no conflict; the
 only file that both sides change is `.github/workflows/ci.yml`. The tracker has the test run of the
