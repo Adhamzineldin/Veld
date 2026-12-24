@@ -29,6 +29,10 @@
     <lang.syntaxHighlighterFactory
         language="Veld"
         implementationClass="org.jetbrains.plugins.textmate.language.syntax.highlighting.TextMateSyntaxHighlighterFactory"/>
+    <!-- Keeps the scopes of the grammar. Without it the editor shows contracts without a colour. -->
+    <editorHighlighterProvider
+        filetype="Veld"
+        implementationClass="org.jetbrains.plugins.textmate.language.syntax.highlighting.TextMateEditorHighlighterProvider"/>
     <textmate.bundleProvider implementation="dev.veld.jetbrains.VeldTextMateBundleProvider"/>
     <applicationService serviceImplementation="dev.veld.jetbrains.VeldSettings"/>
     <applicationConfigurable parentId="tools"
