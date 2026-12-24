@@ -1,0 +1,364 @@
+//! The names that a project may use while nothing says which contracts it reads.
+//!
+//! Its `veld.toml` has a mistake and had one since the window was opened. Its contracts may be
+//! inside another project, and a rename there would leave the uses behind that the broken one has.
+//! Refusing every rename while some config of a window is broken would be safe and useless.
+//!
+//! How one contract can need another is a long list: imports, steps of sagas, the fields of what a
+//! step answers, examples, the principal, translations. Every one of them spells the name, though,
+//! and so does everything that a new name can collide with. So this does not look for the lost
+//! directory. It keeps the texts that the project may have: a rename from a word that is in none
+//! of them to another one that is in none of them leaves nothing behind.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::Value;
+use veld_compiler::FileId;
+use veld_compiler::syntax::{ast, parser};
+
+use crate::places::{Certainty, Place, is_config, is_within};
+use crate::uri::{dir_key, path_key};
+use crate::workspace::is_searched;
+
+/// The snapshot that `veld generate` writes beside the root `veld.toml` (`spec/config.md`). When two
+/// directories are lost, one contract may be in one healthy project and what it uses in another.
+/// Only the snapshot tells that then.
+const SNAPSHOT: &str = "veld.lock.ir.json";
+
+/// How many directories and texts are read.
+const MAX_READ: usize = 20_000;
+
+/// A project of which it is not known what it needs.
+#[derive(Debug)]
+struct Unsure {
+    /// The key of its directory.
+    key: String,
+    config: String,
+    /// How many of its configs do not say what they read.
+    lost: usize,
+    /// Whether it may need something. One that its workspace does not list needs nothing while its
+    /// contracts have no error.
+    is_asking: bool,
+}
+
+impl Unsure {
+    /// Whether it may read the loose contract `loose` and also `other`, which another project has.
+    /// When one directory is lost, it has to be around both. One that is around the config as well
+    /// does not count, because it would make every contract of a window its own.
+    fn may_read_both(&self, loose: &str, other: &str) -> bool {
+        let both = directory_of_both(loose, other);
+        match self.lost {
+            0 => false,
+            1 => !both.is_empty() && !is_within(&self.key, both),
+            _ => true,
+        }
+    }
+}
+
+/// The innermost directory around both files, by their keys. Empty when there is none.
+fn directory_of_both<'a>(one: &'a str, other: &str) -> &'a str {
+    let ends = one.match_indices('/').map(|(i, _)| i);
+    let mut around = ends.filter_map(|i| one.get(..i));
+    let mut found = "";
+    while let Some(dir) = around.next().filter(|dir| is_within(other, dir)) {
+        found = dir;
+    }
+    found
+}
+
+/// A contract, a message catalog or a snapshot.
+#[derive(Debug)]
+struct Text {
+    /// The key of its path.
+    key: String,
+    /// The position of the project that may have it. `None` when no project is known to have it.
+    of: Option<usize>,
+    text: String,
+}
+
+impl Text {
+    fn has(&self, name: &str) -> bool {
+        let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        self.text.match_indices(name).any(|(at, _)| {
+            let (before, rest) = self.text.split_at(at);
+            let after = rest.strip_prefix(name).unwrap_or_default();
+            !before.ends_with(is_part) && !after.starts_with(is_part)
+        })
+    }
+
+    /// Whether it may import `name` from the contract with the key `file`. Anything but a contract
+    /// without a mistake may.
+    fn may_import(&self, name: &str, file: &str) -> bool {
+        let parsed = parser::parse(&self.text, FileId(0));
+        if !self.key.ends_with(".veld") || !parsed.diagnostics.is_empty() {
+            return true;
+        }
+        let is_from_there = |u: &ast::Use| {
+            let module = format!("/{}.veld", u.module_path().replace('.', "/"));
+            file.ends_with(&path_key(Path::new(&module)))
+        };
+        let mut uses = parsed.file.uses.iter().filter(|u| is_from_there(u));
+        uses.any(|u| u.imports.iter().any(|i| i.name.name == name))
+    }
+}
+
+/// The texts on the disk.
+#[derive(Debug, Default)]
+pub(crate) struct Saved {
+    texts: Vec<Text>,
+    /// There are more texts than are read, so every name may be in one.
+    is_cut: bool,
+}
+
+/// The texts that a project may have which does not know what it needs.
+#[derive(Debug, Default)]
+pub(crate) struct Mentions {
+    projects: Vec<Unsure>,
+    saved: Arc<Saved>,
+    open: Vec<Text>,
+}
+
+impl Mentions {
+    /// The projects of a window with a mistake. `has_errors` tells of a place whether there is an
+    /// error in its contracts.
+    pub fn new<'a>(
+        places: impl Iterator<Item = &'a Place>,
+        has_errors: impl Fn(&Place) -> bool,
+    ) -> Self {
+        let unsure = places.filter(|p| p.certainty >= Certainty::Unlisted);
+        let projects = unsure.map(|p| Unsure {
+            key: p.key.clone(),
+            config: p.config_name(),
+            lost: p.lost,
+            is_asking: p.certainty == Certainty::Guessed || has_errors(p),
+        });
+        Self {
+            projects: projects.collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Adds the texts on the disk, and the open ones, which count instead of the saved ones.
+    pub fn with<'t>(
+        self,
+        saved: Arc<Saved>,
+        open: impl Iterator<Item = (&'t Path, &'t str)>,
+        mut search: Search<'_>,
+    ) -> Self {
+        if self.projects.is_empty() {
+            return self;
+        }
+        for (path, text) in open {
+            let dir = path.parent().map(dir_key).unwrap_or_default();
+            if search.may_be_lost(&dir) && search.is_text(path, &dir) {
+                search.add(path, text.to_owned());
+            }
+        }
+        Self {
+            saved,
+            open: search.found.texts,
+            ..self
+        }
+    }
+
+    /// The config with a mistake whose project may use a name that is declared in the file with
+    /// the key `file`. `is_imported` when a contract needs an import to use it.
+    pub fn config_of(&self, name: &str, file: &str, is_imported: bool) -> Option<&str> {
+        let asking = || self.projects.iter().filter(|p| p.is_asking);
+        let is_open = |text: &&Text| self.open.iter().any(|open| open.key == text.key);
+        let saved = self.saved.texts.iter().filter(|text| !is_open(text));
+        let texts = saved.chain(&self.open).filter(|text| text.has(name));
+        let mut texts = texts.filter(|text| !is_imported || text.may_import(name, file));
+        let may_use = |text: &Text| match text.of {
+            Some(i) => self.projects.get(i).filter(|p| p.is_asking),
+            None => asking().find(|p| p.may_read_both(&text.key, file)),
+        };
+        let any = || asking().next().filter(|_| self.saved.is_cut);
+        let found = texts.find_map(may_use).or_else(any);
+        found.map(|p| p.config.as_str())
+    }
+}
+
+/// The search for these texts.
+pub(crate) struct Search<'a> {
+    /// The projects, in the same order as in [`Mentions`].
+    unsure: Vec<&'a Place>,
+    /// The keys of the directories that a project is known to read.
+    known: Vec<&'a String>,
+    /// The keys of the directories that were read.
+    seen: BTreeSet<String>,
+    read: usize,
+    found: Saved,
+}
+
+impl<'a> Search<'a> {
+    pub fn new(places: impl Iterator<Item = &'a Place>) -> Self {
+        let places: Vec<_> = places.collect();
+        let known = places.iter().filter(|p| p.certainty < Certainty::Guessed);
+        let known = known.flat_map(|p| p.reads.keys()).collect();
+        let mut unsure = places;
+        unsure.retain(|p| p.certainty >= Certainty::Unlisted);
+        Self {
+            unsure,
+            known,
+            seen: BTreeSet::new(),
+            read: 0,
+            found: Saved::default(),
+        }
+    }
+
+    /// The texts on the disk, in the folders of the window and wherever a project with a mistake
+    /// may read.
+    pub fn on_disk(mut self, folders: &[PathBuf]) -> Saved {
+        for (i, place) in self.unsure.clone().into_iter().enumerate() {
+            let path = place.root.join(SNAPSHOT);
+            let snapshot = (place.lost > 1).then(|| fs::read_to_string(&path).ok());
+            if let Some(ir) = snapshot
+                .flatten()
+                .and_then(|text| serde_json::from_str(&text).ok())
+            {
+                let mut text = String::new();
+                add_values(&ir, &mut text);
+                self.found.texts.push(Text {
+                    key: path_key(&path),
+                    of: Some(i),
+                    text,
+                });
+            }
+            self.directory(&place.root);
+            for dir in place.reads.values() {
+                self.directory(dir);
+            }
+        }
+        if self.unsure.iter().any(|p| p.lost > 0) {
+            folders.iter().for_each(|dir| self.directory(dir));
+        }
+        self.found
+    }
+
+    fn directory(&mut self, dir: &Path) {
+        let key = dir_key(dir);
+        if !self.may_be_lost(&key) || !self.seen.insert(key.clone()) {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        self.read += 1;
+        // A package has every contract below its directory.
+        let is_whole = self.unsure.iter().any(|p| p.may_read(&key));
+        for entry in entries.flatten() {
+            if self.read >= MAX_READ {
+                self.found.is_cut = true;
+                return;
+            }
+            let path = entry.path();
+            // Links are not followed.
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() && (is_whole || is_searched(&entry.file_name())) {
+                self.directory(&path);
+            } else if kind.is_file() && self.is_text(&path, &key) {
+                self.read += 1;
+                // A name has only ASCII letters, so it is also found in a file that is not UTF-8.
+                let text = fs::read(&path).unwrap_or_default();
+                self.add(&path, String::from_utf8_lossy(&text).into_owned());
+            }
+        }
+    }
+
+    fn add(&mut self, path: &Path, text: String) {
+        let key = path_key(path);
+        let of = self.unsure.iter().position(|p| has(p, &key));
+        self.found.texts.push(Text { key, of, text });
+    }
+
+    /// Whether a project with a mistake may have what is in the directory `dir`, or nobody has it.
+    fn may_be_lost(&self, dir: &str) -> bool {
+        self.unsure.iter().any(|p| has(p, dir)) || !self.known.iter().any(|k| is_within(dir, k))
+    }
+
+    /// Whether a file in the directory `dir` is a contract or a message catalog.
+    fn is_text(&self, path: &Path, dir: &str) -> bool {
+        let is = |extension: &str| path.extension().is_some_and(|e| e == extension);
+        let may_be_catalogs =
+            || dir.ends_with("/messages") || self.unsure.iter().any(|p| p.reads.contains_key(dir));
+        is("veld") || (is("toml") && !is_config(path) && may_be_catalogs())
+    }
+}
+
+/// Whether a file or a directory is in a project, or where it may read.
+fn has(place: &Place, key: &str) -> bool {
+    is_within(key, &place.key) || place.may_read(key)
+}
+
+/// Adds the texts in an IR. Its keys are words of the format and not of a contract.
+fn add_values(ir: &Value, out: &mut String) {
+    match ir {
+        Value::String(text) => {
+            out.push_str(text);
+            out.push('\n');
+        }
+        Value::Array(all) => all.iter().for_each(|v| add_values(v, out)),
+        Value::Object(all) => all.values().for_each(|v| add_values(v, out)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_has_a_name_only_as_a_whole_word() {
+        let has = |text: &str, name| {
+            let text = Text {
+                key: String::new(),
+                of: None,
+                text: text.to_owned(),
+            };
+            text.has(name)
+        };
+        for text in ["mk", "x.mk(id)", "\"/{mk}\"", "mkdir mk", "caf\u{e9}mk"] {
+            assert!(has(text, "mk"), "{text}");
+        }
+        for text in ["", "mkdir", "_mk", "mk2 remk"] {
+            assert!(!has(text, "mk"), "{text}");
+        }
+    }
+
+    #[test]
+    fn every_name_may_be_in_the_texts_that_were_not_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        for i in 0..3 {
+            fs::write(tmp.path().join(format!("{i}.veld")), "").unwrap();
+        }
+        let mut guess = Place::new(tmp.path().to_owned(), []);
+        guess.certainty = Certainty::Guessed;
+        // The directory and its three contracts.
+        for (left, is_known) in [(3, true), (4, false)] {
+            let search = Search {
+                read: MAX_READ - left,
+                ..Search::new([&guess].into_iter())
+            };
+            let mentions = Mentions {
+                saved: search.on_disk(&[]).into(),
+                ..Mentions::new([&guess].into_iter(), |_| false)
+            };
+            let config = mentions.config_of("Money", "/w/one/money.veld", false);
+            assert_eq!(config.is_some(), is_known, "{left}");
+        }
+    }
+
+    #[test]
+    fn the_directory_of_two_files_is_the_innermost_one() {
+        let of = directory_of_both;
+        assert_eq!(of("c:/w/a/x.veld", "c:/w/a/b/y.veld"), "c:/w/a");
+        assert_eq!(of("c:/w/ab/x.veld", "c:/w/a/x.veld"), "c:/w");
+        assert_eq!(of("c:/w/x.veld", "d:/w/x.veld"), "");
+    }
+}

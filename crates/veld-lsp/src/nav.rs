@@ -148,6 +148,7 @@ struct Plan<'a> {
     /// The identifier under the cursor.
     cursor: Span,
     name: &'a str,
+    declared_in: FileId,
     /// Every span to edit, in source order.
     edits: Vec<Span>,
 }
@@ -187,10 +188,8 @@ fn plan(a: &Analysis, file: FileId, offset: u32) -> Result<Plan<'_>, RenameError
         });
     }
     // Who shares a file is certain only without a mistake, so that is told first.
-    if let Some(config) = edits.iter().find_map(|s| a.unsure(s.file)) {
-        return Err(RenameError::Unchecked(format!(
-            "the mistake shown in `{config}`"
-        )));
+    if let Some(config) = config_to_mend(a, &target, def, &edits) {
+        return Err(unchecked_for(config));
     }
     // This analysis does not see the uses that the other project has, and a copy of the file in
     // another package would keep its old text when the rename is tried.
@@ -218,8 +217,32 @@ fn plan(a: &Analysis, file: FileId, offset: u32) -> Result<Plan<'_>, RenameError
         target,
         cursor: span,
         name,
+        declared_in: def.file,
         edits,
     })
+}
+
+/// The config with a mistake whose project may read one of the files with `edits`, or may use the
+/// name elsewhere.
+fn config_to_mend<'a>(
+    a: &'a Analysis,
+    target: &Target,
+    def: Span,
+    edits: &[Span],
+) -> Option<&'a str> {
+    let ix = &a.index;
+    let package = |file| ix.file(file).map(|f| &f.package);
+    // A contract that another package uses may be in a project with another declaration of the
+    // name, which is not imported from here.
+    let is_alone = edits.iter().all(|s| package(s.file) == package(def.file));
+    let is_imported = is_alone && matches!(target, Target::Symbol(Symbol::Decl(_)));
+    let reader = edits.iter().find_map(|s| a.unsure(s.file));
+    reader.or_else(|| a.mentioned(text_of(ix, def), def.file, is_imported))
+}
+
+/// The refusal while a project may use the name, but its config does not tell.
+fn unchecked_for(config: &str) -> RenameError {
+    RenameError::Unchecked(format!("the mistake shown in `{config}`"))
 }
 
 /// `file.veld:12`, for a message.
@@ -251,6 +274,9 @@ pub fn rename(
     }
     if rename_guard::binds_by_name(&plan.target, new) {
         return Err(RenameError::BoundParameter(new.to_string()));
+    }
+    if let Some(config) = a.mentioned(new, plan.declared_in, false) {
+        return Err(unchecked_for(config));
     }
     if let Target::Symbol(symbol) = &plan.target {
         check_collision(&a.index, symbol, new)?;

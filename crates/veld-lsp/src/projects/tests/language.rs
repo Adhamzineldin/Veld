@@ -114,3 +114,27 @@ fn a_mistake_takes_no_use_of_a_shared_name_away() {
     p.refresh();
     assert_eq!(all(&p), before);
 }
+
+#[test]
+fn the_packages_of_a_member_without_a_mistake_are_the_ones_that_it_states() {
+    let tmp = tempfile::tempdir().unwrap();
+    // The name of the service that it calls is no directory, although there is one.
+    let app = "[service]\nname = \"app\"\ncontracts = \".\"\nconsumes = [\"iam\"]\n";
+    write(
+        tmp.path(),
+        &[
+            (
+                "w/veld.toml",
+                "[workspace]\nname = \"w\"\nmembers = [\"app\", \"iam\"]\n",
+            ),
+            ("w/app/veld.toml", app),
+            ("w/app/iam/money.veld", MONEY),
+            ("w/app/u.veld", &USER.replace("use ", "use iam.")),
+            ("w/iam/veld.toml", "[service]\nnam = 1\n"),
+        ],
+    );
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    let all = ["app/u.veld:1", "app/u.veld:3", "iam/money.veld:1"];
+    assert_eq!(uses_from(&p, &tmp.path().join("w/app/u.veld")), all);
+}

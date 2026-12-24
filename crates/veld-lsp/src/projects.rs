@@ -15,13 +15,14 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use lsp_types::{Diagnostic, Location, Position, Uri};
 use veld_compiler::FileId;
 use veld_project::config;
 
+use crate::mentions::{Mentions, Saved, Search};
 use crate::places::{self, Certainty, Configs, Directories, Place, is_config, is_within};
-use crate::traces::{self, Contracts};
 use crate::uri::{path_key, uri_to_path};
 use crate::workspace::{Analysis, Workspace};
 use crate::{diag, nav};
@@ -47,10 +48,8 @@ pub struct Projects {
     folders: Vec<PathBuf>,
     documents: BTreeMap<String, Document>,
     projects: Vec<Project>,
-    /// What each folder has of contracts that no project is known to read, wherever they are. Only
-    /// while there is a project that cannot say whether they are its own: they tell what it
-    /// needs. For everything else each of them belongs to the project around it.
-    strays: Vec<Project>,
+    /// The texts on the disk that a project may have of which it is not known what it reads.
+    saved: Arc<Saved>,
     /// Every `veld.toml` that was found, and those of them found only around an open file.
     configs: BTreeSet<String>,
     visited: BTreeSet<String>,
@@ -125,10 +124,11 @@ impl Projects {
 
     /// Files changed on the disk.
     pub fn disk_changed(&mut self, paths: &[PathBuf]) {
-        // The mistake of a config may be a directory that is made or deleted now.
-        let any_broken = self.projects.iter().any(Project::is_broken);
+        // The mistake of a config may be a directory that is made or deleted now, and it is not
+        // known who reads the contracts.
+        let any_broken = self.places_found().any(Place::is_broken);
         self.moved |= any_broken || paths.iter().any(|p| is_config(p));
-        for p in self.projects.iter_mut().chain(&mut self.strays) {
+        for p in &mut self.projects {
             p.dirty = true;
         }
     }
@@ -146,8 +146,10 @@ impl Projects {
         let mut changed = std::mem::take(&mut self.moved);
         if changed {
             self.find_projects();
+            let search = Search::new(self.places_found());
+            self.saved = search.on_disk(&self.folders).into();
         }
-        for p in self.projects.iter_mut().chain(&mut self.strays) {
+        for p in &mut self.projects {
             if !p.dirty && p.analysis.is_some() {
                 continue;
             }
@@ -188,8 +190,8 @@ impl Projects {
         };
         let unsure = self.projects.iter().filter(unsure);
         let unsure = unsure.filter_map(|p| p.place.as_ref());
-        // Each with what it lost, by keys.
-        let broken: Vec<_> = unsure.map(|p| (p.clone(), self.traced(p))).collect();
+        let broken: Vec<Place> = unsure.cloned().collect();
+        let mentions = Arc::new(self.mentions());
         for p in &mut self.projects {
             let own = p.place.as_ref().filter(|p| !p.reads.is_empty());
             // What is in the directory of a project is its own: a broken config anywhere in a
@@ -198,67 +200,35 @@ impl Projects {
             let is_own = |file: &str, guess: &Place| {
                 own.is_some_and(|p| is_within(file, &p.key)) && !is_within(file, &guess.key)
             };
-            let may_read = |(p, lost): &&(Place, Vec<String>), file: &str| {
-                p.may_read(file)
-                    || lost.iter().any(|dir| is_within(file, dir))
-                    || (p.certainty == Certainty::Guessed && !is_own(file, p))
+            let may_read = |p: &&Place, file: &str| {
+                p.may_read(file) || (p.certainty == Certainty::Guessed && !is_own(file, p))
             };
             if let Some(a) = &mut p.analysis {
                 a.mark_shared(&shared);
-                a.mark_unsure(|file| {
-                    let config = broken.iter().find(|p| may_read(p, file));
-                    config.map(|(place, _)| place.config_name())
-                });
+                let config_of = |file: &str| {
+                    let place = broken.iter().find(|p| may_read(p, file));
+                    place.map(Place::config_name)
+                };
+                a.mark_unsure(config_of, mentions.clone());
             }
         }
     }
 
-    /// Where other projects have the contracts that a project needs and does not have, by keys.
-    /// Everywhere, when some of its contracts were not read: what they need is not known.
-    fn traced(&self, place: &Place) -> Vec<String> {
-        let is_guess = place.certainty == Certainty::Guessed;
-        let (mut all, mut sure) = (Contracts::new(), Contracts::new());
-        let (mut mine, mut foreign) = (BTreeSet::new(), BTreeSet::new());
-        let mut has_all = true;
-        for p in self.projects.iter().chain(&self.strays) {
-            let at = p.place.as_ref();
-            let is_it = at.is_some_and(|p| p.key == place.key);
-            // A mistake in a workspace makes its members projects of their own.
-            let is_member = at.is_some_and(|p| is_within(&p.key, &place.key));
-            if is_it || (is_guess && at.is_none_or(|p| p.reads.is_empty())) {
-                has_all &= p.analysis.as_ref().is_some_and(|a| a.has_all);
-            }
-            for (key, file) in p.analysis.iter().flat_map(Analysis::contracts) {
-                // Strays come last: the text of an open one is in the project around it.
-                all.entry(key).or_insert(file);
-                let is_read = at.is_some_and(|p| p.surely_reads(key));
-                if place.surely_reads(key) || (is_member && is_read) {
-                    sure.insert(key, file);
-                }
-                if is_it {
-                    mine.insert(key);
-                } else if is_read && !is_member {
-                    foreign.insert(key);
-                }
-            }
-        }
-        if !has_all {
-            return all.into_keys().map(str::to_owned).collect();
-        }
-        let is_own = |key: &str| mine.contains(key) || place.may_read(key);
-        let part = |is_in: &dyn Fn(&str) -> bool| -> Contracts<'_> {
-            let part = all.iter().filter(|(key, _)| is_in(key));
-            part.map(|(key, file)| (*key, *file)).collect()
+    fn places_found(&self) -> impl Iterator<Item = &Place> {
+        self.projects.iter().filter_map(|p| p.place.as_ref())
+    }
+
+    /// What the projects may use of which it is not known what they need.
+    fn mentions(&self) -> Mentions {
+        let has_errors = |place: &Place| {
+            let is_it = |p: &&Project| p.place.as_ref().is_some_and(|p| p.key == place.key);
+            let project = self.projects.iter().find(is_it);
+            let analysis = project.and_then(|p| p.analysis.as_ref());
+            analysis.is_none_or(Analysis::has_errors)
         };
-        let (own, others) = (part(&is_own), part(&|key| !is_own(key)));
-        let mut found = traces::lost(&place.snapshot, &own, &sure, &others);
-        // The contracts that nobody else is known to read may be its own, and tell the same. What
-        // they have is no proof that nothing is lost, so this is asked apart.
-        if is_guess {
-            let maybe = part(&|key| is_own(key) || !foreign.contains(key));
-            found.extend(traces::lost(&[], &maybe, &sure, &others));
-        }
-        found.into_iter().collect()
+        let open = self.documents.values().map(|d| (&*d.path, &*d.text));
+        let search = Search::new(self.places_found());
+        Mentions::new(self.places_found(), has_errors).with(self.saved.clone(), open, search)
     }
 
     /// The analysis of the project a file belongs to, and the file in it.
@@ -425,19 +395,6 @@ impl Projects {
         if any_outside {
             self.projects.push(Project::new(None, outside));
         }
-        self.strays = self.find_strays();
-    }
-
-    fn find_strays(&self) -> Vec<Project> {
-        let places = || self.projects.iter().filter_map(|p| p.place.as_ref());
-        if !places().any(|p| p.certainty == Certainty::Guessed) {
-            return Vec::new();
-        }
-        let known = places().filter(|p| p.certainty != Certainty::Guessed);
-        let known: Vec<String> = known.flat_map(|p| p.reads.keys()).cloned().collect();
-        let folders = self.folders.iter();
-        let search = folders.map(|f| Workspace::new(Some(f.clone())).without(known.clone()));
-        search.map(|ws| Project::new(None, ws)).collect()
     }
 
     /// Every `veld.toml` above and below the folders and around the open files.
@@ -494,11 +451,6 @@ impl Projects {
             match places.iter_mut().find(|p| p.key == place.key) {
                 Some(known) => known.join(place),
                 None => places.push(place),
-            }
-        }
-        for place in &mut places {
-            if place.certainty == Certainty::Guessed {
-                place.snapshot = traces::snapshot(&place.root);
             }
         }
         let mut folders = self.folders.clone();

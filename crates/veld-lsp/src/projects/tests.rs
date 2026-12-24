@@ -4,6 +4,7 @@ use std::{fs, slice};
 
 mod damage;
 mod language;
+mod names;
 mod sweep;
 
 const LIBRARY: &str = "[service]\nname = \"s\"\ncontracts = \".\"\n";
@@ -372,7 +373,7 @@ fn a_broken_workspace_may_list_the_projects_inside_it() {
             ("w/apps/app/veld.toml", LIBRARY),
             ("w/apps/app/b.veld", user),
             ("beside/veld.toml", LIBRARY),
-            ("beside/money.veld", MONEY),
+            ("beside/coins.veld", &MONEY.replace("Money", "Coins")),
         ],
     );
     let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
@@ -383,7 +384,7 @@ fn a_broken_workspace_may_list_the_projects_inside_it() {
     ));
     assert_eq!(rename_money(&p, &money), unchecked);
     // A project that is not inside it goes on.
-    let beside = tmp.path().join("beside/money.veld");
+    let beside = tmp.path().join("beside/coins.veld");
     assert_eq!(rename_money(&p, &beside), Ok(1));
     let mended = workspace.replace("workspac", "workspace");
     p.open(&tmp.path().join("w/veld.toml"), 1, mended);
@@ -420,7 +421,7 @@ fn unchecked_for_two() -> Result<usize, RenameError> {
 }
 
 #[test]
-fn contracts_that_a_broken_config_lost_are_found_by_their_imports() {
+fn contracts_that_a_broken_config_lost_are_not_renamed_in_where_it_uses_them() {
     let tmp = tempfile::tempdir().unwrap();
     with_library_inside_another(tmp.path());
     write(
@@ -436,9 +437,9 @@ fn contracts_that_a_broken_config_lost_are_found_by_their_imports() {
     p.refresh();
     let money = tmp.path().join("one/money.veld");
     assert_eq!(rename_money(&p, &money), unchecked_for_two());
-    // The whole directory is read, also what nobody imports yet.
+    // It may read this one as well, but nothing there uses the name.
     let alone = tmp.path().join("one/a.veld");
-    assert_eq!(rename_money(&p, &alone), unchecked_for_two());
+    assert_eq!(rename_money(&p, &alone), Ok(1));
     let three = tmp.path().join("three/money.veld");
     assert_eq!(rename_money(&p, &three), Ok(1), "it is not the one");
     // Without the import nothing in `two` needs it.
@@ -453,7 +454,7 @@ fn contracts_that_a_broken_config_lost_are_found_by_their_imports() {
     p.disk_changed(&[copy]);
     p.refresh();
     assert_eq!(rename_money(&p, &money), unchecked_for_two());
-    // It is the one when the library is fine and the mistake is in another file.
+    // And the library may be fine, but not the config of the contract that imports it.
     let fine = "[library]\nname = \"lib\"\n";
     let mistake = LIBRARY.replace("name", "nam");
     let configs = [("lib", fine), ("app", &mistake)];
@@ -465,7 +466,7 @@ fn contracts_that_a_broken_config_lost_are_found_by_their_imports() {
     p.disk_changed(&configs);
     p.refresh();
     assert_eq!(problems(&p), ["two/veld.toml: E0701"]);
-    assert_eq!(rename_money(&p, &money), Ok(1));
+    assert_eq!(rename_money(&p, &money), unchecked_for_two());
 }
 
 #[test]
@@ -491,39 +492,6 @@ fn the_contracts_beside_a_broken_project_tell_as_well() {
     let money = tmp.path().join("one/money.veld");
     assert_eq!(rename_money(&p, &money), unchecked_for_two());
     assert_eq!(problems(&p), ["two/veld.toml: E0700"]);
-}
-
-#[test]
-fn contracts_that_a_broken_config_lost_are_found_by_its_snapshot() {
-    let tmp = tempfile::tempdir().unwrap();
-    with_library_inside_another(tmp.path());
-    // The app does not import from it, so nothing but the snapshot tells.
-    write(
-        tmp.path(),
-        &[("two/app/b.veld", "model B {\n  m: int\n}\n")],
-    );
-    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
-    p.refresh();
-    let snapshot = p.projects.iter().find_map(|p| {
-        let is_two = p.place.as_ref().is_some_and(|p| p.key.ends_with("/two"));
-        let ir = p.analysis.as_ref()?.index.ir.as_ref()?;
-        is_two.then(|| serde_json::to_string(ir).unwrap())
-    });
-    write(
-        tmp.path(),
-        &[
-            ("two/veld.lock.ir.json", &snapshot.unwrap()),
-            ("two/lib/veld.toml", "[library]\nname =\n"),
-        ],
-    );
-    let money = tmp.path().join("one/money.veld");
-    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
-    p.refresh();
-    assert_eq!(rename_money(&p, &money), unchecked_for_two());
-    fs::remove_file(tmp.path().join("two/veld.lock.ir.json")).unwrap();
-    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
-    p.refresh();
-    assert_eq!(rename_money(&p, &money), Ok(1), "it was never generated");
 }
 
 #[test]

@@ -5,16 +5,17 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use lsp_types::Uri;
 use veld_compiler::index::{self, Index};
-use veld_compiler::syntax::ast;
 use veld_compiler::{CompileInput, FileId, PackageInput, SourceFile};
 use veld_ir::PackageKind;
 use veld_project::config::{self, CONFIG_FILE, Project};
 use veld_project::packages::PackagesError;
 use veld_tools::lint::{LintConfig, UnknownRule};
 
+use crate::mentions::Mentions;
 use crate::project_checks;
 use crate::text::LineIndex;
 use crate::uri::{dir_key, path_key, path_to_uri};
@@ -152,11 +153,11 @@ pub struct Analysis {
     /// The files that a project of the window may have as well, whose config has a mistake, and
     /// that config.
     unsure: BTreeMap<FileId, String>,
+    /// What a project of the window may use of which it is not known what it needs.
+    mentions: Arc<Mentions>,
     pub sigs: Sigs,
     /// True when `sigs` come from an earlier, successful compilation.
     pub sigs_stale: bool,
-    /// False when there are more loose files than are read.
-    pub has_all: bool,
     /// The `veld.toml` that was used, if any, and why it could not be loaded.
     pub config_path: Option<PathBuf>,
     pub config_error: Option<String>,
@@ -262,14 +263,6 @@ impl Analysis {
         self.by_key.keys()
     }
 
-    /// The contracts that have a path, by its key.
-    pub(crate) fn contracts(&self) -> impl Iterator<Item = (&str, &ast::File)> {
-        self.by_key.iter().flat_map(|(key, ids)| {
-            let copies = ids.iter().filter_map(|id| self.index.file(*id));
-            copies.map(move |f| (key.as_str(), &f.ast))
-        })
-    }
-
     /// Keeps which of the files are in several packages, or in several projects: `keys`.
     pub fn mark_shared(&mut self, keys: &BTreeSet<String>) {
         let files = self.by_key.iter();
@@ -277,8 +270,14 @@ impl Analysis {
         self.shared = shared.flat_map(|(_, ids)| ids).copied().collect();
     }
 
-    /// Keeps for each file, by its key, the config with a mistake whose project may read it.
-    pub fn mark_unsure(&mut self, config_of: impl Fn(&str) -> Option<String>) {
+    /// Keeps for each file, by its key, the config with a mistake whose project may read it, and
+    /// what such a project may use of the others.
+    pub(crate) fn mark_unsure(
+        &mut self,
+        config_of: impl Fn(&str) -> Option<String>,
+        mentions: Arc<Mentions>,
+    ) {
+        self.mentions = mentions;
         let files = self.by_key.iter();
         let unsure = files.filter_map(|(key, ids)| Some((config_of(key)?, ids)));
         self.unsure = unsure
@@ -290,6 +289,16 @@ impl Analysis {
     #[must_use]
     pub fn unsure(&self, id: FileId) -> Option<&str> {
         self.unsure.get(&id).map(String::as_str)
+    }
+
+    /// The config that has to be mended before it is known who else uses a name that is declared
+    /// in this file, or may be declared with it. `is_imported` when a contract needs an import to
+    /// use it.
+    #[must_use]
+    pub fn mentioned(&self, name: &str, declared_in: FileId, is_imported: bool) -> Option<&str> {
+        let path = self.meta(declared_in)?.path.as_ref()?;
+        let file = path_key(path);
+        self.mentions.config_of(name, &file, is_imported)
     }
 
     /// The copies of a file that is in several packages or projects. None of any other file.
@@ -367,14 +376,13 @@ impl Workspace {
         let before = prev.filter(|_| config_path.is_some());
         let project = loaded.or_else(|| before?.project.clone());
         let mut builder = InputBuilder::default();
-        let mut has_all = true;
         match &project {
             Some(p) => {
                 let unread = self.add_project_files(p, &mut builder);
                 is_loaded &= unread.is_none();
                 config_error = config_error.or(unread);
             }
-            None => has_all = self.add_loose_files(&mut builder),
+            None => self.add_loose_files(&mut builder),
         }
         self.add_open_files(&mut builder);
         let (mut input, paths) = builder.finish(project.as_ref());
@@ -387,10 +395,6 @@ impl Workspace {
         }
         let prefixes = project.as_ref().map(Project::prefixes).unwrap_or_default();
         let consumes = input.consumes.clone();
-        let packages = project.iter().flat_map(|p| &p.packages);
-        let catalogs = packages
-            .filter_map(|p| Some((p.name.clone(), p.messages.as_ref()?.dir.clone())))
-            .collect();
         let index = index::index_prefixed(&input, &prefixes);
         let (sigs, stale) = match &index.ir {
             Some(ir) => (Sigs::from_ir(ir), false),
@@ -403,13 +407,13 @@ impl Workspace {
             by_key,
             shared: BTreeSet::new(),
             unsure: BTreeMap::new(),
+            mentions: Arc::default(),
             sigs,
             sigs_stale: stale,
-            has_all,
             config_path,
             config_error,
             consumes,
-            catalogs,
+            catalogs: project.as_ref().map(catalogs).unwrap_or_default(),
             lint: None,
             project: None,
             input,
@@ -499,12 +503,11 @@ impl Workspace {
     }
 
     /// No usable `veld.toml`: every `.veld` file under the root is loose, and those in the
-    /// directories that it may name. Says whether these are all.
-    fn add_loose_files(&self, b: &mut InputBuilder) -> bool {
+    /// directories that it may name.
+    fn add_loose_files(&self, b: &mut InputBuilder) {
         let mut found = Vec::new();
-        let mut has_all = true;
         for dir in self.likely.iter().chain(&self.root) {
-            has_all &= self.walk(dir, 0, &mut found);
+            self.walk(dir, 0, &mut found);
         }
         let mut seen = BTreeSet::new();
         found.retain(|path| seen.insert(path_key(path)));
@@ -515,7 +518,6 @@ impl Workspace {
             };
             self.add_loose(&path, text, b);
         }
-        has_all
     }
 
     /// Adds the open contracts that are in no package and in no directory that was searched.
@@ -541,35 +543,25 @@ impl Workspace {
         }
     }
 
-    /// Finds the loose files, and says whether there are no more than these. A directory below
-    /// the deepest one is still looked into, to know that.
-    fn walk(&self, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> bool {
-        if self.taken.contains(&dir_key(dir)) {
-            return true;
-        }
-        if out.len() >= MAX_AD_HOC_FILES {
-            return false;
+    fn walk(&self, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        let is_too_far = depth > MAX_AD_HOC_DEPTH || out.len() >= MAX_AD_HOC_FILES;
+        if is_too_far || self.taken.contains(&dir_key(dir)) {
+            return;
         }
         let Ok(entries) = fs::read_dir(dir) else {
-            return true;
+            return;
         };
-        let is_too_deep = depth > MAX_AD_HOC_DEPTH;
-        let mut has_all = true;
         let mut entries: Vec<_> = entries.flatten().collect();
         entries.sort_by_key(fs::DirEntry::file_name);
         for e in entries {
             let path = e.path();
             let Ok(ft) = e.file_type() else { continue };
             if ft.is_dir() && is_searched(&e.file_name()) {
-                has_all &= is_too_deep || self.walk(&path, depth + 1, out);
+                self.walk(&path, depth + 1, out);
             } else if ft.is_file() && path.extension().is_some_and(|x| x == "veld") {
-                if is_too_deep {
-                    return false;
-                }
                 out.push(path);
             }
         }
-        has_all
     }
 }
 
@@ -591,6 +583,14 @@ fn file_table(
         }
     });
     (files.collect(), by_key)
+}
+
+/// The directory of message catalogs of each package that has one.
+fn catalogs(project: &Project) -> BTreeMap<String, PathBuf> {
+    let packages = project.packages.iter();
+    let catalogs =
+        packages.filter_map(|p| Some((p.name.clone(), p.messages.as_ref()?.dir.clone())));
+    catalogs.collect()
 }
 
 /// The registry packages of `[dependencies]` that are installed. They have no path, so the

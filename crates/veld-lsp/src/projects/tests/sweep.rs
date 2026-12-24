@@ -1,18 +1,23 @@
-//! Every mistake in every line of every `veld.toml` of some windows, with a rename of every
-//! declaration: one that is offered must leave no error behind once the config is mended.
+//! Every mistake in every line of every `veld.toml` of some windows, with a rename of every name:
+//! one that is offered must leave no error behind once the config is mended.
 
 use std::collections::BTreeMap;
 use std::thread;
 
 use lsp_types::{DiagnosticSeverity, TextEdit};
+use veld_compiler::syntax::lexer::{Tok, lex};
 
 use super::*;
 
 type Files = BTreeMap<String, String>;
 
-const IAM: &str =
-    "@auth(none)\nservice Iam at \"/iam\" {\n  @idempotent\n  post \"/{id}\" mk(id: uuid)\n}\n";
-const SAGA: &str = "@auth(none)\nservice App at \"/app\" {\n  @idempotent\n  saga post \"/{id}\" s(id: uuid) {\n    step x = Iam.mk(id: id)\n    timeout minutes(1)\n  }\n}\n";
+const HOLD: &str = "model Hold {\n  id: uuid\n  ref: uuid\n}\n";
+const IAM: &str = "use holds.{Hold}\n@auth(none)\nservice Iam at \"/iam\" {\n  @idempotent\n  post \"/{id}\" mk(id: uuid) -> Hold\n}\n";
+const SAGA: &str = "@auth(none)\nservice App at \"/app\" {\n  @idempotent\n  saga post \"/{id}\" s(id: uuid) {\n    step x = Iam.mk(id: id)\n    step y = Pay.take(id: x.ref)\n    timeout minutes(1)\n  }\n}\n@auth(none)\nservice Pay at \"/pay\" {\n  @idempotent\n  post \"/{id}\" take(id: uuid)\n}\n";
+/// A principal and an endpoint, and a contract of the same package that uses both without an
+/// import.
+const SHOP: &str = "model User {\n  id: uuid\n  role: string\n}\nprincipal User\n@auth(none)\nservice Shop at \"/s\" {\n  post \"/{id}\" sell(id: uuid)\n}\n";
+const STAFF: &str = "@auth(bearer)\nservice Staff at \"/staff\" {\n  post \"/{id}\" hire(id: uuid) {\n    require user.role == \"x\"\n  }\n}\nexample \"sells\" {\n  sell(id: \"5d2b3a0e-1c11-4a52-8d0f-0a4f1b7c9e21\") -> ok\n}\n";
 
 fn uses_money(import: &str, name: &str) -> String {
     format!("use {import}.{{Money}}\nmodel {name} {{\n  m: Money\n}}\n")
@@ -102,9 +107,25 @@ fn windows() -> Vec<(&'static str, Files)> {
             ],
         ),
         window(
+            "a service reads a wider directory and uses names without an import",
+            &[
+                (
+                    "shared/common/veld.toml",
+                    "[service]\nname = \"common\"\ncontracts = \".\"\n",
+                ),
+                ("shared/common/shop.veld", SHOP),
+                ("shared/staff/staff.veld", STAFF),
+                (
+                    "tools/veld.toml",
+                    "[service]\nname = \"t\"\ncontracts = \"../shared\"\n",
+                ),
+            ],
+        ),
+        window(
             "a saga calls a service inside another project",
             &[
                 ("one/veld.toml", one),
+                ("one/holds.veld", HOLD),
                 ("one/iam.veld", IAM),
                 (
                     "two/veld.toml",
@@ -218,17 +239,19 @@ fn errors(root: &Path) -> Vec<String> {
 }
 
 /// The texts of the files that a rename changes.
-type Changes = BTreeMap<PathBuf, String>;
+pub(super) type Changes = BTreeMap<PathBuf, String>;
 
-/// What a rename of each declaration changes, when it is offered.
-fn renames(p: &Projects) -> Vec<Changes> {
-    let mut all = Vec::new();
+/// What a rename of each name changes, when it is offered. Every use of a name is asked, because
+/// the answer must not depend on it, and each rename is returned once.
+fn renames(p: &Projects) -> BTreeSet<Changes> {
+    let mut all = BTreeSet::new();
     for (a, owns) in p.analyses() {
         let own = |id| a.uri(id).is_some_and(&owns);
         for file in a.index.files.iter().filter(|f| own(f.id)) {
-            for decl in &file.ast.decls {
-                let at = decl.name().span.start;
-                let Ok(edit) = nav::rename(a, file.id, at, "Renamed") else {
+            let text = a.index.sources.text(file.id).unwrap();
+            let tokens = lex(text, file.id).tokens.into_iter();
+            for name in tokens.filter(|t| matches!(t.tok, Tok::Ident(_))) {
+                let Ok(edit) = nav::rename(a, file.id, name.span.start, "renamed") else {
                     continue;
                 };
                 let changes = edit.changes.unwrap().into_iter().map(|(uri, edits)| {
@@ -236,14 +259,14 @@ fn renames(p: &Projects) -> Vec<Changes> {
                     let text = fs::read_to_string(&path).unwrap();
                     (path, apply(&text, edits))
                 });
-                all.push(changes.collect());
+                all.insert(changes.collect());
             }
         }
     }
     all
 }
 
-fn apply(text: &str, mut edits: Vec<TextEdit>) -> String {
+pub(super) fn apply(text: &str, mut edits: Vec<TextEdit>) -> String {
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     edits.sort_by_key(|e| Reverse((e.range.start.line, e.range.start.character)));
     for e in edits {
@@ -255,7 +278,7 @@ fn apply(text: &str, mut edits: Vec<TextEdit>) -> String {
 }
 
 /// The errors of a window on the disk after `changes`, which are taken back.
-fn errors_after(root: &Path, changes: &Changes) -> Vec<String> {
+pub(super) fn errors_after(root: &Path, changes: &Changes) -> Vec<String> {
     let read = |path: &PathBuf| (path.clone(), fs::read_to_string(path).unwrap());
     let before: Changes = changes.keys().map(read).collect();
     let put = |files: &Changes| {

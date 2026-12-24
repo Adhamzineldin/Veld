@@ -5,7 +5,7 @@
 //! A `veld.toml` with a mistake does not say what its project reads. The files are still its files,
 //! and a rename in them that does not see the project breaks it, so the rest is known in this
 //! order: what it read before the mistake, in this window or by the file on the disk, what its
-//! strings name, what it left behind elsewhere (`traces`), and else that it is not known.
+//! strings name, and else that it is not known. Then only the names that it may use are (`mentions`).
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 
 use veld_project::config::{self, CONFIG_FILE, Project};
 
-use crate::traces::Needed;
 use crate::uri::dir_key;
 use crate::workspace::{is_not_made_yet, is_searched};
 
@@ -37,9 +36,11 @@ fn by_key(dirs: impl IntoIterator<Item = PathBuf>) -> Directories {
 pub(crate) enum Certainty {
     /// Its config says so.
     Stated,
-    /// Its config has a mistake, but it is known what the project read before it, or the file is
-    /// fine and only the workspace around it does not list it.
+    /// Its config has a mistake, but it is known what the project read before it.
     Remembered,
+    /// The file is fine and only the workspace around it does not list it. So it is known what it
+    /// reads, but not whose contracts these import from.
+    Unlisted,
     /// Its config has a mistake and nothing says what it read before, so it may read more.
     Guessed,
 }
@@ -70,7 +71,7 @@ impl<'a> Configs<'a> {
             let project = config::load_with(file, read).ok()?;
             // A directory that does not exist is a mistake as well: it is not known what it is.
             let mut contracts = project.packages.iter().map(|p| &p.root);
-            if contracts.any(|dir| !dir.exists() && !is_not_made_yet(dir)) {
+            if contracts.any(|dir| is_missing(dir)) {
                 return None;
             }
             Some(by_key(directories_read(&project)))
@@ -78,9 +79,9 @@ impl<'a> Configs<'a> {
         Some((root, reads.clone()?))
     }
 
-    /// The directories that the file at `path` reads, for a member that the workspace around it does
-    /// not list. Only its own text is asked: it may leave out its name, as a member may, and name
-    /// others of the workspace.
+    /// The directories that the file at `path` reads, its contracts first. Only its own text is
+    /// asked, for a member that the workspace around it does not list: it may leave out its name,
+    /// as a member may, and name others of the workspace.
     fn read_alone(&self, path: &Path) -> Option<Vec<PathBuf>> {
         let text = (self.read)(path).or_else(|| fs::read_to_string(path).ok())?;
         let file = config::FileConfig::parse(&text).ok()?;
@@ -95,9 +96,15 @@ impl<'a> Configs<'a> {
         let library = file
             .library
             .map(|l| vec![or_default(l.contracts, "contracts")]);
-        // An app has no contracts.
-        service.or(library).or(file.app.map(|_| Vec::new()))
+        // An app and a workspace have no contracts.
+        let has_none = file.app.is_some() || file.workspace.is_some();
+        service.or(library).or(has_none.then(Vec::new))
     }
+}
+
+/// Whether a config names a directory of contracts that is not there.
+pub(crate) fn is_missing(contracts: &Path) -> bool {
+    !contracts.exists() && !is_not_made_yet(contracts)
 }
 
 /// The directory of a project or of loose files.
@@ -108,12 +115,12 @@ pub(crate) struct Place {
     pub key: String,
     /// The directories it reads contracts and catalogs from. None for loose files.
     pub reads: Directories,
-    /// The keys of those that a config without a mistake names. The others of a guess may be a
-    /// mistake as well, whatever is in them.
-    pub stated: Vec<String>,
     pub certainty: Certainty,
-    /// The packages it had when it was last generated. Only for a guess.
-    pub snapshot: Vec<Needed>,
+    /// How many of its configs do not say what they read.
+    pub lost: usize,
+    /// Whether one names a directory of contracts that is not there. The mistake is in what it
+    /// reads now then, and what it read before does not tell that.
+    is_misnamed: bool,
 }
 
 impl Place {
@@ -122,9 +129,9 @@ impl Place {
             key: dir_key(&root),
             reads: by_key(reads),
             root,
-            stated: Vec::new(),
             certainty: Certainty::Stated,
-            snapshot: Vec::new(),
+            lost: 0,
+            is_misnamed: false,
         }
     }
 
@@ -143,18 +150,24 @@ impl Place {
         let unlisted = configs.project_of(&around.join(CONFIG_FILE)).is_some();
         let root = if unlisted { dir.to_path_buf() } else { around };
         let stated = configs.read_alone(path);
-        if let Some(reads) = stated.clone().filter(|_| unlisted) {
-            return Self {
-                certainty: Certainty::Remembered,
-                ..Self::new(root, reads)
-            };
-        }
-        let named = directories_named(path, configs.read);
-        let stated = stated.unwrap_or_default();
+        let is_stated = stated.is_some();
+        // The strings of a config that can be read stand for what their keys say.
+        let named = match stated {
+            Some(dirs) => (0..).zip(dirs).map(|(i, dir)| (dir, i == 0)).collect(),
+            None => directories_named(path, configs.read),
+        };
+        let mut contracts = named.iter().filter(|(_, is_about)| *is_about);
+        let is_misnamed = contracts.any(|(dir, _)| is_missing(dir));
+        let certainty = if unlisted && is_stated && !is_misnamed {
+            Certainty::Unlisted
+        } else {
+            Certainty::Guessed
+        };
         Self {
-            stated: stated.iter().map(|dir| dir_key(dir)).collect(),
-            certainty: Certainty::Guessed,
-            ..Self::new(root, named.into_iter().chain(stated))
+            certainty,
+            lost: usize::from(!is_stated || is_misnamed),
+            is_misnamed,
+            ..Self::new(root, named.into_iter().map(|(dir, _)| dir))
         }
     }
 
@@ -162,27 +175,22 @@ impl Place {
     /// has a mistake, because then each file speaks for itself.
     pub fn join(&mut self, other: Self) {
         self.certainty = self.certainty.max(other.certainty);
+        self.lost += other.lost;
+        self.is_misnamed |= other.is_misnamed;
         self.reads.extend(other.reads);
-        self.stated.extend(other.stated);
     }
 
     /// Adds what its config said before the mistake.
     pub fn remember(&mut self, reads: Directories) {
-        self.certainty = Certainty::Remembered;
+        if !self.is_misnamed {
+            self.certainty = Certainty::Remembered;
+        }
         self.reads.extend(reads);
     }
 
     /// Whether the file with this key is in one of the directories it reads.
     pub fn may_read(&self, file: &str) -> bool {
         self.reads.keys().any(|dir| is_within(file, dir))
-    }
-
-    /// Whether it is known to read the file with this key.
-    pub fn surely_reads(&self, file: &str) -> bool {
-        if self.certainty == Certainty::Guessed {
-            return self.stated.iter().any(|dir| is_within(file, dir));
-        }
-        self.may_read(file)
     }
 
     /// Whether its config has a mistake.
@@ -213,7 +221,7 @@ pub(crate) fn is_within(path: &str, dir: &str) -> bool {
 
 /// The keys of the directories that a search for the loose files of `place` leaves to the others.
 /// What a guess may read is not left to it, because it does not read it: its contracts are found
-/// with the loose ones (`traces`), and the problems of a file are still the ones of its readers.
+/// with the loose ones, and the problems of a file are still the ones of its readers.
 pub(crate) fn taken(place: &Place, others: &[&Place]) -> Vec<String> {
     let known = |p: &&&Place| p.certainty != Certainty::Guessed;
     let reads = || others.iter().filter(known).flat_map(|p| p.reads.keys());
@@ -257,13 +265,13 @@ const OTHER_KEYS: [&str; 7] = [
 /// is also asked while somebody types in it, and the mistake may be in the key `contracts` itself.
 /// A string that is something else names a directory that does not exist. The directory of the
 /// config and the ones around it count only where the line is about contracts, because a `"/"`
-/// would claim everything.
-fn directories_named(path: &Path, read: Read<'_>) -> Vec<PathBuf> {
+/// would claim everything. Says of each whether it is about contracts.
+fn directories_named(path: &Path, read: Read<'_>) -> Vec<(PathBuf, bool)> {
     let Some(dir) = path.parent() else {
         return Vec::new();
     };
     let text = read(path).or_else(|| fs::read_to_string(path).ok());
-    let mut named = vec![dir.join("contracts")];
+    let mut named = vec![(dir.join("contracts"), false)];
     // Whether the line is in a list that belongs to another key.
     let mut in_other_list = false;
     for line in text.unwrap_or_default().lines() {
@@ -280,7 +288,8 @@ fn directories_named(path: &Path, read: Read<'_>) -> Vec<PathBuf> {
         }
         let found = strings(line).into_iter();
         let found = found.map(|s| config::normalize(&dir.join(s)));
-        named.extend(found.filter(|d| is_about || !dir.starts_with(d)));
+        let found = found.filter(|d| is_about || !dir.starts_with(d));
+        named.extend(found.map(|d| (d, is_about)));
     }
     named
 }
@@ -364,7 +373,7 @@ mod tests {
     fn may_read(text: &str, dir: &str) -> bool {
         let read = |_: &Path| Some(text.to_owned());
         let found = directories_named(Path::new("/w/app/veld.toml"), &read);
-        let found: Vec<_> = found.iter().map(|d| dir_key(d)).collect();
+        let found: Vec<_> = found.iter().map(|(d, _)| dir_key(d)).collect();
         assert!(found.iter().any(|d| d == "/w/app/contracts"), "{found:?}");
         found.iter().any(|d| d == dir)
     }
