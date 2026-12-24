@@ -1,31 +1,36 @@
-//! Decides whether a rename would reach every use of a name.
+//! Decides whether a rename is complete before it is offered.
 //!
-//! `query::occurrences` knows the uses the compiler records: types, imports and literal
-//! defaults. Names inside rules, examples, sagas, channels and annotations are not among them, so
-//! editing only the recorded uses can leave a contract that no longer compiles. Until those uses
-//! can be edited too, a rename is allowed only when every place that spells the name is either
-//! edited or known to mean something else. A place that cannot be explained counts against the
-//! rename: refusing one that was safe costs a retype, accepting one that was not costs a contract.
+//! Two independent checks, because each sees what the other cannot:
 //!
-//! Spelling is used only to refuse. What gets edited is always decided by resolution.
+//! - [`uncovered_use`] looks at the text. Every place that spells the name must be edited or be
+//!   known to mean something else. It catches a use that no table lists, also in a file that does
+//!   not compile. Spelling is used only to refuse; what gets edited is decided by resolution.
+//! - [`check_result`] compiles the project with the edits applied, in memory. It catches a new
+//!   name that collides with, hides or captures another one.
+//!
+//! When in doubt both refuse: refusing a safe rename costs a retype, accepting an unsafe one
+//! costs a contract.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use veld_compiler::index::{Index, IndexedFile};
+use veld_compiler::index::{Index, IndexedFile, RefTarget};
 use veld_compiler::syntax::ast::{self, DeclKind};
-use veld_compiler::syntax::lexer::{Tok, lex};
-use veld_compiler::{FileId, Span};
+use veld_compiler::syntax::lexer::{Tok, Token, lex};
+use veld_compiler::{Diagnostic, FileId, Severity, Span};
 
 use crate::query::{self, Symbol};
-use crate::rfind::{self, Found, What};
-use crate::scope::{LocalKind, visible_in};
+use crate::rfind::{self, Found};
+use crate::scope::visible_in;
+use crate::uses::{self, Target};
 use crate::workspace::Analysis;
 
-/// The first place that spells `name` and that a rename of `symbol` would leave behind, given
+// ---- before the new name is known ----------------------------------------------------------
+
+/// The first place that spells `name` and that a rename of `target` would leave behind, given
 /// the spans it does edit. `None` means that no use can be missed.
 pub(crate) fn uncovered_use(
     a: &Analysis,
-    symbol: &Symbol,
+    target: &Target,
     name: &str,
     edited: &[Span],
 ) -> Option<Span> {
@@ -36,13 +41,13 @@ pub(crate) fn uncovered_use(
     let edited: BTreeSet<(FileId, u32)> = edited.iter().map(|s| (s.file, s.start)).collect();
     // A file without a URI is the prelude, which cannot name anything of the project.
     let mut files = a.index.files.iter().filter(|f| a.uri(f.id).is_some());
-    files.find_map(|f| uncovered_in(a, f, symbol, name, &edited))
+    files.find_map(|f| uncovered_in(a, f, target, name, &edited))
 }
 
 fn uncovered_in(
     a: &Analysis,
     f: &IndexedFile,
-    symbol: &Symbol,
+    target: &Target,
     name: &str,
     edited: &BTreeSet<(FileId, u32)>,
 ) -> Option<Span> {
@@ -55,105 +60,203 @@ fn uncovered_in(
     if let Some(d) = lexed.diagnostics.first() {
         return Some(d.primary);
     }
+    let grammar = grammar_words(&lexed.tokens);
     let mut spelled = lexed
         .tokens
         .iter()
         .filter(|t| matches!(&t.tok, Tok::Ident(n) if n == name))
         .map(|t| t.span)
-        .filter(|s| !edited.contains(&(s.file, s.start)))
+        .filter(|s| !edited.contains(&(s.file, s.start)) && !grammar.contains(&s.start))
         .peekable();
     spelled.peek()?;
     let words = rfind::collect(a, f.id, None);
-    spelled.find(|s| !means_something_else(&a.index, &words, symbol, *s))
+    spelled.find(|s| !means_something_else(&a.index, &words, target, *s))
 }
 
-/// Whether the identifier at `at` is known to denote another symbol than `symbol`.
-fn means_something_else(ix: &Index, words: &[Found], symbol: &Symbol, at: Span) -> bool {
-    if let Some(hit) = query::symbol_at(ix, at.file, at.start) {
-        return hit.symbol != *symbol;
-    }
-    words
-        .iter()
-        .find(|w| w.span.start == at.start && w.span.end == at.end)
-        .is_some_and(|w| symbol_of(&w.what).as_ref() != Some(symbol))
-}
-
-/// The renamable symbol a word of the rules language denotes. `None` is a word that is none:
-/// a keyword, a fact, a lambda variable, the name of a rule.
-fn symbol_of(what: &What) -> Option<Symbol> {
-    match *what {
-        What::Decl(d) | What::Const(d) => Some(Symbol::Decl(d)),
-        What::Service(s) => Some(Symbol::Service(s)),
-        What::Endpoint { service, endpoint } => Some(Symbol::Endpoint { service, endpoint }),
-        What::Variant { decl, variant } | What::State { decl, variant } => {
-            Some(Symbol::Variant { decl, variant })
+/// The identifiers that are syntax where they stand, by offset: a word right before a string
+/// (`message "..."`, `get "/path"`, `key "k"`) and the arguments of annotations (`by: user`). The
+/// two arguments that do name something, `since:` and `when:`, are left out.
+#[allow(
+    clippy::wildcard_enum_match_arm,
+    reason = "token scanning: only a few tokens matter, the rest are skipped"
+)]
+fn grammar_words(tokens: &[Token]) -> BTreeSet<u32> {
+    let mut out = BTreeSet::new();
+    let mut annotation_depth = 0_usize;
+    let mut naming = false;
+    for (i, t) in tokens.iter().enumerate() {
+        let before = |n: usize| i.checked_sub(n).and_then(|j| tokens.get(j)).map(|t| &t.tok);
+        match &t.tok {
+            Tok::LParen if annotation_depth > 0 => annotation_depth += 1,
+            Tok::LParen if matches!(before(2), Some(Tok::At)) => {
+                (annotation_depth, naming) = (1, false);
+            }
+            Tok::RParen => annotation_depth = annotation_depth.saturating_sub(1),
+            Tok::Comma if annotation_depth == 1 => naming = false,
+            Tok::Ident(w) => {
+                let argument = matches!(tokens.get(i + 1).map(|t| &t.tok), Some(Tok::Colon));
+                let quoted = matches!(tokens.get(i + 1).map(|t| &t.tok), Some(Tok::Str(_)));
+                if quoted || (annotation_depth > 0 && !naming) {
+                    out.insert(t.span.start);
+                }
+                if annotation_depth == 1 && argument {
+                    naming = matches!(w.as_str(), "since" | "when");
+                }
+            }
+            _ => {}
         }
-        What::Member { owner, index } => Some(Symbol::Field {
-            decl: owner,
-            field: index,
-        }),
-        What::Param {
-            service,
-            endpoint,
-            index,
-        } => Some(Symbol::Param {
-            service,
-            endpoint,
-            param: index,
-        }),
-        What::Local(ref l) => match l.kind {
-            LocalKind::Field { owner, index } => Some(Symbol::Field {
-                decl: owner,
-                field: index,
-            }),
-            LocalKind::Param {
-                service,
-                endpoint,
-                index,
-            } => Some(Symbol::Param {
-                service,
-                endpoint,
-                param: index,
-            }),
-            LocalKind::Fact { .. }
-            | LocalKind::Principal { .. }
-            | LocalKind::PolicyParam { .. }
-            | LocalKind::Now
-            | LocalKind::Result
-            | LocalKind::Step { .. } => None,
-        },
-        What::Rule { .. }
-        | What::Require { .. }
-        | What::Ensure { .. }
-        | What::PageMember(_)
-        | What::Builtin(_)
-        | What::Keyword(_)
-        | What::Policy { .. }
-        | What::Principal { .. }
-        | What::Example { .. }
-        | What::Lambda(_)
-        | What::Channel { .. }
-        | What::Handler { .. }
-        | What::Flow { .. }
-        | What::Flag(_) => None,
     }
+    out
+}
+
+/// Whether the identifier at `at` is known to denote something else than `target`.
+fn means_something_else(ix: &Index, words: &[Found], target: &Target, at: Span) -> bool {
+    if let Some(hit) = query::symbol_at(ix, at.file, at.start) {
+        return Target::Symbol(hit.symbol) != *target;
+    }
+    let mut here = words
+        .iter()
+        .filter(|w| w.span.start == at.start && w.span.end == at.end)
+        .peekable();
+    here.peek().is_some() && here.all(|w| uses::target_of(w).as_ref() != Some(target))
 }
 
 /// Whether the name of a parameter decides which part of the request it reads
-/// (`spec/language.md` section 6): `{name}` of the path, `body` or `query`. These uses are not
-/// identifiers, so [`uncovered_use`] cannot see them.
-pub(crate) fn binds_by_name(ix: &Index, symbol: &Symbol, name: &str) -> bool {
-    let Symbol::Param {
-        service, endpoint, ..
-    } = symbol
-    else {
-        return false;
-    };
-    let path = query::service_ast(ix, *service)
-        .and_then(|s| s.endpoints.get(*endpoint))
-        .map(|e| e.path.value.as_str());
-    matches!(name, "body" | "query") || path.is_some_and(|p| p.contains(&format!("{{{name}}}")))
+/// (`spec/language.md` section 6). A path parameter does too, but its `{name}` is renamed along.
+pub(crate) fn binds_by_name(target: &Target, name: &str) -> bool {
+    matches!(target, Target::Symbol(Symbol::Param { .. })) && matches!(name, "body" | "query")
 }
+
+/// The first error that keeps the project from being parsed. Until it is fixed the compiler does
+/// not check names at all, so nothing could vouch for a rename.
+pub(crate) fn syntax_error(ix: &Index) -> Option<&Diagnostic> {
+    let mut errors = ix.diagnostics.iter().filter(|d| d.is_error());
+    errors.find(|d| d.code.starts_with("E00"))
+}
+
+// ---- once the edits are known --------------------------------------------------------------
+
+/// What is wrong with a renamed project.
+#[derive(Debug)]
+pub(crate) enum Damage {
+    /// The first new error.
+    Error(String),
+    /// A name that now stands for something else, as `file.veld:12`.
+    Rebound(String),
+}
+
+/// Compiles the project with `edited` spans replaced by `new` and compares it with the present
+/// one: the same errors, and every name stands for the same thing.
+pub(crate) fn check_result(a: &Analysis, edited: &[Span], new: &str) -> Result<(), Damage> {
+    let mut texts: BTreeMap<FileId, String> = BTreeMap::new();
+    // From the end, so that an edit does not move the ones still to come.
+    for s in edited.iter().rev() {
+        let text = texts
+            .entry(s.file)
+            .or_insert_with(|| a.index.sources.text(s.file).unwrap_or("").to_owned());
+        text.replace_range(s.start as usize..s.end as usize, new);
+    }
+    let after = a.index_with(&texts);
+    let (old_errors, new_errors) = (errors(&a.index), errors(&after));
+    if old_errors != new_errors {
+        let fresh = after.diagnostics.iter().filter(|d| d.is_error());
+        let known: BTreeSet<_> = a.index.diagnostics.iter().map(|d| &d.message).collect();
+        let first = fresh.map(|d| &d.message).find(|m| !known.contains(m));
+        return Err(Damage::Error(first.cloned().unwrap_or_default()));
+    }
+    for f in &after.files {
+        let (was, is) = (meanings(&a.index, f.id), meanings(&after, f.id));
+        if was != is {
+            let same = was.iter().zip(&is).take_while(|(x, y)| x == y).count();
+            let at = is.get(same).map_or(0, |m| m.at as usize);
+            // An edit adds no lines, so the line is the one the user has on screen.
+            let before = after.sources.text(f.id).and_then(|t| t.get(..at));
+            let line = before.map_or(0, |t| t.matches('\n').count()) + 1;
+            return Err(Damage::Rebound(format!("{}:{line}", f.rel_path)));
+        }
+    }
+    Ok(())
+}
+
+/// The errors of a project by file and code. Messages quote names, which a rename changes.
+fn errors(ix: &Index) -> Vec<(FileId, &str)> {
+    let mut out: Vec<_> = ix
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| (d.primary.file, d.code))
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// One resolved name. Offsets move when a name changes length, so a place is counted in tokens;
+/// `at` is only for the message and is not compared.
+#[derive(Debug)]
+struct Meaning {
+    token: usize,
+    target: Option<Settled>,
+    at: u32,
+}
+
+impl PartialEq for Meaning {
+    fn eq(&self, other: &Self) -> bool {
+        (self.token, &self.target) == (other.token, &other.target)
+    }
+}
+
+/// A target in terms that survive a rename. The entries of an index are in source order, so
+/// their positions do.
+#[derive(Debug, PartialEq)]
+enum Settled {
+    Symbol(Symbol),
+    Module(FileId),
+    Defined(FileId, usize),
+}
+
+/// What each name of `file` stands for, in source order.
+fn meanings(ix: &Index, file: FileId) -> Vec<Meaning> {
+    let starts = |f: FileId| -> Vec<u32> {
+        let tokens = lex(ix.sources.text(f).unwrap_or(""), f).tokens;
+        tokens.iter().map(|t| t.span.start).collect()
+    };
+    let own = starts(file);
+    let ordinal = |tokens: &[u32], at: u32| tokens.partition_point(|s| *s <= at);
+    let settle = |t: Target| match t {
+        Target::Symbol(s) => Settled::Symbol(s),
+        Target::Defined(s) if s.file == file => Settled::Defined(file, ordinal(&own, s.start)),
+        Target::Defined(s) => Settled::Defined(s.file, ordinal(&starts(s.file), s.start)),
+    };
+    let refs = ix.refs.iter().filter(|r| r.span.file == file);
+    let mut out: Vec<Meaning> = refs
+        .map(|r| Meaning {
+            token: ordinal(&own, r.span.start),
+            target: match &r.target {
+                RefTarget::Decl(d) => Some(Settled::Symbol(Symbol::Decl(*d))),
+                RefTarget::Module(f) => Some(Settled::Module(*f)),
+                RefTarget::Variant { decl, name } => {
+                    query::variant_index(ix, *decl, name).map(|variant| {
+                        Settled::Symbol(Symbol::Variant {
+                            decl: *decl,
+                            variant,
+                        })
+                    })
+                }
+            },
+            at: r.span.start,
+        })
+        .collect();
+    let words = rfind::collect_in(ix, file, None);
+    out.extend(words.iter().map(|w| Meaning {
+        token: ordinal(&own, w.span.start),
+        target: uses::target_of(w).map(settle),
+        at: w.span.start,
+    }));
+    out.sort_by_key(|m| m.token);
+    out
+}
+
+// ---- collisions that have a better message than the compiler's -------------------------------
 
 /// Whether `new` already means something in a file that would spell the declaration `decl` that
 /// way: the file that declares it, and each file that imports it without an alias. The prelude is
@@ -242,13 +345,36 @@ mod tests {
         assert_eq!(attempt(SHOP, "Item", "Thing"), Ok(3));
     }
 
+    /// `SHOP` with a block on its first endpoint.
+    fn shop_with(block: &str) -> String {
+        let plain = "one(id: uuid) -> Item\n";
+        SHOP.replace(plain, &format!("one(id: uuid) -> Item {{\n{block}  }}\n"))
+    }
+
     #[test]
-    fn a_use_in_a_rule_blocks_and_is_named() {
-        let text = SHOP.replace(
-            "one(id: uuid) -> Item\n",
-            "one(id: uuid) -> Item {\n    fact it: Item = id\n    require it.id == id\n  }\n",
-        );
-        assert_eq!(attempt(&text, "Item", "Thing"), left_behind("Item", 9));
+    fn uses_in_rules_are_renamed_along() {
+        let text = shop_with("    fact it: Item = id\n    require it.id == id\n");
+        assert_eq!(attempt(&text, "Item", "Thing"), Ok(4));
+        // The declaration, `{id}` in the path, the key of the fact and the comparison.
+        assert_eq!(attempt(&text, "id: uuid)", "key"), Ok(4));
+        assert_eq!(attempt(&text, "it: Item", "found"), Ok(2));
+    }
+
+    #[test]
+    fn a_name_that_would_capture_another_is_refused() {
+        // Both names are valid, but `it.id == id` would compare the fact's field with the fact.
+        let text = shop_with("    fact it: Item = id\n    require it.id == id\n");
+        assert!(attempt(&text, "it: Item", "id").is_err());
+        let lambda = "model Bag {\n  n: int\n  list: int[]\n  rule r: all(list, x => x > n)\n}\n";
+        assert_eq!(attempt(lambda, "x =>", "y"), Ok(2));
+        assert!(attempt(lambda, "x =>", "n").is_err());
+    }
+
+    #[test]
+    fn nothing_is_renamed_while_a_file_does_not_parse() {
+        let text = format!("{SHOP}model Broken {{\n  a int\n}}\n");
+        let unchecked = Err(RenameError::Unchecked("a.veld:12".into()));
+        assert_eq!(attempt(&text, "Item", "Thing"), unchecked);
     }
 
     #[test]
@@ -276,7 +402,8 @@ mod tests {
     fn parameters_bound_by_name_are_refused_and_others_are_not() {
         let text = SHOP.replace("all()", "all(@query max: int)");
         let bound = |n: &str| Err(RenameError::BoundParameter(n.into()));
-        assert_eq!(attempt(&text, "id: uuid)", "key"), bound("id"));
+        // A path parameter is renamed with its `{id}`.
+        assert_eq!(attempt(&text, "id: uuid)", "key"), Ok(2));
         assert_eq!(attempt(&text, "max", "limit"), Ok(1));
         assert_eq!(attempt(&text, "max", "body"), bound("body"));
         assert_eq!(attempt(&text, "max", "query"), bound("query"));
@@ -317,5 +444,30 @@ mod tests {
             Err(RenameError::Taken("all".into()))
         );
         assert_eq!(attempt(&text, "spare", "one"), Ok(1));
+    }
+
+    #[test]
+    fn events_channels_and_handlers_are_renamed_everywhere() {
+        let text = "event Paid {\n  id: uuid\n}\nchannel Payments {\n  carries Paid\n  key id\n}\nmodel Pong { ok: bool }\n@auth(none)\nservice Shop at \"/s\" {\n  publishes Payments\n  get \"/ping\" ping() -> Pong\n}\nservice Mailer {\n  subscribes Payments as \"mailer\" {\n    on Paid -> sendReceipt\n  }\n}\nexample \"paid\" {\n  given event Paid { id: \"5d2b3a0e-1c11-4a52-8d0f-0a4f1b7c9e21\" } on Payments\n  expect Mailer.sendReceipt called\n}\n";
+        for (old, new, edits) in [
+            ("Paid", "Settled", 4),
+            ("id: uuid", "key", 3),
+            ("Payments", "Money", 4),
+            ("sendReceipt", "send", 2),
+            ("Mailer", "Post", 2),
+        ] {
+            assert_eq!(attempt(text, old, new), Ok(edits), "{old}");
+        }
+    }
+
+    #[test]
+    fn names_that_an_example_quotes_are_renamed_along() {
+        let text = "enum State {\n  held\n  paid\n  flow held -> paid\n}\nmodel Stay {\n  id: uuid\n  state: State\n}\n@auth(none)\nservice Stays at \"/stays\" {\n  post \"/{id}/pay\" pay(id: uuid) -> Stay | InvalidTransition {\n    fact stay: Stay = id\n    transition stay.state: held -> paid\n  }\n}\nexample \"twice\" {\n  given stay = { id: \"5d2b3a0e-1c11-4a52-8d0f-0a4f1b7c9e21\", state: .paid }\n  pay(id: \"5d2b3a0e-1c11-4a52-8d0f-0a4f1b7c9e21\") -> InvalidTransition { field: \"state\", from: \"paid\", to: \"paid\" }\n}\nexample \"none\" {\n  given stay = absent\n  pay(id: \"5d2b3a0e-1c11-4a52-8d0f-0a4f1b7c9e21\") -> NotFound { resource: \"stay\" }\n}\n";
+        // The declaration, the flow, the transition, the given value and `from` and `to`.
+        assert_eq!(attempt(text, "paid", "settled"), Ok(6));
+        // The declaration, the transition, the given value and `field`.
+        assert_eq!(attempt(text, "state: State", "phase"), Ok(4));
+        // The fact, the transition, two `given` lines and `resource`.
+        assert_eq!(attempt(text, "stay: Stay", "visit"), Ok(5));
     }
 }

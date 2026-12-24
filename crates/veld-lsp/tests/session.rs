@@ -376,33 +376,28 @@ model Other {
         &[location(&child, 13, 22, 28)],
     );
 
-    let reason = "field rename is unavailable because some field uses could be missed";
-    // A client can send rename directly, without preparing it first.
-    let direct = c.rename(&limits, 1, 3);
-    let prep = c.request_raw(
-        "textDocument/prepareRename",
-        json!({"textDocument": {"uri": limits}, "position": {"line": 1, "character": 3}}),
-    );
-    assert_eq!(
-        (direct.result.as_ref(), prep.result.as_ref()),
-        (None, None),
-        "a field declaration must refuse both rename and prepareRename"
-    );
-    assert_rename_refused(direct, reason);
-    assert_rename_refused(prep, reason);
-
+    // Renaming from the declaration or from any use edits exactly what the references list.
+    let assert_renamed = |c: &mut Client, uri: &str, line: u32, col: u32, expected: &[Value]| {
+        let response = c.rename(uri, line, col);
+        let result = response.result.expect("a field can be renamed");
+        let edited: Vec<Value> = result["changes"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .flat_map(|(uri, edits)| {
+                let edits = edits.as_array().unwrap().iter();
+                edits.map(move |e| json!({"uri": uri, "range": e["range"]}))
+            })
+            .collect();
+        assert_locations(&json!(edited), expected);
+    };
+    assert_renamed(&mut c, &limits, 1, 3, &expected);
     for (uri, line, col) in cursors {
-        assert_rename_refused(c.rename(uri, line, col), "nothing renamable here");
+        assert_renamed(&mut c, uri, line, col, &expected);
     }
-    let unavailable = c.request_raw(
-        "textDocument/prepareRename",
-        json!({"textDocument": {"uri": child}, "position": {"line": 8, "character": 40}}),
-    );
-    assert_rename_refused(unavailable, "nothing renamable here");
 
     let orders = uri(&tmp.path().join("app/orders.veld"));
     assert_locations(&c.references(&orders, 4, 3, false), &[]);
-    assert_rename_refused(c.rename(&orders, 4, 3), reason);
 
     let edited = child_text.replace(" && child.amount < 100", "");
     c.change(&child, 2, &edited);
@@ -412,7 +407,14 @@ model Other {
         c.at("textDocument/definition", &child, 3, 17),
         location(&limits, 2, 2, 8)
     );
-    assert_rename_refused(c.rename(&limits, 2, 3), reason);
+    // The rename follows the unsaved text: everything in `limits` is one line further down.
+    let moved = [
+        location(&limits, 2, 2, 8),
+        location(&limits, 3, 17, 23),
+        uses[1].clone(),
+        uses[2].clone(),
+    ];
+    assert_renamed(&mut c, &limits, 2, 3, &moved);
     c.shutdown();
 }
 
@@ -492,17 +494,18 @@ fn a_rename_that_would_miss_a_use_is_refused_over_the_protocol() {
             json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": col}, "newName": new}),
         )
     };
-    // `getOrder` can be renamed until an unsaved example calls it.
+    // `getOrder` can be renamed until an unsaved line that does not parse names it.
     assert!(rename(&mut c, &orders, 9, 15, "fetch").error.is_none());
-    let called = format!("{ORDERS}\nexample \"one\" {{\n  getOrder() -> NotFound\n}}\n");
+    let called = format!("{ORDERS}\nexample \"one\" {{\n  getOrder getOrder\n}}\n");
     c.open(&orders, &called);
-    let reason = "`getOrder` cannot be renamed yet: the use at orders.veld:14 would be left behind";
+    let reason = "`getOrder` cannot be renamed: the use at orders.veld:14 would be left behind";
     assert_rename_refused(rename(&mut c, &orders, 9, 15, "fetch"), reason);
     let prepare = c.request_raw(
         "textDocument/prepareRename",
         json!({"textDocument": {"uri": orders}, "position": {"line": 9, "character": 15}}),
     );
     assert_rename_refused(prepare, reason);
+    c.change(&orders, 2, ORDERS);
     // `Order` is free in the file of `User`, but not in the file that imports `User`.
     assert_rename_refused(
         rename(&mut c, &users, 1, 8, "Order"),

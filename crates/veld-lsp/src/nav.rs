@@ -7,10 +7,10 @@ use veld_compiler::index::Index;
 use veld_compiler::language;
 use veld_compiler::{FileId, Span};
 
-use crate::query::{self, Hit, Symbol};
-use crate::rename_guard;
+use crate::query::{self, Symbol};
+use crate::rename_guard::{self, Damage};
 use crate::rfind;
-use crate::uses;
+use crate::uses::{self, Named, Target};
 use crate::workspace::Analysis;
 
 /// An LSP location for a span, when its file lives on disk.
@@ -71,8 +71,6 @@ pub fn references(a: &Analysis, file: FileId, offset: u32, with_def: bool) -> Ve
 pub enum RenameError {
     #[error("nothing renamable here")]
     NotRenamable,
-    #[error("field rename is unavailable because some field uses could be missed")]
-    FieldRenameUnavailable,
     #[error("`{0}` is a reserved word or not a valid identifier")]
     BadName(String),
     #[error("`{0}` is a built-in type name")]
@@ -82,8 +80,14 @@ pub enum RenameError {
     #[error("`{0}` already exists here")]
     Taken(String),
     /// `at` is the file and line of the use, so that the user can look at it.
-    #[error("`{name}` cannot be renamed yet: the use at {at} would be left behind")]
+    #[error("`{name}` cannot be renamed: the use at {at} would be left behind")]
     UseLeftBehind { name: String, at: String },
+    #[error("fix the syntax error at {0} first: until then a rename cannot be checked")]
+    Unchecked(String),
+    #[error("renaming to `{new}` would break the contract: {why}")]
+    WouldBreak { new: String, why: String },
+    #[error("renaming to `{new}` would change what another name means at {at}")]
+    WouldRebind { new: String, at: String },
     #[error(
         "the name `{0}` decides where a parameter is read from the request, so this rename would change the endpoint"
     )]
@@ -96,12 +100,12 @@ pub fn prepare_rename(
     file: FileId,
     offset: u32,
 ) -> Result<(Range, String), RenameError> {
-    let hit = renamable(a, file, offset)?;
-    let current = text_of(&a.index, hit.span).to_string();
-    let lines = a.lines(hit.span.file).ok_or(RenameError::NotRenamable)?;
+    let plan = plan(a, file, offset)?;
+    let lines = a.lines(file).ok_or(RenameError::NotRenamable)?;
+    let at = plan.cursor;
     Ok((
-        lines.range(hit.span.start as usize, hit.span.end as usize),
-        current,
+        lines.range(at.start as usize, at.end as usize),
+        plan.name.to_owned(),
     ))
 }
 
@@ -112,52 +116,55 @@ fn text_of(ix: &Index, span: Span) -> &str {
         .unwrap_or("")
 }
 
-/// The symbol under the cursor, when it can be renamed without leaving a use behind. Both
-/// requests go through here: a client may send `rename` without preparing it.
-fn renamable(a: &Analysis, file: FileId, offset: u32) -> Result<Hit, RenameError> {
+/// A rename without its new name: what changes and where.
+struct Plan<'a> {
+    target: Target,
+    /// The identifier under the cursor.
+    cursor: Span,
+    name: &'a str,
+    /// Every span to edit, in source order.
+    edits: Vec<Span>,
+}
+
+/// The rename of the name under the cursor, when no use would be left behind. Both requests go
+/// through here: a client may send `rename` without preparing it.
+fn plan(a: &Analysis, file: FileId, offset: u32) -> Result<Plan<'_>, RenameError> {
     let ix = &a.index;
-    let hit = query::symbol_at(ix, file, offset).ok_or(RenameError::NotRenamable)?;
-    match &hit.symbol {
-        Symbol::Decl(d) => {
-            let decl = ix.decls.get(*d).ok_or(RenameError::NotRenamable)?;
-            if decl.is_prelude() {
-                return Err(RenameError::Prelude(decl.name.clone()));
-            }
-        }
-        Symbol::Field { .. } => return Err(RenameError::FieldRenameUnavailable),
-        Symbol::Variant { .. }
-        | Symbol::Arm { .. }
-        | Symbol::Service(_)
-        | Symbol::Endpoint { .. }
-        | Symbol::Param { .. } => {}
-        Symbol::Module(_) | Symbol::Package(_) | Symbol::Annotation(_) => {
-            return Err(RenameError::NotRenamable);
-        }
-    }
-    let name = text_of(ix, hit.span);
-    if matches!(hit.symbol, Symbol::Decl(_)) && name != decl_name(ix, &hit.symbol) {
-        // An alias of an import: renaming it would not rename the declaration.
+    let Named { target, span } = uses::at(ix, file, offset).ok_or(RenameError::NotRenamable)?;
+    if let Target::Symbol(Symbol::Module(_) | Symbol::Package(_) | Symbol::Annotation(_)) = target {
         return Err(RenameError::NotRenamable);
     }
-    if rename_guard::binds_by_name(ix, &hit.symbol, name) {
-        return Err(RenameError::BoundParameter(name.to_string()));
+    let def = uses::definition(ix, &target).ok_or(RenameError::NotRenamable)?;
+    let name = text_of(ix, def);
+    if a.uri(def.file).is_none() {
+        return Err(RenameError::Prelude(name.to_owned()));
     }
-    let edited = spelled_uses(ix, &hit.symbol, name);
-    if let Some(s) = rename_guard::uncovered_use(a, &hit.symbol, name, &edited) {
+    if text_of(ix, span) != name {
+        // An import alias, or the caller under its default name `user`: renaming it would not
+        // rename the definition.
+        return Err(RenameError::NotRenamable);
+    }
+    if rename_guard::binds_by_name(&target, name) {
+        return Err(RenameError::BoundParameter(name.to_owned()));
+    }
+    let mut edits = uses::of(ix, &target);
+    // A use under an import alias spells another name and stays as it is.
+    edits.retain(|s| text_of(ix, *s) == name);
+    if let Some(s) = rename_guard::uncovered_use(a, &target, name, &edits) {
         return Err(RenameError::UseLeftBehind {
-            name: name.to_string(),
+            name: name.to_owned(),
             at: place(a, s),
         });
     }
-    Ok(hit)
-}
-
-/// The definition and the recorded uses that spell `name`. A use under an import alias spells
-/// another name and stays as it is.
-fn spelled_uses(ix: &Index, symbol: &Symbol, name: &str) -> Vec<Span> {
-    let mut spans = query::occurrences(ix, symbol, true);
-    spans.retain(|s| text_of(ix, *s) == name);
-    spans
+    if let Some(d) = rename_guard::syntax_error(ix) {
+        return Err(RenameError::Unchecked(place(a, d.primary)));
+    }
+    Ok(Plan {
+        target,
+        cursor: span,
+        name,
+        edits,
+    })
 }
 
 /// `file.veld:12`, for a message.
@@ -169,56 +176,52 @@ fn place(a: &Analysis, s: Span) -> String {
     format!("{file}:{}", line + 1)
 }
 
-fn decl_name<'a>(ix: &'a Index, s: &Symbol) -> &'a str {
-    match s {
-        Symbol::Decl(d) => ix.decls.get(*d).map_or("", |d| d.name.as_str()),
-        Symbol::Field { .. }
-        | Symbol::Variant { .. }
-        | Symbol::Arm { .. }
-        | Symbol::Service(_)
-        | Symbol::Endpoint { .. }
-        | Symbol::Param { .. }
-        | Symbol::Module(_)
-        | Symbol::Package(_)
-        | Symbol::Annotation(_) => "",
-    }
-}
-
-/// Renames the symbol under the cursor everywhere in the workspace.
+/// Renames the name under the cursor everywhere in the workspace. The edit is compiled before it
+/// is returned, so what the editor applies leaves the project as valid as it was.
 pub fn rename(
     a: &Analysis,
     file: FileId,
     offset: u32,
     new: &str,
 ) -> Result<WorkspaceEdit, RenameError> {
-    let hit = renamable(a, file, offset)?;
-    let ix = &a.index;
+    let plan = plan(a, file, offset)?;
     if language::SCALARS.contains(&new) || language::GENERICS.contains(&new) {
         return Err(RenameError::BuiltIn(new.to_string()));
     }
     if !language::is_valid_ident(new) {
         return Err(RenameError::BadName(new.to_string()));
     }
-    if rename_guard::binds_by_name(ix, &hit.symbol, new) {
+    if new == plan.name {
+        return Ok(WorkspaceEdit::default());
+    }
+    if rename_guard::binds_by_name(&plan.target, new) {
         return Err(RenameError::BoundParameter(new.to_string()));
     }
-    check_collision(ix, &hit.symbol, new)?;
-    let spans = spelled_uses(ix, &hit.symbol, text_of(ix, hit.span));
-    let mut changes: BTreeMap<Uri, Vec<TextEdit>> = BTreeMap::new();
-    for s in spans {
-        let (Some(meta), Some(uri)) = (a.meta(s.file), a.uri(s.file)) else {
-            continue;
-        };
-        let range = meta.lines.range(s.start as usize, s.end as usize);
-        changes
-            .entry(uri.clone())
-            .or_default()
-            .push(TextEdit::new(range, new.to_string()));
+    if let Target::Symbol(symbol) = &plan.target {
+        check_collision(&a.index, symbol, new)?;
     }
-    Ok(WorkspaceEdit {
+    rename_guard::check_result(a, &plan.edits, new).map_err(|d| refusal(new, d))?;
+    Ok(workspace_edit(a, &plan.edits, new))
+}
+
+fn refusal(new: &str, damage: Damage) -> RenameError {
+    let new = new.to_owned();
+    match damage {
+        Damage::Error(why) => RenameError::WouldBreak { new, why },
+        Damage::Rebound(at) => RenameError::WouldRebind { new, at },
+    }
+}
+
+fn workspace_edit(a: &Analysis, edits: &[Span], new: &str) -> WorkspaceEdit {
+    let mut changes: BTreeMap<Uri, Vec<TextEdit>> = BTreeMap::new();
+    for l in edits.iter().filter_map(|s| location(a, *s)) {
+        let edit = TextEdit::new(l.range, new.to_string());
+        changes.entry(l.uri).or_default().push(edit);
+    }
+    WorkspaceEdit {
         changes: Some(changes.into_iter().collect()),
         ..WorkspaceEdit::default()
-    })
+    }
 }
 
 fn check_collision(ix: &Index, sym: &Symbol, new: &str) -> Result<(), RenameError> {
@@ -394,19 +397,17 @@ mod tests {
     }
 
     #[test]
-    fn rename_accepts_endpoints_but_refuses_fields() {
+    fn rename_accepts_endpoints_and_fields() {
         let (tmp, a) = setup();
         let app = a.file_for(&tmp.path().join("app/app.veld")).unwrap();
-        let e = rename(&a, app, off(&a, app, "list", 1), "all").unwrap();
-        assert_eq!(e.changes.unwrap().values().map(Vec::len).sum::<usize>(), 1);
-        let field = off(&a, app, "r: Role", 0);
-        assert_eq!(
-            prepare_rename(&a, app, field).unwrap_err(),
-            RenameError::FieldRenameUnavailable
-        );
-        assert_eq!(
-            rename(&a, app, field, "renamed").unwrap_err(),
-            RenameError::FieldRenameUnavailable
-        );
+        let count = |at, new| {
+            let edit = rename(&a, app, at, new).unwrap();
+            edit.changes.unwrap().values().map(Vec::len).sum::<usize>()
+        };
+        assert_eq!(count(off(&a, app, "list", 1), "all"), 1);
+        assert_eq!(count(off(&a, app, "r: Role", 0), "role"), 1);
+        // The name of the other field of `Order`: the compiler refuses it.
+        let taken = rename(&a, app, off(&a, app, "r: Role", 0), "a").unwrap_err();
+        assert!(matches!(taken, RenameError::WouldBreak { .. }), "{taken:?}");
     }
 }

@@ -145,9 +145,30 @@ pub struct Analysis {
     /// The packages each service package consumes (`consumes` of `veld.toml`): the services a
     /// saga may call.
     pub consumes: BTreeMap<String, Vec<String>>,
+    /// What was compiled, kept so that a rename can be tried before it is offered.
+    input: CompileInput,
+    prefixes: BTreeMap<String, String>,
 }
 
 impl Analysis {
+    /// The index of this project with some files replaced: `texts` holds the new text by file.
+    /// Nothing is written and nothing else of the analysis changes.
+    #[must_use]
+    pub fn index_with(&self, texts: &BTreeMap<FileId, String>) -> Index {
+        let mut input = self.input.clone();
+        for (id, text) in texts {
+            let Some(f) = self.index.file(*id) else {
+                continue;
+            };
+            let packages = input.packages.iter_mut().filter(|p| p.name == f.package);
+            let mut files = packages.flat_map(|p| &mut p.files);
+            if let Some(source) = files.find(|s| s.path == f.rel_path) {
+                source.text.clone_from(text);
+            }
+        }
+        index::index_prefixed(&input, &self.prefixes)
+    }
+
     #[must_use]
     pub fn meta(&self, id: FileId) -> Option<&FileMeta> {
         self.files.get(id.0 as usize)
@@ -247,6 +268,8 @@ impl Workspace {
             config_path,
             config_error,
             consumes,
+            input,
+            prefixes,
         }
     }
 

@@ -13,6 +13,7 @@ use std::mem::{Discriminant, discriminant};
 use std::path::{Path, PathBuf};
 
 use lsp_types::WorkspaceEdit;
+use veld_compiler::FileId;
 use veld_compiler::index::RefTarget;
 use veld_compiler::syntax::lexer::{Tok, lex};
 use veld_lsp::nav;
@@ -132,7 +133,7 @@ fn damage(
 }
 
 /// Every identifier of the project, by file and offset.
-fn identifiers(a: &Analysis) -> Vec<(veld_compiler::FileId, u32, String)> {
+fn identifiers(a: &Analysis) -> Vec<(FileId, u32, String)> {
     let mut out = Vec::new();
     for f in a.index.files.iter().filter(|f| a.uri(f.id).is_some()) {
         for t in lex(a.index.sources.text(f.id).unwrap(), f.id).tokens {
@@ -154,33 +155,45 @@ fn edits(e: &WorkspaceEdit) -> BTreeSet<String> {
         .collect()
 }
 
+/// Where the name at `at` is defined, or `None` for a word that names nothing of the project.
+fn definition(a: &Analysis, file: FileId, at: u32) -> Option<String> {
+    let symbol = query::symbol_at(&a.index, file, at);
+    if symbol.is_some_and(|h| kind(&h.symbol) == "other") {
+        return None;
+    }
+    let def = nav::definition(a, file, at)?;
+    Some(format!("{} {:?}", def.uri.as_str(), def.range))
+}
+
+/// The kind of each symbol by the place that defines it. What is not here is a name of the rules
+/// language: a fact, a policy, a lambda variable.
+fn kinds(a: &Analysis) -> BTreeMap<String, &'static str> {
+    let ids = identifiers(a).into_iter();
+    ids.filter_map(|(file, at, _)| {
+        let hit = query::symbol_at(&a.index, file, at).filter(|h| h.is_definition)?;
+        Some((definition(a, file, at)?, kind(&hit.symbol)))
+    })
+    .collect()
+}
+
 #[derive(Default)]
 struct Tally {
     accepted: usize,
-    refused: usize,
+    refused: Vec<String>,
     damaged: Vec<String>,
 }
 
-/// Renames each symbol to a name nobody uses, from its declaration and from each of its uses.
+/// Renames each symbol to a name nobody uses, from its declaration and from each of its uses:
+/// all of them must give the same edit.
 fn sweep(p: &Project) -> BTreeMap<&'static str, Tally> {
     let mut ws = Workspace::new(Some(p.root.clone()));
     let a = ws.analyze(None);
-    let before = bindings(&a);
+    let (before, kinds) = (bindings(&a), kinds(&a));
     let mut out: BTreeMap<&'static str, Tally> = BTreeMap::new();
-    let mut by_symbol: BTreeMap<String, Option<BTreeSet<String>>> = BTreeMap::new();
+    let mut by_name: BTreeMap<String, Option<BTreeSet<String>>> = BTreeMap::new();
     for (file, at, name) in identifiers(&a) {
-        let Some(hit) = query::symbol_at(&a.index, file, at) else {
-            assert!(nav::rename(&a, file, at, "zzRenamed").is_err());
-            continue;
-        };
-        if kind(&hit.symbol) == "other" {
-            continue;
-        }
-        let new = if name.starts_with(char::is_uppercase) {
-            "ZzRenamed"
-        } else {
-            "zzRenamed"
-        };
+        let upper = name.starts_with(char::is_uppercase);
+        let new = if upper { "ZzRenamed" } else { "zzRenamed" };
         let result = nav::rename(&a, file, at, new);
         assert_eq!(
             nav::prepare_rename(&a, file, at).is_ok(),
@@ -188,10 +201,14 @@ fn sweep(p: &Project) -> BTreeMap<&'static str, Tally> {
             "{}: prepareRename and rename disagree about `{name}` at {at}",
             p.name
         );
+        let Some(def) = definition(&a, file, at) else {
+            assert!(result.is_err(), "{}: `{name}` at {at}", p.name);
+            continue;
+        };
         let found = result.as_ref().ok().map(edits);
         // A use under an import alias is refused although its declaration is not.
-        let key = format!("{:?} {name}", hit.symbol);
-        if let Some(first) = by_symbol.get(&key) {
+        let key = format!("{def} {name}");
+        if let Some(first) = by_name.get(&key) {
             assert_eq!(
                 *first, found,
                 "{}: `{name}` at {at} edits other places",
@@ -199,11 +216,16 @@ fn sweep(p: &Project) -> BTreeMap<&'static str, Tally> {
             );
             continue;
         }
-        by_symbol.insert(key, found);
-        let tally = out.entry(kind(&hit.symbol)).or_default();
-        let Ok(edit) = result else {
-            tally.refused += 1;
-            continue;
+        by_name.insert(key, found);
+        let tally = out
+            .entry(kinds.get(&def).copied().unwrap_or("local"))
+            .or_default();
+        let edit = match result {
+            Ok(edit) => edit,
+            Err(why) => {
+                tally.refused.push(format!("{name}: {why}"));
+                continue;
+            }
         };
         tally.accepted += 1;
         if let Some(why) = damage(&mut ws, &a, &before, edit) {
@@ -220,10 +242,10 @@ fn report(name: &str, tallies: &BTreeMap<&'static str, Tally>) -> String {
             s,
             "{name} {k}: accepted {}, refused {}, damaged {}",
             t.accepted,
-            t.refused,
+            t.refused.len(),
             t.damaged.len()
         );
-        for d in &t.damaged {
+        for d in t.damaged.iter().chain(&t.refused) {
             let _ = writeln!(s, "    {d}");
         }
     }
@@ -231,17 +253,34 @@ fn report(name: &str, tallies: &BTreeMap<&'static str, Tally>) -> String {
 }
 
 /// Renames each symbol that can be renamed to every other name of the project: a name that is
-/// free in one file may be taken in another, or by another kind of name.
+/// free in one file may be taken in another, or by another kind of name. The pairs are shared out
+/// between threads, each with buffers of its own.
 fn collisions(p: &Project) -> (usize, Vec<String>) {
+    let shards: Vec<_> = std::thread::scope(|scope| {
+        let run = |shard| scope.spawn(move || collisions_in(p, shard));
+        let running: Vec<_> = (0..SHARDS).map(run).collect();
+        running.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let accepted = shards.iter().map(|(n, _)| n).sum();
+    (accepted, shards.into_iter().flat_map(|(_, d)| d).collect())
+}
+
+const SHARDS: usize = 4;
+
+fn collisions_in(p: &Project, shard: usize) -> (usize, Vec<String>) {
     let mut ws = Workspace::new(Some(p.root.clone()));
     let a = ws.analyze(None);
     let before = bindings(&a);
     let ids = identifiers(&a);
     let names: BTreeSet<&str> = ids.iter().map(|(_, _, n)| n.as_str()).collect();
+    let definitions = ids.iter().filter(|(file, at, _)| {
+        let def = nav::definition(&a, *file, *at);
+        let start = a.lines(*file).unwrap().position(*at as usize);
+        def.is_some_and(|d| d.range.start == start && Some(&d.uri) == a.uri(*file))
+    });
     let (mut accepted, mut damaged) = (0, Vec::new());
-    for (file, at, name) in &ids {
-        let definition = query::symbol_at(&a.index, *file, *at).is_some_and(|h| h.is_definition);
-        if !definition || nav::prepare_rename(&a, *file, *at).is_err() {
+    for (file, at, name) in definitions.skip(shard).step_by(SHARDS) {
+        if nav::prepare_rename(&a, *file, *at).is_err() {
             continue;
         }
         for new in names.iter().filter(|n| *n != name) {
@@ -277,34 +316,58 @@ fn check_collisions(p: &Project) {
     assert!(damaged.is_empty(), "{damaged:#?}");
 }
 
-// The uses in rules, examples and sagas are why most names of these three are refused.
+// What these refuse: `body` and `query` parameters, the labels of rules (part of a rule's
+// identity) and the caller when its `principal` line gives it no name.
 
 #[test]
 fn renames_in_the_rules_contract_are_safe() {
-    let accepted = [("declaration", 3), ("endpoint", 1), ("service", 1)];
+    let accepted = [
+        ("declaration", 9),
+        ("endpoint", 9),
+        ("field", 20),
+        ("local", 13),
+        ("parameter", 5),
+        ("service", 1),
+        ("variant", 5),
+    ];
     check_sweep(&fixture("bookings"), &accepted);
 }
 
 #[test]
 fn renames_in_the_platform_contract_are_safe() {
-    let accepted = [("declaration", 5), ("endpoint", 3), ("service", 2)];
+    let accepted = [
+        ("declaration", 9),
+        ("endpoint", 9),
+        ("field", 26),
+        ("local", 9),
+        ("parameter", 4),
+        ("service", 5),
+        ("variant", 4),
+    ];
     check_sweep(&fixture("platform"), &accepted);
 }
 
 #[test]
 fn renames_in_the_extras_contract_are_safe() {
-    let accepted = [("declaration", 2), ("endpoint", 1), ("service", 1)];
+    let accepted = [
+        ("declaration", 5),
+        ("endpoint", 1),
+        ("field", 8),
+        ("local", 5),
+        ("parameter", 1),
+        ("service", 1),
+        ("variant", 2),
+    ];
     check_sweep(&fixture("extras"), &accepted);
 }
-
-// Contracts without rules, over several files and packages: everything the compiler records can
-// be renamed, so a guard that refuses too much fails here.
 
 #[test]
 fn renames_across_the_library_packages_are_safe() {
     let accepted = [
         ("declaration", 9),
         ("endpoint", 6),
+        ("field", 18),
+        ("parameter", 3),
         ("service", 2),
         ("variant", 7),
     ];
@@ -316,6 +379,8 @@ fn renames_across_the_microservices_are_safe() {
     let accepted = [
         ("declaration", 31),
         ("endpoint", 26),
+        ("field", 88),
+        ("parameter", 11),
         ("service", 5),
         ("variant", 24),
     ];
