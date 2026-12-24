@@ -82,6 +82,8 @@ pub enum RenameError {
     /// `at` is the file and line of the use, so that the user can look at it.
     #[error("`{name}` cannot be renamed: the use at {at} would be left behind")]
     UseLeftBehind { name: String, at: String },
+    #[error("`{name}` cannot be renamed: the translation at {at} names it, change that key first")]
+    Translated { name: String, at: String },
     #[error("fix the syntax error at {0} first: until then a rename cannot be checked")]
     Unchecked(String),
     #[error("renaming to `{new}` would break the contract: {why}")]
@@ -154,6 +156,12 @@ fn plan(a: &Analysis, file: FileId, offset: u32) -> Result<Plan<'_>, RenameError
         return Err(RenameError::UseLeftBehind {
             name: name.to_owned(),
             at: place(a, s),
+        });
+    }
+    if let Some(at) = rename_guard::translated_at(a, &target, name) {
+        return Err(RenameError::Translated {
+            name: name.to_owned(),
+            at,
         });
     }
     if let Some(d) = rename_guard::syntax_error(ix) {
@@ -409,5 +417,35 @@ mod tests {
         // The name of the other field of `Order`: the compiler refuses it.
         let taken = rename(&a, app, off(&a, app, "r: Role", 0), "a").unwrap_err();
         assert!(matches!(taken, RenameError::WouldBreak { .. }), "{taken:?}");
+    }
+
+    #[test]
+    fn a_translated_name_is_not_renamed_away_from_its_catalog() {
+        let tmp = tempfile::tempdir().unwrap();
+        let toml = "[service]\nname = \"shop\"\n";
+        let contract = "model Order {\n  n: int\n  rule some: n > 0 message \"none\"\n}\nmodel Plain {\n  n: int\n}\n";
+        for (p, t) in [
+            ("veld.toml", toml),
+            ("contracts/a.veld", contract),
+            (
+                "messages/ar.toml",
+                "# Arabic\n\"shop/Order.some\" = \"x\"\n",
+            ),
+        ] {
+            let path = tmp.path().join(p);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, t).unwrap();
+        }
+        let a = Workspace::new(Some(tmp.path().to_path_buf())).analyze(None);
+        assert_eq!(a.config_error, None);
+        let file = a.file_for(&tmp.path().join("contracts/a.veld")).unwrap();
+        let refused = RenameError::Translated {
+            name: "Order".into(),
+            at: "ar.toml:2".into(),
+        };
+        let at = off(&a, file, "Order", 0);
+        assert_eq!(rename(&a, file, at, "Sale").unwrap_err(), refused);
+        assert_eq!(prepare_rename(&a, file, at).unwrap_err(), refused);
+        assert!(rename(&a, file, off(&a, file, "Plain", 0), "Sale").is_ok());
     }
 }

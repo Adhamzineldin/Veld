@@ -12,6 +12,7 @@
 //! costs a contract.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 
 use veld_compiler::index::{Index, IndexedFile, RefTarget};
 use veld_compiler::syntax::ast::{self, DeclKind};
@@ -132,6 +133,47 @@ pub(crate) fn binds_by_name(target: &Target, name: &str) -> bool {
 pub(crate) fn syntax_error(ix: &Index) -> Option<&Diagnostic> {
     let mut errors = ix.diagnostics.iter().filter(|d| d.is_error());
     errors.find(|d| d.code.starts_with("E00"))
+}
+
+/// The catalog line that translates a message of `target`, as `ar.toml:3`. A key spells the
+/// name (`"shop/Order.notEmpty"`), and a catalog is not a contract, so a rename leaves it alone.
+pub(crate) fn translated_at(a: &Analysis, target: &Target, name: &str) -> Option<String> {
+    let key = catalog_key(&a.index, target, name)?;
+    a.catalogs.values().find_map(|dir| {
+        let mut files: Vec<_> = fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        files.sort();
+        let catalogs = files
+            .iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "toml"));
+        catalogs.into_iter().find_map(|path| {
+            let text = fs::read_to_string(path).ok()?;
+            let line = text.lines().position(|l| l.contains(&key))? + 1;
+            Some(format!("{}:{line}", path.file_name()?.to_string_lossy()))
+        })
+    })
+}
+
+/// How the message keys of `target` start (`veld_ir::message_keys`).
+fn catalog_key(ix: &Index, target: &Target, name: &str) -> Option<String> {
+    let (package, path) = match target {
+        Target::Symbol(Symbol::Decl(d)) => (&ix.decls.get(*d)?.package, name.to_owned()),
+        Target::Symbol(Symbol::Service(s)) => (&ix.services.get(*s)?.package, name.to_owned()),
+        Target::Symbol(Symbol::Endpoint { service, .. }) => {
+            let s = ix.services.get(*service)?;
+            (&s.package, format!("{}.{name}", s.name))
+        }
+        Target::Defined(def) => {
+            let f = ix.file(def.file)?;
+            f.ast.policies.iter().find(|p| p.name.span == *def)?;
+            (&f.package, name.to_owned())
+        }
+        Target::Symbol(_) => return None,
+    };
+    Some(format!("{package}/{path}."))
 }
 
 // ---- once the edits are known --------------------------------------------------------------

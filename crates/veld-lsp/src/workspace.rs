@@ -145,6 +145,9 @@ pub struct Analysis {
     /// The packages each service package consumes (`consumes` of `veld.toml`): the services a
     /// saga may call.
     pub consumes: BTreeMap<String, Vec<String>>,
+    /// The directory of message catalogs of each service package. Their keys spell the names of
+    /// declarations, services, endpoints and policies (`spec/platform.md` section 22).
+    pub catalogs: BTreeMap<String, PathBuf>,
     /// What was compiled, kept so that a rename can be tried before it is offered.
     input: CompileInput,
     prefixes: BTreeMap<String, String>,
@@ -237,6 +240,10 @@ impl Workspace {
         let (input, paths) = builder.finish(project.as_ref());
         let prefixes = project.as_ref().map(Project::prefixes).unwrap_or_default();
         let consumes = input.consumes.clone();
+        let packages = project.iter().flat_map(|p| &p.packages);
+        let catalogs = packages
+            .filter_map(|p| Some((p.name.clone(), p.messages.as_ref()?.dir.clone())))
+            .collect();
         let index = index::index_prefixed(&input, &prefixes);
         let (sigs, stale) = match &index.ir {
             Some(ir) => (Sigs::from_ir(ir), false),
@@ -268,6 +275,7 @@ impl Workspace {
             config_path,
             config_error,
             consumes,
+            catalogs,
             input,
             prefixes,
         }
