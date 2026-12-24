@@ -141,6 +141,13 @@ fn turning_validation_off_warns_about_rules() {
     assert!(warnings(&ruled, Value::Null).is_empty());
     let plain = compile_text(PING, "shop");
     assert!(warnings(&plain, json!({ "validate": false })).is_empty());
+    let guarded = compile_text(
+        "model Stay { guests: int }\nservice Rooms at \"/rooms\" {\n  @auth(none)\n  post \"/\" hold(body: Stay) -> string {\n    require body.guests <= 10\n  }\n}",
+        "shop",
+    );
+    let off = warnings(&guarded, json!({ "validate": false }));
+    assert_eq!(off.len(), 1, "{off:?}");
+    assert!(off[0].message.contains("`Rooms.hold`"), "{off:?}");
 }
 
 /// Only what the selected services reach is generated.

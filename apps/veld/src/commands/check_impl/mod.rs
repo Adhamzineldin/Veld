@@ -104,7 +104,9 @@ impl Run<'_> {
             return Ok(self.result("stale", ""));
         }
         let handlers = self.app.handlers.clone();
-        self.unwritten(&handlers);
+        for member in unwritten(&handlers, &self.sources) {
+            self.missing(member.part, member.name, &member.why, member.at);
+        }
         let compiled = match self.app.language {
             Language::TypeScript => typescript::compile(&self.app, &self.sources),
             Language::Java => java::compile(&self.app, &self.sources),
@@ -160,27 +162,6 @@ impl Run<'_> {
         let plan = output::check(&target.out, &files)
             .map_err(|e| user(format!("target `{}`: {e}", target.name)))?;
         Ok(plan.is_stale())
-    }
-
-    /// What no compiler reports: an interface that nothing mentions, and a stub that still fails.
-    fn unwritten(&mut self, handlers: &Handlers) {
-        for part in &handlers.parts {
-            let sources = self.sources.clone();
-            let used = uses(&sources, part);
-            for m in &part.members {
-                let stub = stub_message(&part.service, &m.contract);
-                let file = used
-                    .iter()
-                    .find(|s| s.mentions(&part.type_name) && s.text.contains(&stub));
-                if let Some(file) = file {
-                    let at = Some((file.path.clone(), file.line_of(&stub).unwrap_or(1), 1));
-                    self.missing(part, &m.contract, "only the stub is there", at);
-                } else if used.is_empty() {
-                    let why = format!("nothing in the application uses `{}`", part.type_name);
-                    self.missing(part, &m.contract, &why, None);
-                }
-            }
-        }
     }
 
     /// `E1401` or `E1402` for one member of an interface.
@@ -292,6 +273,45 @@ impl Run<'_> {
         };
         self.ui.finding(&self.names, &finding);
     }
+}
+
+/// A member of a generated interface that the application does not implement.
+struct Unwritten<'h> {
+    part: &'h Part,
+    name: &'h str,
+    why: String,
+    at: Option<(PathBuf, u32, u32)>,
+}
+
+/// What no compiler reports: an interface that nothing mentions, and a stub that still fails.
+fn unwritten<'h>(handlers: &'h Handlers, sources: &[SourceFile]) -> Vec<Unwritten<'h>> {
+    let mut out = Vec::new();
+    for part in &handlers.parts {
+        let used = uses(sources, part);
+        for m in &part.members {
+            let stub = stub_message(&part.service, &m.contract);
+            let file = used
+                .iter()
+                .find(|s| s.mentions(&part.type_name) && s.text.contains(&stub));
+            let (why, at) = if let Some(file) = file {
+                let line = file.line_of(&stub).unwrap_or(1);
+                let at = Some((file.path.clone(), line, 1));
+                ("only the stub is there".to_string(), at)
+            } else if used.is_empty() {
+                let why = format!("nothing in the application uses `{}`", part.type_name);
+                (why, None)
+            } else {
+                continue;
+            };
+            out.push(Unwritten {
+                part,
+                name: &m.contract,
+                why,
+                at,
+            });
+        }
+    }
+    out
 }
 
 /// A member name as a compiler prints it: without the quotes of a name that is no identifier.

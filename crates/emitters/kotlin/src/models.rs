@@ -186,11 +186,15 @@ fn companion(
     ));
     object_schema(w, fc, d, fields)?;
     w.blank();
-    let json = fc.rt("Json");
-    let sent = fc.tree.is_sent(d.id);
-    read_fields(w, fc, fields, (&d.name, &d.name), "override", sent);
+    let members = Members {
+        class: &d.name,
+        fields,
+        modifier: "override",
+        sent: fc.tree.is_sent(d.id),
+    };
+    members.read(w, fc);
     w.blank();
-    write_fields(w, fc, fields, (&d.name, &json), "override", sent);
+    members.write(w, fc);
     w.close();
     Ok(())
 }
@@ -241,60 +245,64 @@ fn field_schema(fc: &mut FileCtx<'_, '_>, f: &Field) -> Vec<String> {
     args
 }
 
-/// `fun read(json: Json): X`, for the type `ty` built by the constructor `make`.
-fn read_fields(
-    w: &mut CodeWriter,
-    fc: &mut FileCtx<'_, '_>,
-    fields: &[Field],
-    (ty, make): (&str, &str),
-    modifier: &str,
+/// The class whose members `read` and `write` convert.
+struct Members<'a> {
+    class: &'a str,
+    fields: &'a [Field],
+    /// The visibility of the two functions, or `override`.
+    modifier: &'static str,
+    /// Whether a request can carry the class: a field the server sets may be absent there.
     sent: bool,
-) {
-    let json = fc.rt("Json");
-    let head = format!("{modifier} fun read(json: {json}): {ty}");
-    if fields.is_empty() {
-        w.line(format!("{head} = {make}()"));
-        return;
-    }
-    let codecs = fc.rt("Codecs");
-    w.open(head);
-    w.line(format!("val o = {codecs}.members(json)"));
-    w.open_with(format!("return {make}"), "(");
-    for (f, name) in fields.iter().zip(properties(fields)) {
-        let get = if nullable(f, sent) { "opt" } else { "req" };
-        let c = codec(fc, &f.ty);
-        w.line(format!("{name} = o.{get}({}, {c}),", kt_str(&f.wire)));
-    }
-    w.close_with(")");
-    w.close();
 }
 
-/// `fun write(value: X): Json`.
-fn write_fields(
-    w: &mut CodeWriter,
-    fc: &mut FileCtx<'_, '_>,
-    fields: &[Field],
-    (ty, result): (&str, &str),
-    modifier: &str,
-    sent: bool,
-) {
-    let json = fc.rt("Json");
-    let head = format!("{modifier} fun write(value: {ty}): {result}");
-    if fields.is_empty() {
-        w.line(format!("{head} = {json}.obj()"));
-        return;
+impl Members<'_> {
+    /// `fun read(json: Json): X`.
+    fn read(&self, w: &mut CodeWriter, fc: &mut FileCtx<'_, '_>) {
+        let Self {
+            class, modifier, ..
+        } = self;
+        let json = fc.rt("Json");
+        let head = format!("{modifier} fun read(json: {json}): {class}");
+        if self.fields.is_empty() {
+            w.line(format!("{head} = {class}()"));
+            return;
+        }
+        let codecs = fc.rt("Codecs");
+        w.open(head);
+        w.line(format!("val o = {codecs}.members(json)"));
+        w.open_with(format!("return {class}"), "(");
+        for (f, name) in self.fields.iter().zip(properties(self.fields)) {
+            let get = if nullable(f, self.sent) { "opt" } else { "req" };
+            let c = codec(fc, &f.ty);
+            w.line(format!("{name} = o.{get}({}, {c}),", kt_str(&f.wire)));
+        }
+        w.close_with(")");
+        w.close();
     }
-    w.open_with(format!("{head} = {json}.obj"), "(");
-    for (f, name) in fields.iter().zip(properties(fields)) {
-        let c = codec(fc, &f.ty);
-        let value = if nullable(f, sent) {
-            format!("value.{name}?.let({c}::write)")
-        } else {
-            format!("{c}.write(value.{name})")
-        };
-        w.line(format!("{} to {value},", kt_str(&f.wire)));
+
+    /// `fun write(value: X): Json`.
+    fn write(&self, w: &mut CodeWriter, fc: &mut FileCtx<'_, '_>) {
+        let Self {
+            class, modifier, ..
+        } = self;
+        let json = fc.rt("Json");
+        let head = format!("{modifier} fun write(value: {class}): {json}");
+        if self.fields.is_empty() {
+            w.line(format!("{head} = {json}.obj()"));
+            return;
+        }
+        w.open_with(format!("{head} = {json}.obj"), "(");
+        for (f, name) in self.fields.iter().zip(properties(self.fields)) {
+            let c = codec(fc, &f.ty);
+            let value = if nullable(f, self.sent) {
+                format!("value.{name}?.let({c}::write)")
+            } else {
+                format!("{c}.write(value.{name})")
+            };
+            w.line(format!("{} to {value},", kt_str(&f.wire)));
+        }
+        w.close_with(")");
     }
-    w.close_with(")");
 }
 
 fn error(
@@ -369,19 +377,15 @@ fn error_companion(
         "override fun create(data: {json}, status: {int}, op: {string}?): {name} = {name}(read(data), status, op)"
     ));
     w.blank();
-    if d.fields().is_empty() {
-        w.line(format!("private fun read(json: {json}): Data = Data()"));
-    } else {
-        read_fields(w, fc, d.fields(), ("Data", "Data"), "private", false);
-    }
+    let members = Members {
+        class: "Data",
+        fields: d.fields(),
+        modifier: "private",
+        sent: false,
+    };
+    members.read(w, fc);
     w.blank();
-    if d.fields().is_empty() {
-        w.line(format!(
-            "private fun write(value: Data): {json} = {json}.obj()"
-        ));
-    } else {
-        write_fields(w, fc, d.fields(), ("Data", &json), "private", false);
-    }
+    members.write(w, fc);
     w.close();
     Ok(())
 }

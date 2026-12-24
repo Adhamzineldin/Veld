@@ -1,7 +1,7 @@
 //! Types, literals and the code that reads and writes the wire form of a type.
 
 use veld_codegen::GenDiagnostic;
-use veld_ir::{Constraints, Decl, Field, Literal, Scalar, StringFormat, Type};
+use veld_ir::{Constraints, Decl, Field, Literal, Scalar, Type};
 
 use crate::names;
 use crate::tree::{Form, Tree};
@@ -106,7 +106,7 @@ pub fn schema_expr(tree: &Tree<'_>, ty: &Type, constraints: &Constraints) -> Str
         out.push_str(&format!(".pattern({})", swift_str(p)));
     }
     if let Some(f) = c.format {
-        out.push_str(&format!(".format({})", swift_str(format_name(f))));
+        out.push_str(&format!(".format({})", swift_str(f.name())));
     }
     out
 }
@@ -117,16 +117,6 @@ fn number(x: f64) -> String {
         format!("{x:.0}")
     } else {
         swift_double(x)
-    }
-}
-
-fn format_name(f: StringFormat) -> &'static str {
-    match f {
-        StringFormat::Email => "email",
-        StringFormat::Uri => "uri",
-        StringFormat::Hostname => "hostname",
-        StringFormat::Ipv4 => "ipv4",
-        StringFormat::Ipv6 => "ipv6",
     }
 }
 
