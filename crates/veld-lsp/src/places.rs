@@ -29,7 +29,8 @@ pub(crate) type Read<'a> = &'a dyn Fn(&Path) -> Option<String>;
 pub(crate) enum Certainty {
     /// Its config says so.
     Stated,
-    /// Its config has a mistake. These are what it read before the mistake and what its text names.
+    /// Its config has a mistake, but it is known what the project read before it, or the file is
+    /// fine and only the workspace around it does not list it.
     Remembered,
     /// Its config has a mistake and nothing says what it read before, so it may read more.
     Guessed,
@@ -64,6 +65,14 @@ impl<'a> Configs<'a> {
             Some(reads.iter().map(|dir| dir_key(dir)).collect())
         });
         Some((root, reads.clone()?))
+    }
+
+    /// The directories that the file at `path` reads as a project of its own, for one that the
+    /// workspace around it does not list. It reads the same ones as soon as it is listed.
+    fn read_alone(&self, path: &Path) -> Option<Vec<PathBuf>> {
+        let text = (self.read)(path).or_else(|| fs::read_to_string(path).ok())?;
+        let project = config::resolve(path.parent()?, &text, &[]).ok()?;
+        Some(directories_read(&project))
     }
 }
 
@@ -105,6 +114,12 @@ impl Place {
         // that is fine does not know the member, and the error is about the file itself.
         let unlisted = configs.project_of(&around.join(CONFIG_FILE)).is_some();
         let root = if unlisted { dir.to_path_buf() } else { around };
+        if let Some(reads) = unlisted.then(|| configs.read_alone(path)).flatten() {
+            return Self {
+                certainty: Certainty::Remembered,
+                ..Self::new(root, reads)
+            };
+        }
         Self {
             certainty: Certainty::Guessed,
             ..Self::new(root, directories_named(path, configs.read))

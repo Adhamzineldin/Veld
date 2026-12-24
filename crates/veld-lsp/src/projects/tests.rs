@@ -1032,3 +1032,35 @@ fn loose_files_that_a_broken_config_mentions_know_each_other() {
         assert_eq!(found.unwrap_or_default().len(), 3, "version {version}");
     }
 }
+
+#[test]
+fn a_member_that_is_not_listed_stops_only_the_renames_in_what_it_reads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let listed = "[workspace]\nname = \"w\"\nmembers = [\"app\", \"tools\"]\n";
+    let user = with_a_wider_reader(tmp.path(), listed);
+    let other = "[library]\nname = \"o\"\ncontracts = \"../other\"\n";
+    write(
+        tmp.path(),
+        &[
+            ("w/app/contracts/money.veld", MONEY),
+            ("z/veld.toml", other),
+            ("other/money.veld", MONEY),
+        ],
+    );
+    let mut p = Projects::new(vec![tmp.path().to_path_buf()]);
+    p.refresh();
+    let root = tmp.path().join("w/veld.toml");
+    p.open(&root, 1, listed.replace(", \"tools\"", ""));
+    p.refresh();
+    let shown = problems(&p);
+    assert!(
+        shown.contains(&"tools/veld.toml: E0710".into()),
+        "{shown:?}"
+    );
+    let refused = RenameError::Unchecked("the mistake shown in `tools/veld.toml`".into());
+    assert_eq!(cash(&p, &user, USE), Err(refused));
+    // Its workspace, which had it before, and a project that has nothing to do with it.
+    for free in ["w/app/contracts/money.veld", "other/money.veld"] {
+        assert_eq!(rename_money(&p, &tmp.path().join(free)), Ok(1), "{free}");
+    }
+}

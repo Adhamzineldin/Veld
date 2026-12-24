@@ -422,7 +422,7 @@ impl Projects {
         for path in configs {
             let mut place = Place::of_config(&path, &mut open);
             let key = path_key(&path);
-            if place.is_broken() {
+            if place.certainty == Certainty::Guessed {
                 let known = self.known_reads.remove(&key);
                 let before = known.or_else(|| Some(saved.project_of(&path)?.1));
                 if let Some(reads) = before {
