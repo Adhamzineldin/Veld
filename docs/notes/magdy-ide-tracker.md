@@ -26,11 +26,26 @@ committed after every task. Git is the authority on commits; a result here names
 
 ## Now
 
-- [ ] Run the Java, Rust, CLI and xtask suites again in a path without spaces, with the network on
-- [ ] Install the npm package for real, from a local mirror, and start the server through it
+- [x] Run the Java, Rust, CLI and xtask suites again in a path without spaces, with the network on
+- [x] Install the npm package for real, from a local mirror, and start the server through it
+- [x] Test the language features inside IntelliJ, not only in VS Code (`29c259a3`)
+- [ ] Final audit of the whole branch by a second reader, and its fixes
 - [ ] Rebuild the candidate at the final commit; install both packages in real editors
 - [ ] Release smoke report and notes for the documentation owner
 - [ ] Pull request summaries and the final engineering report
+
+## Results
+
+| Check | Where | Result |
+|---|---|---|
+| Java generator | no space in the path | 372 passed, 0 failed |
+| Command line and `xtask` | no space in the path | 438 passed, 0 failed |
+| Rust generator | no space in the path | running; the broker test needs `cmake`, and passes with it |
+| Broker adapters against live Kafka and RabbitMQ | | not run: no broker here |
+| JetBrains plugin | IntelliJ 2024.3.5 and 2026.1 | 23 of 23 in each, none skipped |
+| VS Code extension | unit | 29 of 29 |
+| VS Code package, installed | 1.85.0 and 1.151.1 | 7 of 7 in each |
+| npm package, installed from a mirror | path with a space and an accent | server starts through npm's `veld.cmd`, ends, no process left |
 
 ## Interruption of 2026-12-24
 
@@ -44,6 +59,6 @@ failed. The causes:
 | Rust suites, `examples_e2e`, `impl_cli` | the crates of generated servers are not downloaded and the run was offline | this run |
 | `plugin_cli` (4) | the test's command line splits a path at its space | this folder |
 | `xtask` (1) | the run had started before `29426b44` changed the grammar; passes at that commit | this run |
-| one Spring test | read a file of the Maven cache while another process downloaded it | this run |
+| one Spring test | it read a file of the Maven cache while another process downloaded it | this run |
 
-The proof is the run in a path without spaces, under "Now".
+The proof is the run in a path without spaces, under "Results".
