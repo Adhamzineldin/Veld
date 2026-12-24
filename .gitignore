@@ -21,6 +21,8 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 package-lock.json
+# The extension is packaged and tested with exactly these versions.
+!/editors/vscode/package-lock.json
 yarn.lock
 pnpm-lock.yaml
 
