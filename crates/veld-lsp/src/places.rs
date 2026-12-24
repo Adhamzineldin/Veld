@@ -7,6 +7,7 @@
 //! order: what it read before the mistake, what its strings name, and else that it is not known.
 
 use std::fs;
+use std::iter;
 use std::path::{Path, PathBuf};
 
 use veld_project::config::{self, CONFIG_FILE};
@@ -95,11 +96,11 @@ pub(crate) fn taken(place: &Place, others: &[&Place]) -> Vec<String> {
     roots.chain(reads()).cloned().collect()
 }
 
-/// The directories that the text of a config with a mistake may name: its strings, whatever they
-/// stand for. The text need not be TOML, because this is also asked while somebody types in it, and
-/// the mistake may be in the key `contracts` itself. A string that is something else names a
-/// directory that does not exist. The directories around the config are left out, because a `"/"`
-/// would claim everything.
+/// The directories that a config with a mistake may read: the default one and those its text
+/// names, which are its strings, whatever they stand for. The text need not be TOML, because this
+/// is also asked while somebody types in it, and the mistake may be in the key `contracts` itself.
+/// A string that is something else names a directory that does not exist. The directories around
+/// the config are left out, because a `"/"` would claim everything.
 fn directories_named(path: &Path, read: Read<'_>) -> Vec<PathBuf> {
     let Some(dir) = path.parent() else {
         return Vec::new();
@@ -107,7 +108,8 @@ fn directories_named(path: &Path, read: Read<'_>) -> Vec<PathBuf> {
     let text = read(path).or_else(|| fs::read_to_string(path).ok());
     let text = text.unwrap_or_default();
     let strings = text.lines().flat_map(|l| l.split(['"', '\'']).skip(1));
-    strings
+    iter::once("contracts")
+        .chain(strings)
         .map(|s| config::normalize(&dir.join(s)))
         .filter(|named| !dir.starts_with(named))
         .collect()
@@ -166,6 +168,7 @@ mod tests {
         let read = |_: &Path| Some(text.to_owned());
         let found = directories_named(Path::new("/w/app/veld.toml"), &read);
         assert!(!found.iter().any(|d| Path::new("/w/app").starts_with(d)));
+        assert!(found.iter().any(|d| dir_key(d) == "/w/app/contracts"));
         found.iter().any(|d| dir_key(d) == "/w/shared")
     }
 
