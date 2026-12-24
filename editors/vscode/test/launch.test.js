@@ -104,6 +104,9 @@ test("what cannot be started is explained", () => {
   };
   assert.match(findVeld(script, undefined, locked).problem, /is a script/);
   assert.match(findVeld(script, undefined, windows({ [script]: "@my-veld %*" })).problem, /is a script/);
+  for (const setting of [5, true, ["veld"]]) {
+    assert.match(findVeld(setting, undefined, host("linux", "x64", {})).problem, /not a text in quotes/);
+  }
   assert.match(findVeld("/nope/veld", undefined, host("linux", "x64", {})).problem, /`\/nope\/veld`.*no such file/);
 });
 

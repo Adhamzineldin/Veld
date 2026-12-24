@@ -1,6 +1,6 @@
 // Runs `veld` once and reports what happened. One command runs at a time, because two of them
 // could write the same generated files. No `vscode` import (see test/runner.test.js).
-import { ChildProcess, spawn } from "child_process";
+import { ChildProcess, ChildProcessWithoutNullStreams, spawn } from "child_process";
 import * as path from "path";
 
 export interface Result {
@@ -39,9 +39,16 @@ export class Runner {
       let cancelled = false;
       // Its own process group on macOS and Linux, so that the whole group can be stopped.
       const detached = process.platform !== "win32";
-      const child = spawn(job.exe, job.args, { cwd: job.cwd, shell: false, windowsHide: true, detached });
-      const streams = [child.stdout, child.stderr];
       const finish = (code: number, failure?: string): void => resolve({ code, text, cancelled, failure });
+      let child: ChildProcessWithoutNullStreams;
+      try {
+        child = spawn(job.exe, job.args, { cwd: job.cwd, shell: false, windowsHide: true, detached });
+      } catch (err) {
+        // Most failures are an `error` event, but a file that is no program makes `spawn` throw.
+        finish(127, err instanceof Error ? err.message : String(err));
+        return;
+      }
+      const streams = [child.stdout, child.stderr];
       const abandon = (): void => {
         streams.forEach((s) => s.destroy());
         finish(1);

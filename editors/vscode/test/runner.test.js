@@ -41,6 +41,22 @@ test("a program that does not exist fails without throwing, and the runner is fr
   assert.strictEqual((await runner.run(job(""))).code, 0);
 });
 
+test("a file that is no program fails without throwing, and the runner is free again", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "veld-"));
+  try {
+    const exe = path.join(dir, "veld.exe");
+    fs.writeFileSync(exe, "exit 127\n", { mode: 0o755 });
+    const runner = new Runner();
+    const result = await runner.run({ ...job(""), exe });
+    assert.strictEqual(result.code, 127);
+    // Other systems give such a file to a shell, which runs it.
+    assert.ok(result.failure || process.platform !== "win32", "the reason is known");
+    assert.strictEqual((await runner.run(job(""))).code, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
 test("only one command runs, and cancelling ends its process", async () => {
   const runner = new Runner();
   const j = job("console.log(process.pid);setInterval(()=>{},1000)");
@@ -56,8 +72,13 @@ test("only one command runs, and cancelling ends its process", async () => {
   await assert.rejects(runner.run(job("")));
 });
 
-/** A program that starts another one, prints its id and then does `rest`. */
-const parent = (child, rest, options = {}) => {
+/**
+ * A program that starts another one, prints its id and then does `rest`. Node on Windows ends its
+ * children with itself, which would hide a missing stop, so they are detached there. Elsewhere that
+ * would take them out of the group.
+ */
+const parent = (child, rest) => {
+  const options = { detached: process.platform === "win32" };
   const args = `process.execPath,["-e",${JSON.stringify(child)}],${JSON.stringify({ stdio: "inherit", ...options })}`;
   return job(`const c=require("child_process").spawn(${args});console.log(c.pid);${rest}`);
 };
@@ -90,16 +111,16 @@ test("cancelling ends what the program started as well", async () => {
 
 test("a command can be cancelled when only a program it left behind has its output", async () => {
   const runner = new Runner();
-  // Node on Windows ends its children with itself, unless they are detached.
-  const detached = process.platform === "win32";
-  const j = parent("setTimeout(()=>{},5000)", "c.unref();setTimeout(()=>process.exit(0),200)", { detached });
+  const j = parent("setTimeout(()=>{},8000)", "c.unref();setTimeout(()=>process.exit(0),200)");
   const started = new Promise((resolve) => (j.onOutput = resolve));
   const running = runner.run(j);
   const pid = Number(await started);
   await new Promise((resolve) => setTimeout(resolve, 1000));
   assert.strictEqual(runner.busy, true, "the output is still open");
+  const before = Date.now();
   runner.cancel();
   assert.strictEqual((await running).cancelled, true);
+  assert.ok(Date.now() - before < 3000, "it does not wait for the end of the other program");
   assert.strictEqual((await runner.run(job(""))).code, 0);
   try {
     process.kill(pid);
@@ -108,14 +129,16 @@ test("a command can be cancelled when only a program it left behind has its outp
   }
 });
 
-test("disposing waits for the end of the command", async () => {
+test("disposing waits for the end of the command and of what it started", async () => {
   const runner = new Runner();
-  const j = job("console.log(process.pid);setInterval(()=>{},1000)");
+  const j = parent("setTimeout(()=>{},30000)", "");
   const started = new Promise((resolve) => (j.onOutput = resolve));
-  void runner.run(j);
+  let ended = false;
+  void runner.run(j).then(() => (ended = true));
   const pid = Number(await started);
   await runner.dispose();
-  assert.throws(() => process.kill(pid, 0));
+  assert.strictEqual(ended, true);
+  assert.ok(await gone(pid));
   await assert.rejects(runner.run(job("")));
 });
 

@@ -65,7 +65,11 @@ const NPM_LAUNCHER = /[\\/]bin[\\/]veld\.js$/;
  * up on PATH, and a path is used as it is: relative to `base` (the workspace folder), or to the
  * home directory after `~`.
  */
-export function findVeld(setting: string | undefined, base: string | undefined, host: Host = machine): Found {
+export function findVeld(setting: unknown, base: string | undefined, host: Host = machine): Found {
+  // Settings are written by hand, and VS Code passes on a value of a wrong type.
+  if (setting !== undefined && setting !== null && typeof setting !== "string") {
+    return { problem: `\`veld.path\` is \`${JSON.stringify(setting)}\`, which is not a text in quotes.` };
+  }
   const wanted = unquoted((setting ?? "").trim()) || "veld";
   const p = pathOf(host);
   const isPath = /[\\/]/.test(wanted) || p.isAbsolute(wanted);

@@ -155,8 +155,15 @@ const tests = {
     await settings().update("path", path.join(root, "missing", "veld"), vscode.ConfigurationTarget.Global);
     await until("the server to stop", async () => (await hovers()).length === 0);
     assert.strictEqual(await call("veld.validate"), undefined);
-    // Neither a value of a wrong type nor a program that waits for ever keeps the next one away.
+    // Neither a value of a wrong type, a file that is no program nor a program that waits for ever
+    // keeps the next one away, and a check of a saved file does not either.
     await settings().update("path", 5, vscode.ConfigurationTarget.Global);
+    const text = path.join(root, "veld-text.exe");
+    fs.writeFileSync(text, "exit 127\n", { mode: 0o755 });
+    await settings().update("path", text, vscode.ConfigurationTarget.Global);
+    await replace(shop, "service ", "// Saved.\nservice ");
+    await shop.save();
+    assert.strictEqual(await call("veld.validate"), 127);
     const silent = process.platform === "win32" ? path.join(process.env.SystemRoot, "System32", "findstr.exe") : "/usr/bin/grep";
     await settings().update("path", silent, vscode.ConfigurationTarget.Global);
     await settings().update("path", good, vscode.ConfigurationTarget.Global);

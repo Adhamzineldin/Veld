@@ -36,10 +36,8 @@ class Extension implements vscode.Disposable {
   // ---- the program ---------------------------------------------------------------------------
 
   private find(): Found {
-    // Settings are written by hand, and VS Code passes on a value of a wrong type.
     const setting = vscode.workspace.getConfiguration("veld").get<unknown>("path");
-    const wanted = typeof setting === "string" ? setting : undefined;
-    return findVeld(wanted, vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
+    return findVeld(setting, vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
   }
 
   /** The program, after telling the user what is wrong when there is none. */
@@ -264,8 +262,12 @@ class Extension implements vscode.Disposable {
     this.setStatus("$(sync~spin) Veld", `Running ${title}`);
     const check = this.runVeld(found.exe, VALIDATE.args, dir);
     this.savedCheck = check;
-    this.report(title, await check);
-    this.savedCheck = undefined;
+    try {
+      this.report(title, await check);
+    } finally {
+      // The next command waits for this check, so it must not stay, however it ended.
+      this.savedCheck = undefined;
+    }
   }
 
   private setStatus(text: string, tooltip: string, failed = false): void {
