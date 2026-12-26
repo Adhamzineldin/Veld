@@ -33,6 +33,7 @@ const SNAPSHOT: &str = "veld.lock.ir.json";
 /// Limit recovery work even when a directory contains build outputs or a large catalog.
 const MAX_READ: usize = 20_000;
 const MAX_SCAN_DEPTH: usize = 128;
+const MAX_SPECULATIVE_ENTRIES: usize = 1_000;
 const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_SCAN_BYTES: usize = 32 * 1024 * 1024;
 
@@ -41,6 +42,7 @@ const MAX_SCAN_BYTES: usize = 32 * 1024 * 1024;
 struct Unsure {
     /// The key of its directory.
     key: String,
+    reads: Vec<String>,
     config: String,
     /// How many of its configs do not say what they read.
     lost: usize,
@@ -60,6 +62,20 @@ impl Unsure {
             1 => !both.is_empty() && !is_within(&self.key, both),
             _ => true,
         }
+    }
+
+    fn may_need_unread(&self, unread: &Unread, file: &str) -> bool {
+        let overlaps =
+            |dir| is_within(&unread.key, dir) || (unread.directory && is_within(dir, &unread.key));
+        if overlaps(&self.key) || self.reads.iter().any(|dir| overlaps(dir)) {
+            return true;
+        }
+        let nearest = if unread.directory && is_within(file, &unread.key) {
+            file
+        } else {
+            &unread.key
+        };
+        self.may_read_both(nearest, file)
     }
 }
 
@@ -120,12 +136,18 @@ impl Text {
     }
 }
 
+/// A candidate source path the search could not inspect or finish scanning.
+#[derive(Debug)]
+struct Unread {
+    key: String,
+    directory: bool,
+}
+
 /// The texts on the disk.
 #[derive(Debug, Default)]
 pub(crate) struct Saved {
     texts: Vec<Text>,
-    /// There are more texts than are read, so every name may be in one.
-    is_cut: bool,
+    unread: Vec<Unread>,
 }
 
 /// The texts that a project may have which does not know what it needs.
@@ -146,6 +168,7 @@ impl Mentions {
         let unsure = places.filter(|p| p.certainty >= Certainty::Unlisted);
         let projects = unsure.map(|p| Unsure {
             key: p.key.clone(),
+            reads: p.reads.keys().cloned().collect(),
             config: p.config_name(),
             lost: p.lost,
             is_asking: p.certainty == Certainty::Guessed || has_errors(p),
@@ -198,8 +221,15 @@ impl Mentions {
             }
             Readers::Snapshot(i) => self.projects.get(*i).filter(|p| p.is_asking),
         };
-        let any = || asking().next().filter(|_| self.saved.is_cut);
-        let found = texts.find_map(may_use).or_else(any);
+        let incomplete = || {
+            asking().find(|project| {
+                self.saved
+                    .unread
+                    .iter()
+                    .any(|unread| project.may_need_unread(unread, file))
+            })
+        };
+        let found = texts.find_map(may_use).or_else(incomplete);
         found.map(|p| p.config.as_str())
     }
 }
@@ -247,20 +277,22 @@ impl<'a> Search<'a> {
                     text,
                 });
             }
-            self.directory(&place.root, 0);
+            self.directory(&place.root, 0, MAX_READ);
             for dir in place.reads.values() {
-                self.directory(dir, 0);
+                self.directory(dir, 0, MAX_READ);
             }
         }
         if self.unsure.iter().any(|p| p.lost > 0) {
-            folders.iter().for_each(|dir| self.directory(dir, 0));
+            folders
+                .iter()
+                .for_each(|dir| self.directory(dir, 0, MAX_READ));
         }
         self.found
     }
 
-    fn directory(&mut self, dir: &Path, depth: usize) {
-        if depth > MAX_SCAN_DEPTH {
-            self.found.is_cut = true;
+    fn directory(&mut self, dir: &Path, depth: usize, entry_limit: usize) {
+        if depth > MAX_SCAN_DEPTH || self.read >= entry_limit {
+            self.unread(dir, true);
             return;
         }
         // A broken workspace can present member globs as candidate paths. On Windows the
@@ -280,8 +312,9 @@ impl<'a> Search<'a> {
         let entries = match fs::read_dir(dir) {
             Ok(entries) => entries,
             Err(error) => {
-                self.found.is_cut |=
-                    !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory);
+                if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) {
+                    self.unread(dir, true);
+                }
                 return;
             }
         };
@@ -290,25 +323,33 @@ impl<'a> Search<'a> {
         // after a build output can also be a legitimate source module.
         let is_whole = self.unsure.iter().any(|p| p.may_read(&key));
         for entry in entries {
-            if self.read >= MAX_READ {
-                self.found.is_cut = true;
+            if self.read >= entry_limit {
+                self.unread(dir, true);
                 return;
             }
             self.read += 1;
             let Ok(entry) = entry else {
-                self.found.is_cut = true;
+                self.unread(dir, true);
                 continue;
             };
             // Links are not followed.
+            let path = entry.path();
             let Ok(kind) = entry.file_type() else {
-                self.found.is_cut = true;
+                self.unread(&path, true);
                 continue;
             };
-            let path = entry.path();
             let name = entry.file_name();
-            let possible_source = matches!(name.to_str(), Some("build" | "target" | "dist"));
+            let possible_source = matches!(
+                name.to_str(),
+                Some("build" | "target" | "dist" | "node_modules")
+            );
             if kind.is_dir() && (is_whole || is_searched(&name) || possible_source) {
-                self.directory(&path, depth + 1);
+                let limit = if possible_source && !is_whole {
+                    entry_limit.min(self.read + MAX_SPECULATIVE_ENTRIES)
+                } else {
+                    entry_limit
+                };
+                self.directory(&path, depth + 1, limit);
             } else if kind.is_file()
                 && self.is_text(&path, &key)
                 && let Some(bytes) = self.read_text(&path)
@@ -327,11 +368,18 @@ impl<'a> Search<'a> {
         let result = fs::File::open(path)
             .and_then(|file| file.take(limit as u64 + 1).read_to_end(&mut bytes));
         if result.is_err() || bytes.len() > limit {
-            self.found.is_cut = true;
+            self.unread(path, false);
             return None;
         }
         self.bytes += bytes.len();
         Some(bytes)
+    }
+
+    fn unread(&mut self, path: &Path, directory: bool) {
+        self.found.unread.push(Unread {
+            key: dir_key(path),
+            directory,
+        });
     }
 
     fn add(&mut self, path: &Path, text: String) {
@@ -446,5 +494,37 @@ mod tests {
         assert_eq!(of("c:/w/a/x.veld", "c:/w/a/b/y.veld"), "c:/w/a");
         assert_eq!(of("c:/w/ab/x.veld", "c:/w/a/x.veld"), "c:/w");
         assert_eq!(of("c:/w/x.veld", "d:/w/x.veld"), "");
+    }
+    #[test]
+    fn an_incomplete_cache_only_blocks_renames_that_may_share_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let cache = root.join("cache/node_modules");
+        fs::create_dir_all(&cache).unwrap();
+        for i in 0..=MAX_SPECULATIVE_ENTRIES {
+            fs::write(cache.join(format!("{i}.txt")), "").unwrap();
+        }
+        fs::create_dir(root.join("tools")).unwrap();
+        let mut guess = Place::new(root.join("tools"), []);
+        guess.certainty = Certainty::Guessed;
+        guess.lost = 1;
+        let search = Search::new([&guess].into_iter());
+        let mentions = Mentions {
+            saved: search.on_disk(&[root.to_owned()]).into(),
+            ..Mentions::new([&guess].into_iter(), |_| false)
+        };
+        assert_eq!(mentions.saved.unread.len(), 1);
+        let possible_reader = path_key(&root.join("cache/contract.veld"));
+        let unrelated_reader = path_key(&root.join("app/contract.veld"));
+        assert!(
+            mentions
+                .config_of("Test", &possible_reader, false)
+                .is_some()
+        );
+        assert!(
+            mentions
+                .config_of("Test", &unrelated_reader, false)
+                .is_none()
+        );
     }
 }

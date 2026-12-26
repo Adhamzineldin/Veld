@@ -132,7 +132,7 @@ fn u2_a_text_of_a_member_that_is_not_listed_is_also_one_of_the_broken_project() 
 /// A module of the project is called `build`, as in a product about builds.
 #[test]
 fn u3_a_contract_in_a_directory_called_build_beside_a_lost_config() {
-    for dir in ["build", "target", "dist"] {
+    for dir in ["build", "target", "dist", "node_modules"] {
         let jobs = "use lib:money.{Money}\nmodel Job {\n  m: Money\n}\n";
         let app = "[service]\nname = \"app\"\ncontracts = \"api\"\n";
         let lib = "[library]\nname = \"lib\"\ncontracts = \"../../one\"\n";
@@ -173,7 +173,7 @@ fn u3_a_contract_in_a_directory_called_build_beside_a_lost_config() {
 /// The same in one service: its lost directory has a module `build`.
 #[test]
 fn u3b_a_module_called_build_in_the_lost_directory() {
-    for dir in ["build", "target", "dist"] {
+    for dir in ["build", "target", "dist", "node_modules"] {
         let jobs = "use common.money.{Money}\nmodel Job {\n  m: Money\n}\n";
         let tmp = u_window(&[
             ("shared/common/veld.toml", U_SERVICE),
