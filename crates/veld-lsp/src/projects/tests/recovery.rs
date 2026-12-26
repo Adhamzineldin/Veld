@@ -197,3 +197,50 @@ fn u3b_a_module_called_build_in_the_lost_directory() {
         );
     }
 }
+
+/// The declarations of a project and its translations can live in separate directories.
+#[test]
+fn u4_custom_catalog_bindings_survive_broken_project_config() {
+    let order = "model Order {\n  n: int\n  rule some: n > 0 message \"none\"\n}\n";
+    let tools = "[service]\nname = \"t\"\ncontracts = \"../shared\"\nmessages = \"i18n\"\n";
+    for catalog in [
+        r#""t/Order.some" = "Unrelated""#,
+        r#""t/\u004Frder.some" = "Unrelated""#,
+    ] {
+        let tmp = u_window(&[
+            ("shared/common/veld.toml", U_SERVICE),
+            ("shared/common/order.veld", order),
+            (
+                "shared/common/unrelated.veld",
+                "model Unrelated {\n  n: int\n}\n",
+            ),
+            ("tools/veld.toml", tools),
+            ("tools/i18n/ar.toml", catalog),
+        ]);
+        let root = tmp.path();
+        write(root, &[("tools/veld.toml", "[service]\nname = \"t\"\n[")]);
+        let p = u_open(root, &[""]);
+        let mend = [("tools/veld.toml", tools)];
+        let target = "shared/common/order.veld";
+        let (analysis, file) = p.locate(&root.join(target)).unwrap();
+        assert!(matches!(
+            nav::prepare_rename(analysis, file, 6),
+            Err(RenameError::Unchecked(_))
+        ));
+        assert!(matches!(
+            u_rename(&p, root, (target, "model "), "Renamed", &mend),
+            Err(RenameError::Unchecked(_))
+        ));
+        assert!(
+            u_rename(
+                &p,
+                root,
+                ("shared/common/unrelated.veld", "model "),
+                "Plain",
+                &mend
+            )
+            .unwrap()
+            .is_empty()
+        );
+    }
+}

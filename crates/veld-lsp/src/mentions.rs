@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use veld_compiler::FileId;
+use veld_compiler::messages::{is_language_tag, parse_catalog};
 use veld_compiler::syntax::{ast, parser};
 
 use crate::places::{Certainty, Place, is_config, is_within};
@@ -103,8 +104,11 @@ impl Text {
     /// Whether it may import `name` from the contract with the key `file`. Anything but a contract
     /// without a mistake may.
     fn may_import(&self, name: &str, file: &str) -> bool {
+        if !self.key.ends_with(".veld") {
+            return true;
+        }
         let parsed = parser::parse(&self.text, FileId(0));
-        if !self.key.ends_with(".veld") || !parsed.diagnostics.is_empty() {
+        if !parsed.diagnostics.is_empty() {
             return true;
         }
         let is_from_there = |u: &ast::Use| {
@@ -339,6 +343,14 @@ impl<'a> Search<'a> {
             .filter_map(|(i, place)| has(place, &key).then_some(i))
             .collect();
         let readers = Readers::Source(readers);
+        // A valid TOML key can spell a name using escapes. Translated values do not bind names.
+        let text = if key.ends_with(".toml")
+            && let Ok(catalog) = parse_catalog(&text)
+        {
+            catalog.into_keys().collect::<Vec<_>>().join("\n")
+        } else {
+            text
+        };
         self.found.texts.push(Text { key, readers, text });
     }
 
@@ -351,8 +363,16 @@ impl<'a> Search<'a> {
     /// Whether a file in the directory `dir` is a contract or a message catalog.
     fn is_text(&self, path: &Path, dir: &str) -> bool {
         let is = |extension: &str| path.extension().is_some_and(|e| e == extension);
-        let may_be_catalogs =
-            || dir.ends_with("/messages") || self.unsure.iter().any(|p| p.reads.contains_key(dir));
+        let may_be_catalogs = || {
+            let language = path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .is_some_and(is_language_tag);
+            dir.ends_with("/messages")
+                || self.unsure.iter().any(|p| {
+                    p.reads.contains_key(dir) || (p.lost > 0 && language && is_within(dir, &p.key))
+                })
+        };
         is("veld") || (is("toml") && !is_config(path) && may_be_catalogs())
     }
 }

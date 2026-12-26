@@ -521,5 +521,12 @@ mod tests {
         assert_eq!(rename(&a, file, at, "Sale").unwrap_err(), refused);
         assert_eq!(prepare_rename(&a, file, at).unwrap_err(), refused);
         assert!(rename(&a, file, off(&a, file, "Plain", 0), "Sale").is_ok());
+        fs::write(
+            tmp.path().join("messages/ar.toml"),
+            "# Arabic\n\"shop/\\u004Frder.some\" = \"x\"\n",
+        )
+        .unwrap();
+        assert_eq!(rename(&a, file, at, "Sale").unwrap_err(), refused);
+        assert_eq!(prepare_rename(&a, file, at).unwrap_err(), refused);
     }
 }
