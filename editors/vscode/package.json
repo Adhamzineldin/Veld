@@ -220,7 +220,7 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "package": "vsce package",
-    "test": "npm run compile && node --test test/cli.test.js test/launch.test.js test/lifecycle.test.js test/project.test.js test/runner.test.js",
+    "test": "npm run compile && node --test test/cli.test.js test/launch.test.js test/lifecycle.test.js test/project.test.js test/runner.test.js test/host-executable.test.js",
     "test:host": "npm run compile && node test/host/run.js",
     "lint": "tsc -p ./ --noEmit"
   },
