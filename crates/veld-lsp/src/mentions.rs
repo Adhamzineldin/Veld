@@ -12,6 +12,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -28,8 +29,11 @@ use crate::workspace::is_searched;
 /// Only the snapshot tells that then.
 const SNAPSHOT: &str = "veld.lock.ir.json";
 
-/// How many directories and texts are read.
+/// Limit recovery work even when a directory contains build outputs or a large catalog.
 const MAX_READ: usize = 20_000;
+const MAX_SCAN_DEPTH: usize = 128;
+const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_SCAN_BYTES: usize = 32 * 1024 * 1024;
 
 /// A project of which it is not known what it needs.
 #[derive(Debug)]
@@ -203,6 +207,7 @@ pub(crate) struct Search<'a> {
     /// The keys of the directories that were read.
     seen: BTreeSet<String>,
     read: usize,
+    bytes: usize,
     found: Saved,
 }
 
@@ -215,6 +220,7 @@ impl<'a> Search<'a> {
             unsure,
             seen: BTreeSet::new(),
             read: 0,
+            bytes: 0,
             found: Saved::default(),
         }
     }
@@ -224,10 +230,10 @@ impl<'a> Search<'a> {
     pub fn on_disk(mut self, folders: &[PathBuf]) -> Saved {
         for (i, place) in self.unsure.clone().into_iter().enumerate() {
             let path = place.root.join(SNAPSHOT);
-            let snapshot = (place.lost > 1).then(|| fs::read_to_string(&path).ok());
-            if let Some(ir) = snapshot
-                .flatten()
-                .and_then(|text| serde_json::from_str(&text).ok())
+            if place.lost > 1
+                && path.is_file()
+                && let Some(bytes) = self.read_text(&path)
+                && let Ok(ir) = serde_json::from_slice(&bytes)
             {
                 let mut text = String::new();
                 add_values(&ir, &mut text);
@@ -237,47 +243,91 @@ impl<'a> Search<'a> {
                     text,
                 });
             }
-            self.directory(&place.root);
+            self.directory(&place.root, 0);
             for dir in place.reads.values() {
-                self.directory(dir);
+                self.directory(dir, 0);
             }
         }
         if self.unsure.iter().any(|p| p.lost > 0) {
-            folders.iter().for_each(|dir| self.directory(dir));
+            folders.iter().for_each(|dir| self.directory(dir, 0));
         }
         self.found
     }
 
-    fn directory(&mut self, dir: &Path) {
+    fn directory(&mut self, dir: &Path, depth: usize) {
+        if depth > MAX_SCAN_DEPTH {
+            self.found.is_cut = true;
+            return;
+        }
+        // A broken workspace can present member globs as candidate paths. On Windows the
+        // wildcard cannot name a directory, and read_dir would report an invalid path.
+        if cfg!(windows)
+            && dir.components().any(|component| {
+                matches!(component, std::path::Component::Normal(name)
+                if name.to_string_lossy().contains(['*', '?']))
+            })
+        {
+            return;
+        }
         let key = dir_key(dir);
         if !self.may_be_lost(&key) || !self.seen.insert(key.clone()) {
             return;
         }
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                self.found.is_cut |=
+                    !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory);
+                return;
+            }
         };
         self.read += 1;
-        // A package has every contract below its directory.
+        // A package has every contract below its directory. During recovery, a directory named
+        // after a build output can also be a legitimate source module.
         let is_whole = self.unsure.iter().any(|p| p.may_read(&key));
-        for entry in entries.flatten() {
+        for entry in entries {
             if self.read >= MAX_READ {
                 self.found.is_cut = true;
                 return;
             }
-            let path = entry.path();
-            // Links are not followed.
-            let Ok(kind) = entry.file_type() else {
+            self.read += 1;
+            let Ok(entry) = entry else {
+                self.found.is_cut = true;
                 continue;
             };
-            if kind.is_dir() && (is_whole || is_searched(&entry.file_name())) {
-                self.directory(&path);
-            } else if kind.is_file() && self.is_text(&path, &key) {
-                self.read += 1;
-                // A name has only ASCII letters, so it is also found in a file that is not UTF-8.
-                let text = fs::read(&path).unwrap_or_default();
-                self.add(&path, String::from_utf8_lossy(&text).into_owned());
+            // Links are not followed.
+            let Ok(kind) = entry.file_type() else {
+                self.found.is_cut = true;
+                continue;
+            };
+            let path = entry.path();
+            let name = entry.file_name();
+            let possible_source = matches!(name.to_str(), Some("build" | "target" | "dist"));
+            if kind.is_dir() && (is_whole || is_searched(&name) || possible_source) {
+                self.directory(&path, depth + 1);
+            } else if kind.is_file()
+                && self.is_text(&path, &key)
+                && let Some(bytes) = self.read_text(&path)
+            {
+                // Names are ASCII, so the lossy view also catches them in damaged source files.
+                self.add(&path, String::from_utf8_lossy(&bytes).into_owned());
             }
         }
+    }
+
+    /// Read only as much evidence as the scan can retain. An inaccessible or oversized
+    /// candidate is uncertainty, and must never be treated as evidence of an absent name.
+    fn read_text(&mut self, path: &Path) -> Option<Vec<u8>> {
+        let limit = MAX_TEXT_BYTES.min(MAX_SCAN_BYTES - self.bytes);
+        let mut bytes = Vec::new();
+        let result = fs::File::open(path)
+            .and_then(|file| file.take(limit as u64 + 1).read_to_end(&mut bytes));
+        if result.is_err() || bytes.len() > limit {
+            self.found.is_cut = true;
+            return None;
+        }
+        self.bytes += bytes.len();
+        Some(bytes)
     }
 
     fn add(&mut self, path: &Path, text: String) {

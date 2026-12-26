@@ -128,3 +128,72 @@ fn u2_a_text_of_a_member_that_is_not_listed_is_also_one_of_the_broken_project() 
             .is_empty()
     );
 }
+
+/// A module of the project is called `build`, as in a product about builds.
+#[test]
+fn u3_a_contract_in_a_directory_called_build_beside_a_lost_config() {
+    for dir in ["build", "target", "dist"] {
+        let jobs = "use lib:money.{Money}\nmodel Job {\n  m: Money\n}\n";
+        let app = "[service]\nname = \"app\"\ncontracts = \"api\"\n";
+        let lib = "[library]\nname = \"lib\"\ncontracts = \"../../one\"\n";
+        let tmp = u_window(&[
+            ("one/veld.toml", LIBRARY),
+            ("one/money.veld", MONEY),
+            (
+                "two/veld.toml",
+                "[workspace]\nname = \"w\"\nmembers = [\"app\", \"lib\"]\n",
+            ),
+            ("two/app/veld.toml", app),
+            (&format!("two/app/api/{dir}/jobs.veld"), jobs),
+            ("two/lib/veld.toml", lib),
+        ]);
+        let root = tmp.path();
+        write(
+            root,
+            &[
+                ("two/app/veld.toml", "[service]\nname =\n"),
+                ("two/lib/veld.toml", "[library]\nname =\n"),
+            ],
+        );
+        let p = u_open(root, &[""]);
+        let mend = [("two/app/veld.toml", app), ("two/lib/veld.toml", lib)];
+        let path = "one/money.veld";
+        let (analysis, file) = p.locate(&root.join(path)).unwrap();
+        assert!(nav::prepare_rename(analysis, file, 6).is_err(), "{dir}");
+        assert!(
+            matches!(
+                u_rename(&p, root, (path, "model "), "Renamed", &mend),
+                Err(RenameError::Unchecked(_))
+            ),
+            "{dir}"
+        );
+    }
+}
+
+/// The same in one service: its lost directory has a module `build`.
+#[test]
+fn u3b_a_module_called_build_in_the_lost_directory() {
+    for dir in ["build", "target", "dist"] {
+        let jobs = "use common.money.{Money}\nmodel Job {\n  m: Money\n}\n";
+        let tmp = u_window(&[
+            ("shared/common/veld.toml", U_SERVICE),
+            ("shared/common/money.veld", MONEY),
+            (&format!("shared/{dir}/jobs.veld"), jobs),
+            ("tools/veld.toml", U_TOOLS),
+        ]);
+        let root = tmp.path();
+        write(root, &[("tools/veld.toml", U_TOOLS_LOST)]);
+        let p = u_open(root, &[""]);
+        let mend = [("tools/veld.toml", U_TOOLS)];
+        let path = "shared/common/money.veld";
+        let (analysis, file) = p.locate(&root.join(path)).unwrap();
+        assert!(nav::prepare_rename(analysis, file, 6).is_err(), "{dir}");
+        assert!(
+            matches!(
+                u_rename(&p, root, (path, "model "), "Renamed", &mend),
+                Err(RenameError::Unchecked(_))
+            ),
+            "{dir}"
+        );
+    }
+}
