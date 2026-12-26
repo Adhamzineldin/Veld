@@ -212,7 +212,7 @@ fn the_id_of_the_last_good_build_is_shown_while_the_file_does_not_compile() {
     let good = ws.analyze(None);
     let broken = format!("{BOOKINGS}\nmodel Oops {{\n");
     ws.open(&tmp.path().join("c/m.veld"), broken);
-    let a = ws.analyze(Some(&good.sigs));
+    let a = ws.analyze(Some(&good));
     assert!(a.index.ir.is_none());
     let file = a.file_for(&tmp.path().join("c/m.veld")).unwrap();
     let off = BOOKINGS.find("rule endAfterStart").unwrap() + "rule ".len() + 1;

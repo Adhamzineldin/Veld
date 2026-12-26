@@ -84,7 +84,7 @@ extension to get completion, hover documentation and validation of `veld.toml` (
 | "`veld` was not found on PATH" though the terminal finds it | The editor has the `PATH` it was started with. Restart it after an installation, or set the path in the settings. |
 | A message that the program is Veld 1 | `veld --version` shows 0.x, usually from an old global npm installation. Install Veld 2, or set the path to it. |
 | A script that cannot be started (Windows) | A `.cmd` or `.bat` of your own is refused, because it would run through a shell. The one that npm writes for `@maayn/veld` works: the program behind it is started. |
-| No problems in a file | A file with a syntax error shows that error first. While its `veld.toml` has a mistake, only that and syntax errors are shown. A file outside every `veld.toml` is checked by itself, without lint levels or packages. |
+| No problems in a file | A file with a syntax error shows that error first. A missing custom contracts directory reports a configuration error. Navigation and references remain available in readable members. Full project diagnostics resume when the configuration is valid. A file outside every `veld.toml` is checked by itself, without lint levels or packages. |
 | A new message key is not known | Files in `messages/` are read from the disk: save them. |
 
 ## Limits
@@ -93,6 +93,8 @@ extension to get completion, hover documentation and validation of `veld.toml` (
   misplaced statement word (`E0003`).
 - `body` and `query` parameters, the names of rules and the principal without a name cannot be
   renamed.
+- When a project may share a contract or translation, the language server can refuse a rename.
+  Fix the configuration named in the message before retrying.
 
 ## Development
 

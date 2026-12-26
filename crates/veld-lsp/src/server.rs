@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use lsp_server::{Connection, Message, Notification, Request, Response};
 use lsp_types::notification::{
     DidChangeTextDocument, DidChangeWatchedFiles, DidChangeWorkspaceFolders, DidCloseTextDocument,
-    DidOpenTextDocument, DidSaveTextDocument, Exit, Notification as _, PublishDiagnostics,
+    DidOpenTextDocument, DidSaveTextDocument, Exit, Initialized, Notification as _,
+    PublishDiagnostics,
 };
 use lsp_types::request::{RegisterCapability, Request as _};
 use lsp_types::{
@@ -21,7 +22,7 @@ use lsp_types::{
     RenameOptions, SemanticTokens, SemanticTokensFullOptions, SemanticTokensOptions,
     SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, TextDocumentEdit,
     TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
-    TextDocumentSyncOptions, Uri, WorkspaceEdit, WorkspaceFolder,
+    TextDocumentSyncOptions, Uri, WatchKind, WorkspaceEdit, WorkspaceFolder,
     WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities, WorkspaceSymbolParams,
 };
 use serde::de::DeserializeOwned;
@@ -41,6 +42,8 @@ pub enum ServerError {
     Initialize(serde_json::Error),
     #[error("the client closed the connection")]
     Disconnected,
+    #[error("the client did not finish initialization")]
+    IncompleteInitialization,
 }
 
 const INVALID_PARAMS: i32 = -32602;
@@ -119,8 +122,8 @@ pub fn serve(connection: &Connection) -> Result<(), ServerError> {
         "capabilities": capabilities(),
         "serverInfo": {"name": "veld", "version": env!("CARGO_PKG_VERSION")},
     });
-    connection.initialize_finish(id, result)?;
     let mut server = Server::new(connection, &init);
+    server.finish_initialization(Response::new_ok(id, result))?;
     server.watch_files(&init);
     server.run()
 }
@@ -159,6 +162,39 @@ impl<'c> Server<'c> {
         }
     }
 
+    fn finish_initialization(&mut self, response: Response) -> Result<(), ServerError> {
+        self.conn
+            .sender
+            .send(response.into())
+            .map_err(|_| ServerError::Disconnected)?;
+        // Some clients open or update documents as soon as they receive the response, before
+        // sending Initialized. Retain the buffer events without publishing or answering requests.
+        for _ in 0..=128 {
+            let message = self
+                .conn
+                .receiver
+                .recv()
+                .map_err(|_| ServerError::Disconnected)?;
+            match message {
+                Message::Notification(n) if n.method == Initialized::METHOD => return Ok(()),
+                Message::Notification(n)
+                    if matches!(
+                        n.method.as_str(),
+                        DidOpenTextDocument::METHOD
+                            | DidChangeTextDocument::METHOD
+                            | DidCloseTextDocument::METHOD
+                    ) =>
+                {
+                    self.notification(n);
+                }
+                Message::Request(_) | Message::Response(_) | Message::Notification(_) => {
+                    return Err(ServerError::IncompleteInitialization);
+                }
+            }
+        }
+        Err(ServerError::IncompleteInitialization)
+    }
+
     /// Asks the client to report changes on the disk of what a project is made of: contracts,
     /// `veld.toml`, message catalogs and the lock of the installed packages.
     fn watch_files(&self, init: &InitializeParams) {
@@ -167,14 +203,19 @@ impl<'c> Server<'c> {
         if watched.and_then(|w| w.dynamic_registration) != Some(true) {
             return;
         }
-        let watcher = |glob: &str| FileSystemWatcher {
+        let watcher = |glob: &str, kind| FileSystemWatcher {
             glob_pattern: GlobPattern::String(glob.to_owned()),
-            kind: None,
+            kind,
         };
         let options = DidChangeWatchedFilesRegistrationOptions {
-            watchers: ["**/*.veld", "**/*.toml", "**/veld.lock"]
-                .map(watcher)
-                .into(),
+            watchers: vec![
+                watcher("**/*.veld", None),
+                watcher("**/*.toml", None),
+                watcher("**/veld.lock", None),
+                // Folder moves can be reported without an event for each enclosed source.
+                // Projects filters these create/delete events against configured roots.
+                watcher("**", Some(WatchKind::Create | WatchKind::Delete)),
+            ],
         };
         let registration = Registration {
             id: "veld-files".to_owned(),
