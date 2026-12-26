@@ -613,8 +613,24 @@ fn file_table(
 /// A missing directory is often a path being edited. Keep the last readable root of that
 /// package without replacing the current configuration of its healthy siblings.
 fn recover_missing_roots(project: &mut Project, previous: &Project) {
-    for pkg in &mut project.packages {
-        if is_missing(&pkg.root)
+    for pkg in project
+        .packages
+        .iter_mut()
+        .filter(|pkg| is_missing(&pkg.root))
+    {
+        let Some(member) = project
+            .members
+            .iter()
+            .find(|member| member.name == pkg.name)
+        else {
+            continue;
+        };
+        // Package names can be reassigned while an editor updates several members together.
+        let same_member = previous
+            .members
+            .iter()
+            .any(|old| old.name == member.name && old.file == member.file);
+        if same_member
             && let Some(old) = previous
                 .packages
                 .iter()

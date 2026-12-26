@@ -23,7 +23,7 @@ use veld_project::config;
 
 use crate::mentions::{Mentions, Saved, Search};
 use crate::places::{self, Certainty, Configs, Directories, Place, is_config, is_within};
-use crate::uri::{path_key, uri_to_path};
+use crate::uri::{dir_key, path_key, uri_to_path};
 use crate::workspace::{Analysis, Workspace};
 use crate::{diag, nav};
 
@@ -139,7 +139,7 @@ impl Projects {
     }
 
     fn read_roots_changed(&self, paths: &[PathBuf]) -> bool {
-        let paths: Vec<_> = paths.iter().map(|path| path_key(path)).collect();
+        let paths: Vec<_> = paths.iter().map(|path| dir_key(path)).collect();
         self.places_found()
             .flat_map(|place| &place.reads)
             .any(|(key, root)| {

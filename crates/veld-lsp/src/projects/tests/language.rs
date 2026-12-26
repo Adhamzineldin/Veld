@@ -276,3 +276,47 @@ fn missing_contracts_preserve_navigation_in_other_workspace_members() {
     assert!(!problems(&p).contains(&"w/veld.toml: E0700".to_owned()));
     check_references(&p);
 }
+
+#[test]
+fn a_reused_package_name_does_not_inherit_another_members_source_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        &[
+            (
+                "w/veld.toml",
+                "[workspace]\nname = \"w\"\nmembers = [\"one\", \"two\"]\n",
+            ),
+            (
+                "w/one/veld.toml",
+                "[library]\nname = \"shared\"\ncontracts = \".\"\n",
+            ),
+            (
+                "w/two/veld.toml",
+                "[library]\nname = \"second\"\ncontracts = \".\"\n",
+            ),
+            ("w/one/unique.veld", MONEY),
+        ],
+    );
+    let mut workspace = Workspace::new(Some(root.join("w")));
+    let original = workspace.analyze(None);
+    workspace.open(
+        &root.join("w/one/veld.toml"),
+        "[library]\nname = \"first\"\ncontracts = \".\"\n".into(),
+    );
+    workspace.open(
+        &root.join("w/two/veld.toml"),
+        "[library]\nname = \"shared\"\ncontracts = \"missing\"\n".into(),
+    );
+    let current = workspace.analyze(Some(&original));
+    assert!(current.has_broken_config());
+    let packages: Vec<_> = current
+        .index
+        .files
+        .iter()
+        .filter(|file| file.rel_path == "unique.veld")
+        .map(|file| file.package.as_str())
+        .collect();
+    assert_eq!(packages, ["first"]);
+}

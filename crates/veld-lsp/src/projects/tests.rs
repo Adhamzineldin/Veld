@@ -1356,3 +1356,27 @@ fn a_directory_that_is_made_after_its_config_ends_the_mistake() {
 }
 
 mod recovery;
+
+#[test]
+fn an_empty_contracts_root_created_with_a_trailing_slash_recovers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        &[(
+            "new/veld.toml",
+            "[service]\nname = \"new\"\ncontracts = \"api\"\n",
+        )],
+    );
+    let mut projects = Projects::new(vec![root.to_owned()]);
+    projects.refresh();
+    let config_error = "new/veld.toml: E0700".to_owned();
+    assert!(problems(&projects).contains(&config_error));
+
+    let directory = root.join("new/api");
+    fs::create_dir(&directory).unwrap();
+    let event = PathBuf::from(format!("{}/", directory.display()));
+    projects.disk_changed(&[event]);
+    projects.refresh();
+    assert!(!problems(&projects).contains(&config_error));
+}
