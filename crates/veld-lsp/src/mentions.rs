@@ -74,9 +74,16 @@ fn directory_of_both<'a>(one: &'a str, other: &str) -> &'a str {
 struct Text {
     /// The key of its path.
     key: String,
-    /// The position of the project that may have it. `None` when no project is known to have it.
-    of: Option<usize>,
+    readers: Readers,
     text: String,
+}
+
+#[derive(Debug)]
+enum Readers {
+    /// Every project that may own the path. Another project with a lost root may share it.
+    Source(Vec<usize>),
+    /// A generation snapshot can speak only for the project that wrote it.
+    Snapshot(usize),
 }
 
 impl Text {
@@ -172,9 +179,16 @@ impl Mentions {
         let saved = self.saved.texts.iter().filter(|text| !is_open(text));
         let texts = saved.chain(&self.open).filter(|text| text.has(name));
         let mut texts = texts.filter(|text| !is_imported || text.may_import(name, file));
-        let may_use = |text: &Text| match text.of {
-            Some(i) => self.projects.get(i).filter(|p| p.is_asking),
-            None => asking().find(|p| p.may_read_both(&text.key, file)),
+        let may_use = |text: &Text| match &text.readers {
+            Readers::Source(readers) => {
+                self.projects.iter().enumerate().find_map(|(i, project)| {
+                    // The declaration's own file is already checked by the rename plan. Otherwise
+                    // a lost project can read a second file even if another project already owns it.
+                    let overlaps = text.key != file && project.may_read_both(&text.key, file);
+                    (project.is_asking && (readers.contains(&i) || overlaps)).then_some(project)
+                })
+            }
+            Readers::Snapshot(i) => self.projects.get(*i).filter(|p| p.is_asking),
         };
         let any = || asking().next().filter(|_| self.saved.is_cut);
         let found = texts.find_map(may_use).or_else(any);
@@ -186,8 +200,6 @@ impl Mentions {
 pub(crate) struct Search<'a> {
     /// The projects, in the same order as in [`Mentions`].
     unsure: Vec<&'a Place>,
-    /// The keys of the directories that a project is known to read.
-    known: Vec<&'a String>,
     /// The keys of the directories that were read.
     seen: BTreeSet<String>,
     read: usize,
@@ -196,14 +208,11 @@ pub(crate) struct Search<'a> {
 
 impl<'a> Search<'a> {
     pub fn new(places: impl Iterator<Item = &'a Place>) -> Self {
-        let places: Vec<_> = places.collect();
-        let known = places.iter().filter(|p| p.certainty < Certainty::Guessed);
-        let known = known.flat_map(|p| p.reads.keys()).collect();
-        let mut unsure = places;
-        unsure.retain(|p| p.certainty >= Certainty::Unlisted);
+        let unsure = places
+            .filter(|p| p.certainty >= Certainty::Unlisted)
+            .collect();
         Self {
             unsure,
-            known,
             seen: BTreeSet::new(),
             read: 0,
             found: Saved::default(),
@@ -224,7 +233,7 @@ impl<'a> Search<'a> {
                 add_values(&ir, &mut text);
                 self.found.texts.push(Text {
                     key: path_key(&path),
-                    of: Some(i),
+                    readers: Readers::Snapshot(i),
                     text,
                 });
             }
@@ -273,13 +282,20 @@ impl<'a> Search<'a> {
 
     fn add(&mut self, path: &Path, text: String) {
         let key = path_key(path);
-        let of = self.unsure.iter().position(|p| has(p, &key));
-        self.found.texts.push(Text { key, of, text });
+        let readers = self
+            .unsure
+            .iter()
+            .enumerate()
+            .filter_map(|(i, place)| has(place, &key).then_some(i))
+            .collect();
+        let readers = Readers::Source(readers);
+        self.found.texts.push(Text { key, readers, text });
     }
 
-    /// Whether a project with a mistake may have what is in the directory `dir`, or nobody has it.
+    /// Each stated directory is searched directly. When a root is lost, also search the window:
+    /// finding a healthy owner of a file does not exclude another reader of the same directory.
     fn may_be_lost(&self, dir: &str) -> bool {
-        self.unsure.iter().any(|p| has(p, dir)) || !self.known.iter().any(|k| is_within(dir, k))
+        self.unsure.iter().any(|p| p.lost > 0 || has(p, dir))
     }
 
     /// Whether a file in the directory `dir` is a contract or a message catalog.
@@ -318,7 +334,7 @@ mod tests {
         let has = |text: &str, name| {
             let text = Text {
                 key: String::new(),
-                of: None,
+                readers: Readers::Source(Vec::new()),
                 text: text.to_owned(),
             };
             text.has(name)

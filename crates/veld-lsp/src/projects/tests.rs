@@ -1354,3 +1354,5 @@ fn a_directory_that_is_made_after_its_config_ends_the_mistake() {
     assert_eq!(of_configs(&p), [""; 0]);
     assert_eq!(rename_money(&p, &shared), Ok(3));
 }
+
+mod recovery;

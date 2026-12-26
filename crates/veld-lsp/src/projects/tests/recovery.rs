@@ -1,0 +1,130 @@
+use super::*;
+
+fn u_errors(root: &Path) -> Vec<String> {
+    let mut anew = Projects::new(vec![root.to_path_buf()]);
+    anew.refresh();
+    let all = anew.diagnostics().into_iter();
+    let errors = all.flat_map(|(uri, found)| {
+        let found = found.into_iter();
+        let found = found.filter(|d| d.severity == Some(lsp_types::DiagnosticSeverity::ERROR));
+        let file = uri.as_str().rsplit('/').next().unwrap().to_owned();
+        found.map(move |d| format!("{file}: {}", d.message.replace('\n', " | ")))
+    });
+    errors.collect()
+}
+
+fn u_window(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), files);
+    assert_eq!(
+        u_errors(tmp.path()),
+        [""; 0],
+        "the healthy window has errors"
+    );
+    tmp
+}
+
+fn u_open(root: &Path, folders: &[&str]) -> Projects {
+    let mut p = Projects::new(folders.iter().map(|f| root.join(f)).collect());
+    p.refresh();
+    p
+}
+
+/// Renames in the window `p`, writes the edits and mends the configs. The errors of a new window on
+/// all of `root`, or why it was refused.
+fn u_rename(
+    p: &Projects,
+    root: &Path,
+    (file, before): (&str, &str),
+    new: &str,
+    mend: &[(&str, &str)],
+) -> Result<Vec<String>, RenameError> {
+    let (a, id) = p.locate(&root.join(file)).expect("the file is known");
+    let text = a.index.sources.text(id).unwrap();
+    let at = text.find(before).expect("the place is there") + before.len();
+    let edit = nav::rename(a, id, u32::try_from(at).unwrap(), new)?;
+    for (uri, edits) in edit.changes.unwrap() {
+        let path = uri_to_path(&uri).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, sweep::apply(&text, edits)).unwrap();
+    }
+    write(root, mend);
+    Ok(u_errors(root))
+}
+
+const U_SERVICE: &str = "[service]\nname = \"common\"\ncontracts = \".\"\n";
+const U_TOOLS: &str = "[service]\nname = \"t\"\ncontracts = \"../shared\"\n";
+const U_TOOLS_LOST: &str = "[service]\nname = \"t\"\ncontracts =\n";
+const U_PRICE: &str = "model Price {\n  n: int\n}\n";
+
+/// The other contracts of the lost directory are in a healthy project of their own.
+#[test]
+fn u1_a_new_name_that_a_healthy_neighbour_in_the_lost_directory_has() {
+    let tmp = u_window(&[
+        ("shared/common/veld.toml", U_SERVICE),
+        ("shared/common/money.veld", MONEY),
+        (
+            "shared/orders/veld.toml",
+            &U_SERVICE.replace("common", "orders"),
+        ),
+        ("shared/orders/price.veld", U_PRICE),
+        ("tools/veld.toml", U_TOOLS),
+    ]);
+    let root = tmp.path();
+    write(root, &[("tools/veld.toml", U_TOOLS_LOST)]);
+    let p = u_open(root, &[""]);
+    let mend = [("tools/veld.toml", U_TOOLS)];
+    let target = ("shared/common/money.veld", "model ");
+    let (analysis, file) = p.locate(&root.join(target.0)).unwrap();
+    assert!(nav::prepare_rename(analysis, file, 6).is_ok());
+    assert!(matches!(
+        u_rename(&p, root, target, "Price", &mend),
+        Err(RenameError::Unchecked(_))
+    ));
+    assert!(
+        u_rename(&p, root, target, "Dollars", &mend)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// The first of two projects that may have a text asks for nothing, so the second is not asked.
+#[test]
+fn u2_a_text_of_a_member_that_is_not_listed_is_also_one_of_the_broken_project() {
+    let around = "[workspace]\nname = \"w\"\nmembers = [\"common\"]\n";
+    let listed = around.replace("[\"common\"]", "[\"common\", \"orders\"]");
+    let tmp = u_window(&[
+        ("shared/veld.toml", &listed),
+        ("shared/common/veld.toml", U_SERVICE),
+        ("shared/common/money.veld", MONEY),
+        (
+            "shared/orders/veld.toml",
+            &U_SERVICE.replace("common", "orders"),
+        ),
+        ("shared/orders/price.veld", U_PRICE),
+        ("tools/veld.toml", U_TOOLS),
+    ]);
+    let root = tmp.path();
+    // `orders` is new and not in `members` yet.
+    write(
+        root,
+        &[
+            ("tools/veld.toml", U_TOOLS_LOST),
+            ("shared/veld.toml", around),
+        ],
+    );
+    let p = u_open(root, &[""]);
+    let mend = [("tools/veld.toml", U_TOOLS), ("shared/veld.toml", &listed)];
+    let target = ("shared/common/money.veld", "model ");
+    let (analysis, file) = p.locate(&root.join(target.0)).unwrap();
+    assert!(nav::prepare_rename(analysis, file, 6).is_ok());
+    assert!(matches!(
+        u_rename(&p, root, target, "Price", &mend),
+        Err(RenameError::Unchecked(_))
+    ));
+    assert!(
+        u_rename(&p, root, target, "Dollars", &mend)
+            .unwrap()
+            .is_empty()
+    );
+}
