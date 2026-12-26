@@ -21,7 +21,7 @@ use lsp_types::{
     RenameOptions, SemanticTokens, SemanticTokensFullOptions, SemanticTokensOptions,
     SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, TextDocumentEdit,
     TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
-    TextDocumentSyncOptions, Uri, WorkspaceEdit, WorkspaceFolder,
+    TextDocumentSyncOptions, Uri, WatchKind, WorkspaceEdit, WorkspaceFolder,
     WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities, WorkspaceSymbolParams,
 };
 use serde::de::DeserializeOwned;
@@ -167,14 +167,19 @@ impl<'c> Server<'c> {
         if watched.and_then(|w| w.dynamic_registration) != Some(true) {
             return;
         }
-        let watcher = |glob: &str| FileSystemWatcher {
+        let watcher = |glob: &str, kind| FileSystemWatcher {
             glob_pattern: GlobPattern::String(glob.to_owned()),
-            kind: None,
+            kind,
         };
         let options = DidChangeWatchedFilesRegistrationOptions {
-            watchers: ["**/*.veld", "**/*.toml", "**/veld.lock"]
-                .map(watcher)
-                .into(),
+            watchers: vec![
+                watcher("**/*.veld", None),
+                watcher("**/*.toml", None),
+                watcher("**/veld.lock", None),
+                // Folder moves can be reported without an event for each enclosed source.
+                // Projects filters these create/delete events against configured roots.
+                watcher("**", Some(WatchKind::Create | WatchKind::Delete)),
+            ],
         };
         let registration = Registration {
             id: "veld-files".to_owned(),

@@ -124,13 +124,29 @@ impl Projects {
 
     /// Files changed on the disk.
     pub fn disk_changed(&mut self, paths: &[PathBuf]) {
-        // The mistake of a config may be a directory that is made or deleted now, and it is not
-        // known who reads the contracts.
-        let any_broken = self.places_found().any(Place::is_broken);
-        self.moved |= any_broken || paths.iter().any(|p| is_config(p));
+        let roots_changed = self.read_roots_changed(paths);
+        if !roots_changed && !paths.iter().any(|path| is_project_input(path)) {
+            return;
+        }
+        // A moved root changes ownership even if every project was healthy before the event.
+        // A broken project may also recover when an input appears in a newly created directory.
+        self.moved |= roots_changed
+            || self.places_found().any(Place::is_broken)
+            || paths.iter().any(|p| is_config(p));
         for p in &mut self.projects {
             p.dirty = true;
         }
+    }
+
+    fn read_roots_changed(&self, paths: &[PathBuf]) -> bool {
+        let paths: Vec<_> = paths.iter().map(|path| path_key(path)).collect();
+        self.places_found()
+            .flat_map(|place| &place.reads)
+            .any(|(key, root)| {
+                // Clients may report the directory itself or the files it contained.
+                paths.iter().any(|path| is_within(key, path))
+                    || (paths.iter().any(|path| is_within(path, key)) && !root.is_dir())
+            })
     }
 
     /// The version of an open file.
@@ -463,6 +479,12 @@ impl Projects {
         }
         places
     }
+}
+
+fn is_project_input(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext == "veld" || ext == "toml")
+        || path.file_name().is_some_and(|name| name == "veld.lock")
 }
 
 impl Project {

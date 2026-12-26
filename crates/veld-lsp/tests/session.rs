@@ -771,3 +771,92 @@ fn edits_name_the_version_they_are_for_when_the_client_takes_it() {
     assert_eq!(versions, expected);
     c.shutdown();
 }
+
+#[test]
+fn moving_a_contracts_root_refuses_rename_until_ownership_is_known() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let lib_config = "[library]\nname = \"lib\"\ncontracts = \"../../one/shared\"\n";
+    for (relative, text) in [
+        (
+            "one/veld.toml",
+            "[library]\nname = \"one\"\ncontracts = \".\"\n",
+        ),
+        ("one/shared/money.veld", "model Money {\n  n: int\n}\n"),
+        ("one/unrelated.veld", "model Independent {\n  n: int\n}\n"),
+        (
+            "two/veld.toml",
+            "[workspace]\nname = \"w\"\nmembers = [\"app\", \"lib\"]\n",
+        ),
+        (
+            "two/app/veld.toml",
+            "[library]\nname = \"app\"\ncontracts = \".\"\n",
+        ),
+        (
+            "two/app/a.veld",
+            "use lib:money.{Money}\nmodel A {\n  m: Money\n}\n",
+        ),
+        ("two/lib/veld.toml", lib_config),
+    ] {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    let mut c = Client::start_with(
+        &[root],
+        json!({"workspace": {"didChangeWatchedFiles": {"dynamicRegistration": true}}}),
+    );
+    let Message::Request(watch) = c.recv() else {
+        panic!("the server did not register its file watchers");
+    };
+    assert_eq!(watch.method, "client/registerCapability");
+    assert!(
+        watch.params["registrations"][0]["registerOptions"]["watchers"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"globPattern": "**", "kind": 5}))
+    );
+    c.send(Message::Response(lsp_server::Response::new_ok(
+        watch.id,
+        Value::Null,
+    )));
+
+    let old = root.join("one/shared");
+    let new = root.join("one/common");
+    fs::rename(&old, &new).unwrap();
+    c.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({"changes": [{"uri": uri(&old), "type": 3}, {"uri": uri(&new), "type": 1}]}),
+    );
+    let moved = uri(&new.join("money.veld"));
+    let position = json!({"textDocument": {"uri": moved}, "position": {"line": 0, "character": 7}});
+    let prepared = c.request_raw("textDocument/prepareRename", position);
+    let rename = c.rename(&moved, 0, 7);
+    for response in [prepared, rename] {
+        assert!(response.result.is_none());
+        let error = response.error.unwrap();
+        assert_eq!(error.code, -32803);
+        assert!(error.message.contains("two/veld.toml"), "{error:?}");
+    }
+
+    let independent = uri(&root.join("one/unrelated.veld"));
+    assert!(c.rename(&independent, 0, 7).result.is_some());
+
+    let config = root.join("two/lib/veld.toml");
+    fs::write(&config, lib_config.replace("/shared", "/common")).unwrap();
+    c.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({"changes": [{"uri": uri(&config), "type": 2}]}),
+    );
+    assert_eq!(
+        c.at(
+            "textDocument/definition",
+            &uri(&root.join("two/app/a.veld")),
+            2,
+            5
+        )["uri"],
+        moved,
+    );
+    c.shutdown();
+}
