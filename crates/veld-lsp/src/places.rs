@@ -7,8 +7,9 @@
 //! order: what it read before the mistake, in this window or by the file on the disk, what its
 //! strings name, and else that it is not known. Then only the names that it may use are (`mentions`).
 
+use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -51,6 +52,7 @@ pub(crate) struct Configs<'a> {
     read: Read<'a>,
     /// The directories that a project reads, by its root file. `None` for one with a mistake.
     loaded: BTreeMap<PathBuf, Option<Directories>>,
+    members_read: RefCell<BTreeSet<PathBuf>>,
 }
 
 impl<'a> Configs<'a> {
@@ -58,6 +60,7 @@ impl<'a> Configs<'a> {
         Self {
             read,
             loaded: BTreeMap::new(),
+            members_read: RefCell::default(),
         }
     }
 
@@ -67,8 +70,17 @@ impl<'a> Configs<'a> {
         let file = config::root_config(path, self.read).ok()?;
         let root = file.parent()?.to_path_buf();
         let read = self.read;
+        let members = &self.members_read;
         let reads = self.loaded.entry(file).or_insert_with_key(|file| {
-            let project = config::load_with(file, read).ok()?;
+            let project = config::load_with(file, &|path| {
+                // These members are selected by the loader, including members whose text
+                // later fails to parse. A window opened on one member still depends on them.
+                if path != file && path.starts_with(&root) {
+                    members.borrow_mut().insert(path.to_path_buf());
+                }
+                read(path)
+            })
+            .ok()?;
             // A directory that does not exist is a mistake as well: it is not known what it is.
             let mut contracts = project.packages.iter().map(|p| &p.root);
             if contracts.any(|dir| is_missing(dir)) {
@@ -77,6 +89,10 @@ impl<'a> Configs<'a> {
             Some(by_key(directories_read(&project)))
         });
         Some((root, reads.clone()?))
+    }
+
+    pub fn take_members(&mut self) -> BTreeSet<PathBuf> {
+        std::mem::take(self.members_read.get_mut())
     }
 
     /// The directories that the file at `path` reads, its contracts first. Only its own text is

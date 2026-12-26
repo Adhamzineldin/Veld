@@ -244,3 +244,54 @@ fn u4_custom_catalog_bindings_survive_broken_project_config() {
         );
     }
 }
+
+/// Only one member and the shared contracts are open. The member with the mistake is outside.
+#[test]
+fn u5_the_lost_config_is_a_member_outside_of_the_folders() {
+    let lib = "[library]\nname = \"lib\"\ncontracts = \"../../shared\"\n";
+    let order = "use common.money.{Money}\nmodel O {\n  m: Money\n}\n";
+    let tmp = u_window(&[
+        ("shared/common/veld.toml", U_SERVICE),
+        ("shared/common/money.veld", MONEY),
+        ("shared/orders/o.veld", order),
+        (
+            "two/veld.toml",
+            "[workspace]\nname = \"w\"\nmembers = [\"app\", \"lib\"]\n",
+        ),
+        ("two/app/veld.toml", LIBRARY),
+        (
+            "two/app/a.veld",
+            "use lib:orders.o.{O}\nmodel A {\n  o: O\n}\n",
+        ),
+        ("two/lib/veld.toml", lib),
+    ]);
+    let root = tmp.path();
+    write(root, &[("two/lib/veld.toml", "[library]\nname =\n")]);
+    let mend = [("two/lib/veld.toml", lib)];
+    let at = ("shared/common/money.veld", "model ");
+    // With the whole of `two` open it is refused.
+    let all = u_open(root, &["two", "shared"]);
+    assert!(u_rename(&all, root, at, "Renamed", &mend).is_err());
+    let p = u_open(root, &["two/app", "shared"]);
+    assert!(
+        problems(&p).iter().any(|e| e.contains("veld.toml")),
+        "{:?}",
+        problems(&p)
+    );
+    let (analysis, file) = p.locate(&root.join(at.0)).unwrap();
+    assert!(matches!(
+        nav::prepare_rename(analysis, file, 6),
+        Err(RenameError::Unchecked(_))
+    ));
+    assert!(matches!(
+        u_rename(&p, root, at, "Renamed", &mend),
+        Err(RenameError::Unchecked(_))
+    ));
+
+    write(root, &mend);
+    let repaired = u_open(root, &["two/app", "shared"]);
+    let uses = repaired
+        .references(&root.join(at.0), Position::new(0, 6), true)
+        .unwrap();
+    assert_eq!(uses.len(), 3);
+}

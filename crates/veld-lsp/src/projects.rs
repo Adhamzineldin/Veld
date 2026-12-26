@@ -12,7 +12,7 @@
 //! finds, but such a file is not renamed in, because a rename sees one project.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -438,15 +438,12 @@ impl Projects {
 
     /// The place of every project, outer ones first, then the folders with loose files.
     fn places(&mut self) -> Vec<Place> {
-        let configs = self.find_configs();
-        // Another project may be made where one was deleted.
-        self.known_reads
-            .retain(|config, _| self.configs.contains(config));
+        let mut configs = VecDeque::from(self.find_configs());
         let read = |p: &Path| self.documents.get(&path_key(p)).map(|d| d.text.clone());
         let mut open = Configs::new(&read);
         let mut saved = Configs::new(&|_| None);
         let mut places: Vec<Place> = Vec::new();
-        for path in configs {
+        while let Some(path) = configs.pop_front() {
             let mut place = Place::of_config(&path, &mut open);
             let key = path_key(&path);
             if place.certainty == Certainty::Guessed {
@@ -468,7 +465,16 @@ impl Projects {
                 Some(known) => known.join(place),
                 None => places.push(place),
             }
+            for member in open.take_members().into_iter().chain(saved.take_members()) {
+                if self.configs.insert(path_key(&member)) {
+                    configs.push_back(member);
+                }
+            }
         }
+        // Remember discovered members even when they are outside the editor's folder list.
+        // Drop the prior roots only after all currently reachable configs have been visited.
+        self.known_reads
+            .retain(|config, _| self.configs.contains(config));
         let mut folders = self.folders.clone();
         folders.sort_by_key(|f| f.components().count());
         for folder in folders {
