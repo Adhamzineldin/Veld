@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use lsp_server::{Connection, Message, Notification, Request, Response};
 use lsp_types::notification::{
     DidChangeTextDocument, DidChangeWatchedFiles, DidChangeWorkspaceFolders, DidCloseTextDocument,
-    DidOpenTextDocument, DidSaveTextDocument, Exit, Notification as _, PublishDiagnostics,
+    DidOpenTextDocument, DidSaveTextDocument, Exit, Initialized, Notification as _,
+    PublishDiagnostics,
 };
 use lsp_types::request::{RegisterCapability, Request as _};
 use lsp_types::{
@@ -41,6 +42,8 @@ pub enum ServerError {
     Initialize(serde_json::Error),
     #[error("the client closed the connection")]
     Disconnected,
+    #[error("the client did not finish initialization")]
+    IncompleteInitialization,
 }
 
 const INVALID_PARAMS: i32 = -32602;
@@ -119,8 +122,8 @@ pub fn serve(connection: &Connection) -> Result<(), ServerError> {
         "capabilities": capabilities(),
         "serverInfo": {"name": "veld", "version": env!("CARGO_PKG_VERSION")},
     });
-    connection.initialize_finish(id, result)?;
     let mut server = Server::new(connection, &init);
+    server.finish_initialization(Response::new_ok(id, result))?;
     server.watch_files(&init);
     server.run()
 }
@@ -157,6 +160,37 @@ impl<'c> Server<'c> {
             published: BTreeSet::new(),
             versioned_edits: edits.and_then(|e| e.document_changes) == Some(true),
         }
+    }
+
+    fn finish_initialization(&mut self, response: Response) -> Result<(), ServerError> {
+        self.conn
+            .sender
+            .send(response.into())
+            .map_err(|_| ServerError::Disconnected)?;
+        // Some clients open or update documents as soon as they receive the response, before
+        // sending Initialized. Retain the buffer events without publishing or answering requests.
+        for _ in 0..=128 {
+            let message = self
+                .conn
+                .receiver
+                .recv()
+                .map_err(|_| ServerError::Disconnected)?;
+            match message {
+                Message::Notification(n) if n.method == Initialized::METHOD => return Ok(()),
+                Message::Notification(n)
+                    if matches!(
+                        n.method.as_str(),
+                        DidOpenTextDocument::METHOD
+                            | DidChangeTextDocument::METHOD
+                            | DidCloseTextDocument::METHOD
+                    ) =>
+                {
+                    self.notification(n);
+                }
+                _ => return Err(ServerError::IncompleteInitialization),
+            }
+        }
+        Err(ServerError::IncompleteInitialization)
     }
 
     /// Asks the client to report changes on the disk of what a project is made of: contracts,

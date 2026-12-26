@@ -29,6 +29,12 @@ impl Client {
     }
 
     fn start_with(folders: &[&Path], capabilities: Value) -> Client {
+        let client = Client::start_before_initialized(folders, capabilities);
+        client.notify("initialized", json!({}));
+        client
+    }
+
+    fn start_before_initialized(folders: &[&Path], capabilities: Value) -> Client {
         let (server_conn, conn) = Connection::memory();
         let server = std::thread::spawn(move || {
             let _ = veld_lsp::serve(&server_conn);
@@ -51,7 +57,6 @@ impl Client {
                 .unwrap()
         );
         assert_eq!(init["serverInfo"]["name"], "veld");
-        c.notify("initialized", json!({}));
         c
     }
 
@@ -859,4 +864,28 @@ fn moving_a_contracts_root_refuses_rename_until_ownership_is_known() {
         moved,
     );
     c.shutdown();
+}
+
+#[test]
+fn a_document_opened_before_initialized_keeps_its_unsaved_text() {
+    let tmp = project();
+    let mut client = Client::start_before_initialized(&[tmp.path()], json!({}));
+    let path = uri(&tmp.path().join("app/orders.veld"));
+    let unsaved = ORDERS
+        .replace("model Order {", "model Draft {")
+        .replace("-> Order", "-> Draft");
+    client.open(&path, &unsaved);
+    client.notify("initialized", json!({}));
+    let symbols = client.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": path}}),
+    );
+    assert!(
+        symbols
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|symbol| symbol["name"] == "Draft")
+    );
+    client.shutdown();
 }
