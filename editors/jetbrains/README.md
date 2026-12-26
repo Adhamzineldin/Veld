@@ -24,7 +24,9 @@ The v1 Kotlin PSI plugin (Veld 1.x language) was removed. It is preserved in git
 
 Every action runs the `veld` CLI (the path from Settings | Tools | Veld) in a run console in the
 Run tool window, in the nearest folder at or above the current file that has a `veld.toml`
-(else the project root). All editors are saved first. The console has the usual rerun and stop buttons.
+(else the project root). All editors are saved first, and the files that a command writes appear in the
+project at once. The console has the usual rerun and stop buttons. Stop also ends the hooks that the
+command started.
 
 | Action | Runs |
 |---|---|
