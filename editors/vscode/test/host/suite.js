@@ -133,15 +133,19 @@ const tests = {
     await until("the watch task", () => pid);
     started.dispose();
     const items = await vscode.workspace.openTextDocument(file("items.veld"));
-    const generated = path.join(root, "generated");
+    const model = path.join(root, "generated", "shop", "models", "items.ts");
     await new Promise((resolve) => setTimeout(resolve, 1000)); // The watcher has started by then.
     await replace(items, "  id: uuid", "  id: uuid\n  colour: string");
     await items.save();
-    const has = (dir) => fs.readdirSync(dir, { withFileTypes: true }).some((e) => {
-      const p = path.join(dir, e.name);
-      return e.isDirectory() ? has(p) : fs.readFileSync(p, "utf8").includes("colour");
+    await until("the new field in the generated model", () => {
+      try {
+        // Read the published output. The staged copy and backup can vanish during the poll.
+        return /\bcolour: string/.test(fs.readFileSync(model, "utf8"));
+      } catch (error) {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      }
     });
-    await until("the new field in the generated code", () => has(generated));
     const [running] = vscode.tasks.taskExecutions;
     running.terminate();
     await until("the end of the program", () => !alive(pid));

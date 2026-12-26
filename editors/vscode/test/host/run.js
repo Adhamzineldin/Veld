@@ -10,6 +10,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath } = require("@vscode/test-electron");
+const { resolveExecutable } = require("./executable.js");
 const { findVeld } = require("../../out/launch.js");
 const pkg = require("../../package.json");
 
@@ -52,7 +53,8 @@ function npmInstallation(dir, exe) {
 
 /** Runs the suite in one version. Everything it writes is below `dir`. */
 async function runIn(version, dir, exe) {
-  const vscodeExecutablePath = await downloadAndUnzipVSCode({ version, cachePath: process.env.VSCODE_TEST_CACHE });
+  const downloaded = await downloadAndUnzipVSCode({ version, cachePath: process.env.VSCODE_TEST_CACHE });
+  const vscodeExecutablePath = resolveExecutable(downloaded);
   const workspace = path.join(dir, "Café & Co project");
   // `fs.cpSync` of a directory garbles names that are not ASCII on Windows (Node 24).
   for (const name of fs.readdirSync(path.join(__dirname, "workspace"), { recursive: true })) {
