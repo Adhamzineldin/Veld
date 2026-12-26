@@ -373,10 +373,20 @@ impl Workspace {
     #[must_use]
     pub fn analyze(&self, prev: Option<&Analysis>) -> Analysis {
         let (loaded, config_path, mut config_error) = self.load_project();
-        let mut is_loaded = loaded.is_some();
+        let mut is_loaded = loaded.is_some() && config_error.is_none();
         let has_mistake = !is_loaded;
-        let before = prev.filter(|_| config_path.is_some());
-        let project = loaded.or_else(|| before?.project.clone());
+        let before = prev
+            .filter(|_| config_path.is_some())
+            .and_then(|a| a.project.as_ref());
+        let project = match loaded {
+            Some(mut current) => {
+                if has_mistake && let Some(before) = before.filter(|p| p.file == current.file) {
+                    recover_missing_roots(&mut current, before);
+                }
+                Some(current)
+            }
+            None => before.cloned(),
+        };
         let mut builder = InputBuilder::default();
         if let Some(p) = &project {
             let unread = self.add_project_files(p, &mut builder);
@@ -449,14 +459,17 @@ impl Workspace {
             self.buffer_text(p).map(str::to_string)
         });
         match result {
-            // A directory that is not there says as little about the packages as a mistake does.
-            Ok(p) => match p.packages.iter().find(|pkg| is_missing(&pkg.root)) {
-                Some(pkg) => {
-                    let error = config::collect_sources(pkg).err().map(|e| e.to_string());
-                    (None, Some(path), error)
-                }
-                None => (Some(p), Some(path), None),
-            },
+            Ok(project) => {
+                // A missing source root is a diagnostic, but the other packages still have their
+                // declared names, imports and paths. Index those packages from this config.
+                let error = project
+                    .packages
+                    .iter()
+                    .find(|pkg| is_missing(&pkg.root))
+                    .and_then(|pkg| config::collect_sources(pkg).err())
+                    .map(|error| error.to_string());
+                (Some(project), Some(path), error)
+            }
             Err(e) => {
                 let error = self.with_member(e.to_string(), &path, &members.into_inner());
                 (None, Some(path), Some(error))
@@ -595,6 +608,21 @@ fn file_table(
         }
     });
     (files.collect(), by_key)
+}
+
+/// A missing directory is often a path being edited. Keep the last readable root of that
+/// package without replacing the current configuration of its healthy siblings.
+fn recover_missing_roots(project: &mut Project, previous: &Project) {
+    for pkg in &mut project.packages {
+        if is_missing(&pkg.root)
+            && let Some(old) = previous
+                .packages
+                .iter()
+                .find(|old| old.name == pkg.name && old.root.is_dir())
+        {
+            pkg.root.clone_from(&old.root);
+        }
+    }
 }
 
 /// The directory of message catalogs of each package that has one.

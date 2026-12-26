@@ -233,3 +233,46 @@ fn a_mistake_does_not_bring_contracts_that_the_project_never_read() {
     p.refresh();
     assert_eq!(known(&p), 1);
 }
+
+/// A window is opened on a workspace with one member whose contracts are not made yet.
+#[test]
+fn missing_contracts_preserve_navigation_in_other_workspace_members() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        &[
+            (
+                "w/veld.toml",
+                "[workspace]\nname = \"w\"\nmembers = [\"app\", \"lib\", \"new\"]\n",
+            ),
+            ("w/app/veld.toml", LIBRARY),
+            (
+                "w/app/a.veld",
+                "use lib:money.{Money}\nmodel A {\n  m: Money\n}\n",
+            ),
+            ("w/lib/veld.toml", "[library]\ncontracts = \".\"\n"),
+            ("w/lib/money.veld", MONEY),
+            (
+                "w/new/veld.toml",
+                "[service]\nname = \"new\"\ncontracts = \"api\"\n",
+            ),
+        ],
+    );
+    let mut p = Projects::new(vec![root.join("w")]);
+    p.refresh();
+    let user = root.join("w/app/a.veld");
+    let check_references = |p: &Projects| {
+        let found = uses(&p.references(&user, USE, true).unwrap_or_default());
+        assert_eq!(found, ["app/a.veld:1", "app/a.veld:3", "lib/money.veld:1"]);
+    };
+    assert!(problems(&p).contains(&"w/veld.toml: E0700".to_owned()));
+    check_references(&p);
+
+    let contract = root.join("w/new/api/a.veld");
+    write(root, &[("w/new/api/a.veld", "model New {\n  n: int\n}\n")]);
+    p.disk_changed(&[contract]);
+    p.refresh();
+    assert!(!problems(&p).contains(&"w/veld.toml: E0700".to_owned()));
+    check_references(&p);
+}
