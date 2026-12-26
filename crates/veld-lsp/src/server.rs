@@ -187,7 +187,9 @@ impl<'c> Server<'c> {
                 {
                     self.notification(n);
                 }
-                _ => return Err(ServerError::IncompleteInitialization),
+                Message::Request(_) | Message::Response(_) | Message::Notification(_) => {
+                    return Err(ServerError::IncompleteInitialization);
+                }
             }
         }
         Err(ServerError::IncompleteInitialization)

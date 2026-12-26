@@ -277,10 +277,13 @@ impl<'a> Search<'a> {
                     text,
                 });
             }
-            self.directory(&place.root, 0, MAX_READ);
             for dir in place.reads.values() {
                 self.directory(dir, 0, MAX_READ);
             }
+        }
+        // Visit explicit sources before surveying a project directory that may contain them.
+        for place in self.unsure.clone() {
+            self.directory(&place.root, 0, MAX_READ);
         }
         if self.unsure.iter().any(|p| p.lost > 0) {
             folders
@@ -364,14 +367,19 @@ impl<'a> Search<'a> {
     /// candidate is uncertainty, and must never be treated as evidence of an absent name.
     fn read_text(&mut self, path: &Path) -> Option<Vec<u8>> {
         let limit = MAX_TEXT_BYTES.min(MAX_SCAN_BYTES - self.bytes);
+        if limit == 0 {
+            self.unread(path, false);
+            return None;
+        }
         let mut bytes = Vec::new();
         let result = fs::File::open(path)
             .and_then(|file| file.take(limit as u64 + 1).read_to_end(&mut bytes));
+        // An oversized or interrupted read still spent the I/O budget.
+        self.bytes = (self.bytes + bytes.len()).min(MAX_SCAN_BYTES);
         if result.is_err() || bytes.len() > limit {
             self.unread(path, false);
             return None;
         }
-        self.bytes += bytes.len();
         Some(bytes)
     }
 
@@ -526,5 +534,21 @@ mod tests {
                 .config_of("Test", &unrelated_reader, false)
                 .is_none()
         );
+    }
+    #[test]
+    fn oversized_reads_still_spend_the_aggregate_byte_budget() {
+        let tmp = tempfile::tempdir().unwrap();
+        let too_large = tmp.path().join("oversized.veld");
+        let small = tmp.path().join("small.veld");
+        fs::write(&too_large, b"ninebytes").unwrap();
+        fs::write(&small, b"x").unwrap();
+        let mut search = Search {
+            bytes: MAX_SCAN_BYTES - 8,
+            ..Search::new(std::iter::empty())
+        };
+        assert!(search.read_text(&too_large).is_none());
+        assert_eq!(search.bytes, MAX_SCAN_BYTES);
+        assert!(search.read_text(&small).is_none());
+        assert_eq!(search.found.unread.len(), 2);
     }
 }
