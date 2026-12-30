@@ -17,6 +17,7 @@ use std::fs;
 use std::mem::discriminant;
 
 use veld_compiler::index::{Index, IndexedFile, RefTarget};
+use veld_compiler::messages::parse_catalog;
 use veld_compiler::syntax::ast::{self, DeclKind};
 use veld_compiler::syntax::lexer::{Tok, Token, lex};
 use veld_compiler::{Diagnostic, FileId, Span};
@@ -183,20 +184,39 @@ pub(crate) fn translated_at(a: &Analysis, target: &Target, name: &str) -> Option
             .map(|e| e.path())
             .collect();
         files.sort();
-        // A key has a `/`, so TOML wants it in quotes.
-        let keys = ['"', '\''].map(|quote| format!("{quote}{key}"));
         let catalogs = files
             .iter()
             .filter(|p| p.extension().is_some_and(|e| e == "toml"));
         catalogs.into_iter().find_map(|path| {
             let text = fs::read_to_string(path).ok()?;
-            let line = text
-                .lines()
-                .position(|l| keys.iter().any(|k| l.contains(k)))?
-                + 1;
-            Some(format!("{}:{line}", path.file_name()?.to_string_lossy()))
+            catalog_position(&text, &key, path.file_name()?.to_string_lossy().as_ref())
         })
     })
+}
+
+/// Use decoded keys for the safety check. Keep a line number when the key can be located
+/// on one line, and name the file when the value extends over several lines.
+fn catalog_position(text: &str, prefix: &str, file: &str) -> Option<String> {
+    let starts_with_key = |line: &str| {
+        ['"', '\''].into_iter().any(|quote| {
+            line.trim_start()
+                .strip_prefix(quote)
+                .is_some_and(|key| key.starts_with(prefix))
+        })
+    };
+    let has_key =
+        |catalog: &BTreeMap<String, String>| catalog.keys().any(|key| key.starts_with(prefix));
+    let literal_line = text.lines().position(starts_with_key);
+    match parse_catalog(text) {
+        Ok(catalog) if !has_key(&catalog) => return None,
+        Err(_) if literal_line.is_none() => return None,
+        _ => {}
+    }
+    let line = literal_line.or_else(|| {
+        text.lines()
+            .position(|line| parse_catalog(line).is_ok_and(|catalog| has_key(&catalog)))
+    });
+    Some(line.map_or_else(|| file.to_owned(), |line| format!("{file}:{}", line + 1)))
 }
 
 /// How the message keys of `target` start (`veld_ir::message_keys`).

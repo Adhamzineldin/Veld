@@ -21,6 +21,7 @@ mod hover_events;
 mod hover_platform;
 mod hover_rules;
 pub mod lints;
+mod mentions;
 pub mod nav;
 pub mod outline;
 mod places;

@@ -83,8 +83,8 @@ the language server.
 | A message that the program is Veld 1 | `veld --version` shows 0.x, usually from an old global npm installation. Install Veld 2, or set the path to it. |
 | A script that cannot be started (Windows) | A `.cmd` or `.bat` of your own is refused, because it would run through a shell. The one that npm writes for `@maayn/veld` works: the program behind it is started. |
 | Colours, but no problems, completion or navigation | The project is in safe mode. Nothing is started for a project that is not trusted: a path in the settings may be relative to it, and `veld generate` runs its hooks. Trust the project, and the server starts. |
-| No problems in a file | A file with a syntax error shows that error first. While its `veld.toml` has a mistake, only that and syntax errors are shown. A file outside every `veld.toml` is checked by itself, without lint levels or packages. |
-| A rename is refused | The message says why. In a file that several projects or packages read, find the usages, which lists the uses in all of them, and change the name by hand. While a `veld.toml` has a mistake, mend that first. |
+| No problems in a file | A file with a syntax error shows that error first. A missing custom contracts directory reports a configuration error. Navigation and references remain available in readable members. Full project diagnostics resume when the configuration is valid. A file outside every `veld.toml` is checked by itself, without lint levels or packages. |
+| A rename is refused | The message says why. In a file that several projects or packages read, find the usages, which lists the uses in all of them, and change the name by hand. Fix the configuration named in the message if the server cannot check a rename safely. |
 | A new message key is not known | Files in `messages/` are read from the disk: save them. |
 
 ## Build and test

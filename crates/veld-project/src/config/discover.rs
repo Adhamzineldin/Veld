@@ -39,22 +39,61 @@ pub fn load_with(
 ) -> Result<Project, ConfigError> {
     let path = absolutize(path)?;
     let text = read(&path, overlay)?;
-    let dir = parent(&path)?;
-    let table = parse_table(&text)?;
+    if let Some(of) = membership(&path, &text, overlay)? {
+        return load_root(&of.root_dir, &of.root_text, Some(&of.rel), overlay);
+    }
+    load_root(&parent(&path)?, &text, None, overlay).map(|p| with_file(p, &path))
+}
+
+/// The `veld.toml` that the project of the one at `path` is loaded from: the root of the
+/// workspace that lists it, else the file itself. All members of a workspace have the same one,
+/// so a caller with many files can load each project once. An error is one of the file or of the
+/// files above it; the project may have others.
+pub fn root_config(
+    path: &Path,
+    overlay: &dyn Fn(&Path) -> Option<String>,
+) -> Result<PathBuf, ConfigError> {
+    let path = absolutize(path)?;
+    let text = read(&path, overlay)?;
+    let of = membership(&path, &text, overlay)?;
+    Ok(of.map_or(path, |of| of.root_dir.join(CONFIG_FILE)))
+}
+
+/// The workspace that a member's file belongs to.
+struct Membership {
+    root_dir: PathBuf,
+    root_text: String,
+    /// The directory of the member below the root, `/` separated.
+    rel: String,
+}
+
+/// The workspace above that lists the file at `path`. `None` when the file is a root, when no
+/// workspace is above it and when the one above excludes it.
+fn membership(
+    path: &Path,
+    text: &str,
+    overlay: Overlay<'_>,
+) -> Result<Option<Membership>, ConfigError> {
+    let dir = parent(path)?;
+    let table = parse_table(text)?;
     legacy::check(&table)?;
     if table.contains_key("workspace") {
-        return load_root(&dir, &text, None, overlay).map(|p| with_file(p, &path));
+        return Ok(None);
     }
     let Some((root_dir, root_text)) = workspace_above(&dir, overlay)? else {
-        return resolve(&dir, &text, &[]).map(|p| with_file(p, &path));
+        return Ok(None);
     };
     let rel = relative(&root_dir, &dir);
     let ws = FileConfig::parse(&root_text)?.workspace.unwrap_or_default();
     if any_matches(&ws.exclude, &rel)? {
-        return resolve(&dir, &text, &[]).map(|p| with_file(p, &path));
+        return Ok(None);
     }
     if any_matches(&ws.members, &rel)? {
-        return load_root(&root_dir, &root_text, Some(&rel), overlay);
+        return Ok(Some(Membership {
+            root_dir,
+            root_text,
+            rel,
+        }));
     }
     Err(ConfigError::workspace(format!(
         "`{}` is a member file, but the workspace `{}` neither lists `{rel}` in `members` nor in `exclude`; add the directory to one of them",
@@ -281,6 +320,27 @@ mod tests {
         assert_eq!(err.code(), Some("E0710"));
         let msg = err.to_string();
         assert!(msg.contains("members") && msg.contains("exclude"), "{msg}");
+    }
+
+    #[test]
+    fn a_file_leads_to_the_root_that_its_project_is_loaded_from() {
+        let tmp = tempfile::tempdir().unwrap();
+        shop(tmp.path());
+        write(tmp.path(), "tools/gen/veld.toml", "[service]\n");
+        let at = |rel: &str| absolutize(&tmp.path().join(rel)).unwrap();
+        let root = |rel: &str| root_config(&at(rel), &|_| None);
+        assert_eq!(root("veld.toml").unwrap(), at("veld.toml"));
+        assert_eq!(root("apps/web/veld.toml").unwrap(), at("veld.toml"));
+        let excluded = "services/legacy/veld.toml";
+        assert_eq!(root(excluded).unwrap(), at(excluded));
+        assert_eq!(
+            root("tools/gen/veld.toml").unwrap_err().code(),
+            Some("E0710")
+        );
+        // A mistake in another member is not one of this file.
+        write(tmp.path(), "services/payments/veld.toml", "[servic]\n");
+        assert!(load(&at("apps/web/veld.toml")).is_err());
+        assert_eq!(root("apps/web/veld.toml").unwrap(), at("veld.toml"));
     }
 
     #[test]

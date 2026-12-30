@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use veld_ir::PackageKind;
 
-pub use discover::{load, load_virtual, load_with};
+pub use discover::{load, load_virtual, load_with, root_config};
 pub use error::{ConfigError, Warning};
 pub use members::{any_matches, expand, expand_members};
 pub use paths::{CONFIG_FILE, find_config, normalize};
